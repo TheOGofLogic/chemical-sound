@@ -691,14 +691,13 @@ public enum LSLSignatureLibraryEvaluator {
         )
     }
 
-    /// Deterministic 4-pillar liquid-sensitive acoustic feature set for local vessel matching (`v0.6.2`):
-    /// 1. Frequency Response: `lowest_coupled_mode_hz`, `spectral_centroid_hz`, `subband_0/1/2/4_db`
+    /// Deterministic 4-pillar continuous acoustic feature set for local vessel matching (`v0.6.3`):
+    /// 1. Frequency Response (continuous spectral envelope): `spectral_centroid_hz`, `subband_0/1/2/4_db`
     /// 2. Attenuation & Viscosity: `attenuation_slope_db_khz`, `intra_scan_persistence`, `peak_dbfs`, `hf_scatter_db`, `log_decay_db_per_s`
     /// 3. Empty-Container Baseline Delta (`ΔH = H_loaded - H_empty`) applied whenever `EMPTY_CONTAINER` is enrolled
     /// 4. Spectral Cepstrum (DCT-II MFCC-equivalent timbre): `cepstral_1`, `cepstral_2`, `cepstral_3`
-    /// Excludes outer-wall/air-dominated overlapping features (`dominant_peak_hz`, `echo_return_db`) from the distance denominator.
+    /// Strictly excludes discontinuous threshold-picked peak lists and outer-wall/air-dominated overlapping features.
     public static let localVesselFeatureNames: [String] = [
-        "lowest_coupled_mode_hz",
         "spectral_centroid_hz",
         "log_decay_db_per_s",
         "attenuation_slope_db_khz",
@@ -716,7 +715,6 @@ public enum LSLSignatureLibraryEvaluator {
 
     /// Empirically calibrated per-feature dispersion floors anchored to real counter-flat 20x iPhone repeatability.
     public static let localVesselDefaultScales: [Double] = [
-        110.0, // lowest_coupled_mode_hz
         110.0, // spectral_centroid_hz
         0.35,  // log_decay_db_per_s
         0.45,  // attenuation_slope_db_khz
@@ -854,7 +852,7 @@ public enum LSLSignatureLibraryEvaluator {
             containerSpec: "USER_LOCKED_VESSEL",
             geometryBounds: geometryCondition,
             preprocessingVersion: emptyBaseline != nil ? "PREP-1.1.0-EMPTY-SUB" : "PREP-1.0.0",
-            featureExtractorVersion: "FEAT-1.1.0-4PILLAR"
+            featureExtractorVersion: "FEAT-1.2.0-CONTINUOUS"
         )
         let featureNames = localVesselFeatureNames
         let defaultScales = localVesselDefaultScales
@@ -963,6 +961,102 @@ public enum LSLSignatureLibraryEvaluator {
             acquisitionConfig: cfg,
             entries: entries
         )
+    }
+
+    /// Evaluates a coherent steady-state burst (`Sweeps 3..20` median) against the Active Library,
+    /// eliminating single-sweep acoustic micro-jitter for deterministic burst-level association.
+    public static func evaluateCohortBurst(
+        items: [ConsumerScanItem],
+        geometryCondition: String,
+        prototypes: [CalibratedAcousticPrototype],
+        minSamplesPerClass: Int = 2
+    ) -> (result: LSLAnalysisResult, isEmptyContainer: Bool, emptyDistance: Double?, usesEmptySubtraction: Bool)? {
+        guard let agg = BatchSteadyStateFeatureAggregator.aggregate(items: items, targetID: "COHORT_QUERY") else {
+            return nil
+        }
+        let emptyBaseline = matchingEmptyBaseline(geometryCondition: geometryCondition, prototypes: prototypes)
+        let library = buildLocalVesselLibrary(
+            geometryCondition: geometryCondition,
+            prototypes: prototypes,
+            minSamplesPerClass: minSamplesPerClass
+        )
+        let featureMap = canonicalFeatureMap(from: agg.features, emptyBaseline: emptyBaseline?.features)
+        let result = evaluate(
+            scanID: agg.batchRunID ?? "COHORT_MEDIAN",
+            scanConfig: library.acquisitionConfig,
+            features: featureMap,
+            qcPassed: true,
+            library: library
+        )
+        var dEmpty: Double?
+        var isEmpty = false
+        if let emptyBaseline {
+            let de = emptyBaselineDistance(features: agg.features, emptyBaseline: emptyBaseline)
+            dEmpty = de
+            let nearestLiquid = result.diagnosticRankedCandidates.first?.distance ?? Double.infinity
+            if de <= 1.35 && de + 0.25 < nearestLiquid {
+                isEmpty = true
+            }
+        }
+        return (result, isEmpty, dEmpty, emptyBaseline != nil)
+    }
+}
+
+/// Lightweight bundled catalog record parsed directly from `Assets/catalog_v1_100plus.json`.
+public struct LSLCatalogSummaryEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { entryID }
+    public let entryID: String
+    public let displayName: String
+    public let familyID: String
+    public let entryKind: String
+    public let concentrationRange: String?
+    public let validationStatus: String
+    public let knownReferenceDescription: LSLKnownReferenceDescription?
+
+    private enum CodingKeys: String, CodingKey {
+        case entryID = "entry_id"
+        case displayName = "display_name"
+        case familyID = "family_id"
+        case entryKind = "entry_kind"
+        case concentrationRange = "concentration_range"
+        case validationStatus = "validation_status"
+        case knownReferenceDescription = "known_reference_description"
+    }
+}
+
+public struct LSLCatalogManifest: Codable, Equatable, Sendable {
+    public let schemaVersion: String
+    public let catalogID: String
+    public let catalogVersion: String
+    public let entryCount: Int
+    public let governingNotice: String?
+    public let entries: [LSLCatalogSummaryEntry]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case catalogID = "catalog_id"
+        case catalogVersion = "catalog_version"
+        case entryCount = "entry_count"
+        case governingNotice = "governing_notice"
+        case entries
+    }
+}
+
+public enum LSLCatalogBundleLoader {
+    public static func loadBundledCatalog() -> LSLCatalogManifest? {
+        let candidateURLs: [URL?] = [
+            Bundle.main.url(forResource: "catalog_v1_100plus", withExtension: "json", subdirectory: "Assets"),
+            Bundle.main.url(forResource: "catalog_v1_100plus", withExtension: "json"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("Assets/catalog_v1_100plus.json")
+        ]
+        for case let url? in candidateURLs {
+            if let data = try? Data(contentsOf: url),
+               let parsed = try? JSONDecoder().decode(LSLCatalogManifest.self, from: data) {
+                return parsed
+            }
+        }
+        return nil
     }
 }
 

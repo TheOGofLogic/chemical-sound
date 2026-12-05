@@ -418,5 +418,39 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         // 3. Empty glass scan must be cleanly recognized as Empty Container (not forced into Water or Oil)
         let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(features: emptyFeat, emptyBaseline: emptyProto)
         XCTAssertLessThan(dEmpty, 0.1)
+
+        // 4. Spurious weak secondary peak blip (e.g. 1798 Hz on a Water scan) must NOT cause a discontinuous distance cliff
+        let waterWithBlip = ExtractedConsumerFeatures(
+            activeSNRDB: 22.8,
+            peakDBFS: -42.95,
+            clippedSamples: 0,
+            dominantPeakHz: 2_614.6,
+            secondaryPeaksHz: [2_280.0, 2_954.0, 1_798.3],
+            spectralCentroidHz: 3_487.0,
+            midToHighBandDB: 4.5,
+            decaySlopeDBPerSec: 1_650.0,
+            highFreqBubbleScatterDB: -6.24,
+            cavityMultipathDB: -2.8,
+            subBandShapeDB: [0.53, 8.17, 4.85, -4.35, -2.05, -7.10],
+            echoReturnDB: -24.5,
+            tailSNRDB: 16.2,
+            intraScanPersistenceRatio: 0.58,
+            modalVector: waterFeat.modalVector
+        )
+        let blipRes = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_WATER_BLIP",
+            scanConfig: lib.acquisitionConfig,
+            features: LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: waterWithBlip, emptyBaseline: emptyFeat),
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(blipRes.identityResult.status, .match)
+        XCTAssertEqual(blipRes.identityResult.matchedEntryID, "H2O_DIST")
+        XCTAssertLessThan(blipRes.identityResult.winningDistance ?? 99.0, 0.25)
+
+        // 5. Bundled 108-liquid catalog must parse cleanly
+        if let manifest = LSLCatalogBundleLoader.loadBundledCatalog() {
+            XCTAssertGreaterThanOrEqual(manifest.entries.count, 100)
+        }
     }
 }

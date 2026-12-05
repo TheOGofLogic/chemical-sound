@@ -86,6 +86,7 @@ public struct ConsumerHistoryView: View {
     @State private var exporterDocument: CSVTextDocument = CSVTextDocument()
     @State private var exporterFilename: String = "LiquidAnalyzer_R1_cohort.csv"
     @State private var copyStatusBanner: String?
+    @State private var showLibraryBrowser: Bool = false
 
     public init(coordinator: ConsumerScanCoordinator) {
         self.coordinator = coordinator
@@ -215,6 +216,16 @@ public struct ConsumerHistoryView: View {
                                         exporterPresented = true
                                     } : nil
                                 )
+                            }
+
+                            if !cohort.items.isEmpty {
+                                Section("Active Library Comparison (Sweeps 3–20 Median)") {
+                                    BurstLibraryComparisonCard(
+                                        items: cohort.items,
+                                        prototypes: coordinator.calibratedPrototypes,
+                                        onOpenLibrary: { showLibraryBrowser = true }
+                                    )
+                                }
                             }
 
                             if cohort.items.count >= 2 {
@@ -367,6 +378,9 @@ public struct ConsumerHistoryView: View {
                     tunePlayer: coordinator.tunePlayer,
                     onBack: { selectedTuneItem = nil }
                 )
+            }
+            .sheet(isPresented: $showLibraryBrowser) {
+                ActiveLibraryBrowserView(consumer: coordinator)
             }
             .fileExporter(
                 isPresented: $exporterPresented,
@@ -778,6 +792,7 @@ public struct ConsumerMoreView: View {
     @ObservedObject var consumer: ConsumerScanCoordinator
     @State private var showResearchConfirmation = false
     @State private var showModeBLab = false
+    @State private var showLibraryBrowser = false
 
     public init(appCoordinator: AppCoordinator, consumer: ConsumerScanCoordinator) {
         self.appCoordinator = appCoordinator
@@ -801,6 +816,11 @@ public struct ConsumerMoreView: View {
                         }
                     }
                     LabeledContent("Saved Acoustic Standards", value: "\(consumer.calibratedPrototypes.count)")
+                    Button {
+                        showLibraryBrowser = true
+                    } label: {
+                        Label("Browse Active Library & 108-Liquid Catalog", systemImage: "books.vertical.fill")
+                    }
                     Button {
                         consumer.selectedTab = .scan
                         DispatchQueue.main.async {
@@ -839,13 +859,16 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.2") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "25") • LSL-1.0 4-Pillar)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.3") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "26") • LSL-1.0 Continuous)"
                     )
                 }
             }
             .navigationTitle("More")
             .sheet(isPresented: $showModeBLab) {
                 ModeBAScanSimulatorView()
+            }
+            .sheet(isPresented: $showLibraryBrowser) {
+                ActiveLibraryBrowserView(consumer: consumer)
             }
             .confirmationDialog(
                 "Open Research & Developer Mode?",
@@ -917,5 +940,271 @@ public struct ResearchConsoleView: View {
                     .tag(AppCoordinator.TabSelection.export)
             }
         }
+    }
+}
+
+// MARK: - Burst-Level Deterministic Library Comparison & 108-Liquid Library Browser
+
+private struct BurstLibraryComparisonCard: View {
+    let items: [ConsumerScanItem]
+    let prototypes: [CalibratedAcousticPrototype]
+    let onOpenLibrary: () -> Void
+
+    var body: some View {
+        let geom = items.first?.geometryCondition ?? GeometryTestCondition.stationary15InBaseline.rawValue
+        let eval = LSLSignatureLibraryEvaluator.evaluateCohortBurst(
+            items: items,
+            geometryCondition: geom,
+            prototypes: prototypes
+        )
+        let activeCount = prototypes.filter { proto in
+            let matchesGeom = (proto.geometryCondition?.isEmpty != false) || proto.geometryCondition == geom
+            return matchesGeom
+                && proto.targetID != CalibratedAcousticPrototype.emptyContainerTargetID
+                && proto.targetID != CalibratedAcousticPrototype.solidSurfaceTargetID
+        }.count
+
+        VStack(alignment: .leading, spacing: 7) {
+            if let eval {
+                let verdictText: String = {
+                    if eval.isEmptyContainer {
+                        return "EMPTY CONTAINER (Dry Baseline)"
+                    }
+                    switch eval.result.identityResult.status {
+                    case .match:
+                        return "MATCH → \(eval.result.identityResult.matchedDisplayName ?? "Validated")"
+                    case .ambiguous:
+                        return "AMBIGUOUS (Multiple Classes)"
+                    case .unknown:
+                        return "UNKNOWN (Outside Active Library)"
+                    case .invalid:
+                        return "INVALID MEASUREMENT"
+                    }
+                }()
+                let verdictColor: Color = {
+                    if eval.isEmptyContainer { return LiquidAnalyzerPalette.scanBlue }
+                    switch eval.result.identityResult.status {
+                    case .match: return LiquidAnalyzerPalette.resultGreenStart
+                    case .ambiguous: return LiquidAnalyzerPalette.compositionOrange
+                    case .unknown, .invalid: return .secondary
+                    }
+                }()
+
+                HStack {
+                    Text("Burst Verdict")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(verdictText)
+                        .fontWeight(.bold)
+                        .foregroundStyle(verdictColor)
+                        .multilineTextAlignment(.trailing)
+                }
+
+                HStack {
+                    Text("Empty-Glass ΔH")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(eval.usesEmptySubtraction ? "Active (Subtracted)" : "Not Enrolled")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(eval.usesEmptySubtraction ? LiquidAnalyzerPalette.resultGreenStart : .secondary)
+                }
+
+                HStack {
+                    Text("Loaded Active Library")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(activeCount) Enrolled Model(s)")
+                        .fontWeight(.semibold)
+                }
+
+                if !eval.result.diagnosticRankedCandidates.isEmpty {
+                    Divider()
+                    Text("Input Signal vs. Active Library (Distance ≤ 1.55 = Match)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(eval.result.diagnosticRankedCandidates.prefix(6).enumerated()), id: \.offset) { idx, cand in
+                        HStack {
+                            Text("#\(idx + 1) \(cand.displayName)")
+                                .fontWeight(idx == 0 ? .bold : .regular)
+                            Spacer()
+                            let tag = cand.distance <= cand.matchThreshold
+                                ? "IN BOUND"
+                                : (cand.distance <= cand.ambiguousThreshold ? "BORDER" : "OUTSIDE")
+                            Text(String(format: "d = %.2f (%@)", cand.distance, tag))
+                                .foregroundStyle(
+                                    cand.distance <= cand.matchThreshold
+                                        ? LiquidAnalyzerPalette.resultGreenStart
+                                        : .secondary
+                                )
+                        }
+                    }
+                } else {
+                    Text("No liquid standards enrolled for this geometry yet. Tap the green Enroll button above to add Water, Oil, etc. to your Active Library.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Waiting for valid steady-state acoustic sweeps to compare against Active Library.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button(action: onOpenLibrary) {
+                Label("Inspect Active Library & 108-Liquid Catalog", systemImage: "books.vertical.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
+                    )
+            }
+            .buttonStyle(.borderless)
+            .padding(.top, 2)
+        }
+        .font(.caption.monospaced())
+        .padding(.vertical, 4)
+    }
+}
+
+public struct ActiveLibraryBrowserView: View {
+    @ObservedObject var consumer: ConsumerScanCoordinator
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText: String = ""
+
+    public init(consumer: ConsumerScanCoordinator) {
+        self.consumer = consumer
+    }
+
+    public var body: some View {
+        let catalog = LSLCatalogBundleLoader.loadBundledCatalog()
+        let enrolledIDs = Set(consumer.calibratedPrototypes.map(\.targetID))
+        let allEntries = catalog?.entries ?? []
+        let filteredEntries = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? allEntries
+            : allEntries.filter { e in
+                let q = searchText.lowercased()
+                return e.displayName.lowercased().contains(q)
+                    || e.entryID.lowercased().contains(q)
+                    || e.familyID.lowercased().contains(q)
+                    || (e.knownReferenceDescription?.typicalFormula.lowercased().contains(q) ?? false)
+            }
+
+        NavigationStack {
+            List {
+                Section("Active Enrolled Standards On This iPhone (\(consumer.calibratedPrototypes.count))") {
+                    if consumer.calibratedPrototypes.isEmpty {
+                        Text("No acoustic standards enrolled yet. Run a 20× scan in Scan tab, open History, and tap 'Enroll Steady-State (Sweeps 3–20) in Active Library'.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(consumer.calibratedPrototypes) { proto in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(displayTitle(for: proto.targetID))
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(proto.targetID == CalibratedAcousticPrototype.emptyContainerTargetID ? "ΔH BASELINE" : "ACTIVE")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule().fill(
+                                                (proto.targetID == CalibratedAcousticPrototype.emptyContainerTargetID
+                                                    ? LiquidAnalyzerPalette.scanBlue
+                                                    : LiquidAnalyzerPalette.resultGreenStart).opacity(0.16)
+                                            )
+                                        )
+                                        .foregroundStyle(
+                                            proto.targetID == CalibratedAcousticPrototype.emptyContainerTargetID
+                                                ? LiquidAnalyzerPalette.scanBlue
+                                                : LiquidAnalyzerPalette.resultGreenStart
+                                        )
+                                }
+                                let sub0 = proto.features.subBandShapeDB.first ?? 0.0
+                                let sub2 = proto.features.subBandShapeDB.count > 2 ? proto.features.subBandShapeDB[2] : 0.0
+                                let slope = proto.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
+                                Text(
+                                    String(
+                                        format: "Sweeps: %d • Centroid: %.0f Hz • sub0: %+.2f • sub2: %+.2f • slope: %+.2f dB/kHz",
+                                        proto.steadyStateSweepCount ?? 1,
+                                        proto.features.spectralCentroidHz,
+                                        sub0,
+                                        sub2,
+                                        slope
+                                    )
+                                )
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                if let geom = proto.geometryCondition, !geom.isEmpty {
+                                    Text("Geometry: \(geom)")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Section("Bundled Reference Catalog (\(allEntries.count) Liquids • \(catalog?.catalogID ?? "LSL-1.0"))") {
+                    TextField("Search 108 liquids (e.g. Water, Oil, Ethanol, Milk)...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.subheadline)
+
+                    if filteredEntries.isEmpty {
+                        Text(allEntries.isEmpty ? "Bundled catalog JSON not found in app bundle." : "No matching catalog entries for '\(searchText)'.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(filteredEntries) { entry in
+                            let isActive = enrolledIDs.contains(entry.entryID)
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("\(entry.entryID) • \(entry.knownReferenceDescription?.typicalFormula ?? entry.familyID)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                    if let range = entry.concentrationRange, !range.isEmpty {
+                                        Text(range)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Text(isActive ? "ACTIVE" : "UNMEASURED")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule().fill(
+                                            isActive
+                                                ? LiquidAnalyzerPalette.resultGreenStart.opacity(0.16)
+                                                : Color.secondary.opacity(0.14)
+                                        )
+                                    )
+                                    .foregroundStyle(isActive ? LiquidAnalyzerPalette.resultGreenStart : .secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Acoustic Library")
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func displayTitle(for targetID: String) -> String {
+        if targetID == CalibratedAcousticPrototype.emptyContainerTargetID { return "Empty Container" }
+        if targetID == CalibratedAcousticPrototype.solidSurfaceTargetID { return "Solid Surface" }
+        if targetID == "ETOH_PURE" { return "Ethanol (C₂H₅OH)" }
+        return ReferenceLiquidProfile.fusionLibrary.first(where: { $0.id == targetID })?.displayName ?? targetID
     }
 }
