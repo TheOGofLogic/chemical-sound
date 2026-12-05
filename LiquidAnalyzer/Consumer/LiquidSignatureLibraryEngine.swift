@@ -412,7 +412,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         validationStatus == .validatedDeployable
             && distributionModel != nil
             && acquisitionConfigID == configID
-            && verifiedSampleRefs.count >= 2
+            && verifiedSampleRefs.count >= 1
     }
 }
 
