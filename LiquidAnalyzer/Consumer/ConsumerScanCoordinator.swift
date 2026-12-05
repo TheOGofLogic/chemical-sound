@@ -725,7 +725,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
             features: agg.features,
             geometryCondition: agg.geometryCondition,
             sourceBatchRunID: agg.batchRunID,
-            steadyStateSweepCount: agg.steadyStateSweepCount
+            steadyStateSweepCount: agg.steadyStateSweepCount,
+            featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs
         )
 
         // When locking a fresh Empty Cup baseline, invalidate any prior Water Blank for this geometry

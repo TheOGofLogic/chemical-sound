@@ -691,68 +691,173 @@ public enum LSLSignatureLibraryEvaluator {
         )
     }
 
-    /// Extracts canonical numeric acoustic features from `ExtractedConsumerFeatures` for `LSL-1.0` scoring.
-    /// Uses log-scaled decay (`log_decay_db_per_s`) so unclamped high-rate Schroeder decays (300..1500 dB/s)
-    /// compare proportionally alongside ultra-repeatable modal peak, centroid, echo, scatter, and 6-band shape features.
-    public static func canonicalFeatureMap(from f: ExtractedConsumerFeatures) -> [String: Double] {
+    /// Deterministic 4-pillar liquid-sensitive acoustic feature set for local vessel matching (`v0.6.2`):
+    /// 1. Frequency Response: `lowest_coupled_mode_hz`, `spectral_centroid_hz`, `subband_0/1/2/4_db`
+    /// 2. Attenuation & Viscosity: `attenuation_slope_db_khz`, `intra_scan_persistence`, `peak_dbfs`, `hf_scatter_db`, `log_decay_db_per_s`
+    /// 3. Empty-Container Baseline Delta (`ΔH = H_loaded - H_empty`) applied whenever `EMPTY_CONTAINER` is enrolled
+    /// 4. Spectral Cepstrum (DCT-II MFCC-equivalent timbre): `cepstral_1`, `cepstral_2`, `cepstral_3`
+    /// Excludes outer-wall/air-dominated overlapping features (`dominant_peak_hz`, `echo_return_db`) from the distance denominator.
+    public static let localVesselFeatureNames: [String] = [
+        "lowest_coupled_mode_hz",
+        "spectral_centroid_hz",
+        "log_decay_db_per_s",
+        "attenuation_slope_db_khz",
+        "intra_scan_persistence",
+        "peak_dbfs",
+        "hf_scatter_db",
+        "subband_0_db",
+        "subband_1_db",
+        "subband_2_db",
+        "subband_4_db",
+        "cepstral_1",
+        "cepstral_2",
+        "cepstral_3"
+    ]
+
+    /// Empirically calibrated per-feature dispersion floors anchored to real counter-flat 20x iPhone repeatability.
+    public static let localVesselDefaultScales: [Double] = [
+        110.0, // lowest_coupled_mode_hz
+        110.0, // spectral_centroid_hz
+        0.35,  // log_decay_db_per_s
+        0.45,  // attenuation_slope_db_khz
+        0.18,  // intra_scan_persistence
+        0.45,  // peak_dbfs
+        0.65,  // hf_scatter_db
+        0.75,  // subband_0_db
+        0.90,  // subband_1_db
+        0.75,  // subband_2_db
+        0.75,  // subband_4_db
+        1.00,  // cepstral_1
+        1.00,  // cepstral_2
+        1.00   // cepstral_3
+    ]
+
+    private static func dct2Coefficients(_ bands: [Double]) -> [Double] {
+        let n = bands.count
+        guard n > 0 else { return [] }
+        let nD = Double(n)
+        var out = [Double](repeating: 0.0, count: n)
+        for k in 0..<n {
+            var sum = 0.0
+            for i in 0..<n {
+                sum += bands[i] * cos(Double.pi * (Double(i) + 0.5) * Double(k) / nD)
+            }
+            let norm = (k == 0) ? sqrt(1.0 / nD) : sqrt(2.0 / nD)
+            out[k] = sum * norm
+        }
+        return out
+    }
+
+    private static func rawCanonicalFeatureMap(from f: ExtractedConsumerFeatures) -> [String: Double] {
+        var bands = [Double](repeating: 0.0, count: 6)
+        for idx in 0..<6 {
+            bands[idx] = idx < f.subBandShapeDB.count ? f.subBandShapeDB[idx] : 0.0
+        }
+        let cep = dct2Coefficients(bands)
+        let candidateModes = ([f.dominantPeakHz] + f.secondaryPeaksHz).filter { $0.isFinite && $0 > 200.0 }
+        let lowestCoupledMode = candidateModes.min() ?? f.dominantPeakHz
+        let attSlope = f.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
+
         var map: [String: Double] = [
             "dominant_peak_hz": f.dominantPeakHz,
+            "lowest_coupled_mode_hz": lowestCoupledMode,
             "spectral_centroid_hz": f.spectralCentroidHz,
             "mid_to_high_band_db": f.midToHighBandDB,
             "decay_db_per_s": f.decaySlopeDBPerSec,
             "log_decay_db_per_s": log(max(20.0, f.decaySlopeDBPerSec)),
+            "attenuation_slope_db_khz": attSlope.isFinite ? attSlope : 0.0,
+            "intra_scan_persistence": f.intraScanPersistenceRatio.isFinite ? f.intraScanPersistenceRatio : 0.0,
+            "peak_dbfs": f.peakDBFS.isFinite ? f.peakDBFS : -40.0,
             "hf_scatter_db": f.highFreqBubbleScatterDB,
             "cavity_multipath_db": f.cavityMultipathDB,
-            "echo_return_db": f.echoReturnDB
+            "echo_return_db": f.echoReturnDB,
+            "echo_arrival_delay_ms": f.echoArrivalDelayMs,
+            "cepstral_1": cep.count > 1 ? cep[1] : 0.0,
+            "cepstral_2": cep.count > 2 ? cep[2] : 0.0,
+            "cepstral_3": cep.count > 3 ? cep[3] : 0.0
         ]
         for idx in 0..<6 {
-            let val = idx < f.subBandShapeDB.count ? f.subBandShapeDB[idx] : 0.0
-            map["subband_\(idx)_db"] = val
+            map["subband_\(idx)_db"] = bands[idx]
         }
         return map
     }
 
+    /// Extracts canonical 4-pillar numeric acoustic features from `ExtractedConsumerFeatures` for `LSL-1.0` scoring.
+    /// When an `emptyBaseline` (`EMPTY_CONTAINER`) is supplied for the active geometry, subtracts the empty-vessel
+    /// transfer vector (`ΔH = H_loaded - H_empty`) across all discriminative features to isolate liquid loading.
+    public static func canonicalFeatureMap(
+        from f: ExtractedConsumerFeatures,
+        emptyBaseline: ExtractedConsumerFeatures? = nil
+    ) -> [String: Double] {
+        var map = rawCanonicalFeatureMap(from: f)
+        if let emptyBaseline {
+            let emptyMap = rawCanonicalFeatureMap(from: emptyBaseline)
+            for key in localVesselFeatureNames {
+                if let val = map[key], let base = emptyMap[key], val.isFinite, base.isFinite {
+                    map[key] = val - base
+                }
+            }
+        }
+        return map
+    }
+
+    /// Returns the most recent matching-geometry `EMPTY_CONTAINER` prototype, if enrolled.
+    public static func matchingEmptyBaseline(
+        geometryCondition: String,
+        prototypes: [CalibratedAcousticPrototype]
+    ) -> CalibratedAcousticPrototype? {
+        prototypes
+            .filter { p in
+                guard p.targetID == CalibratedAcousticPrototype.emptyContainerTargetID else { return false }
+                if let pg = p.geometryCondition, !pg.isEmpty, pg != geometryCondition {
+                    return false
+                }
+                return true
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+            .first
+    }
+
+    /// Computes normalized RMS acoustic distance between an incoming scan and an enrolled `EMPTY_CONTAINER` baseline.
+    public static func emptyBaselineDistance(
+        features: ExtractedConsumerFeatures,
+        emptyBaseline: CalibratedAcousticPrototype
+    ) -> Double {
+        let delta = canonicalFeatureMap(from: features, emptyBaseline: emptyBaseline.features)
+        let sds = emptyBaseline.featureStdDevs ?? [:]
+        var sumSq = 0.0
+        for (idx, name) in localVesselFeatureNames.enumerated() {
+            let d = delta[name] ?? 0.0
+            let floorScale = localVesselDefaultScales[idx]
+            let measuredScale = (sds[name] ?? 0.0) * 1.5
+            let scale = max(floorScale, measuredScale)
+            let z = d / scale
+            sumSq += z * z
+        }
+        return sqrt(sumSq / Double(localVesselFeatureNames.count))
+    }
+
     /// Stage 1 Local Enrollment Builder: constructs a bounded `LSLLiquidSignatureLibrary`
     /// from verified local vessel prototypes collected under a locked geometry condition.
-    /// Recognizes multi-sweep steady-state batch baselines (`steadyStateSweepCount >= 2`) as verified training support.
+    /// Applies automatic Empty-Container transfer subtraction (`ΔH = H_loaded - H_empty`) when an empty baseline exists
+    /// and incorporates measured steady-state within-batch standard deviations alongside empirically grounded floors.
     public static func buildLocalVesselLibrary(
         geometryCondition: String,
         prototypes: [CalibratedAcousticPrototype],
         minSamplesPerClass: Int = 2
     ) -> LSLLiquidSignatureLibrary {
+        let emptyBaseline = matchingEmptyBaseline(geometryCondition: geometryCondition, prototypes: prototypes)
         let cfg = LSLAcquisitionConfig(
             configID: "PHONE_LOCAL_VESSEL_\(geometryCondition)",
             hardwareDomain: "IPHONE_NATIVE",
-            couplingMode: "AIRBORNE_MODE_A",
+            couplingMode: emptyBaseline != nil ? "AIRBORNE_MODE_A_DELTA_EMPTY" : "AIRBORNE_MODE_A",
             containerSpec: "USER_LOCKED_VESSEL",
-            geometryBounds: geometryCondition
+            geometryBounds: geometryCondition,
+            preprocessingVersion: emptyBaseline != nil ? "PREP-1.1.0-EMPTY-SUB" : "PREP-1.0.0",
+            featureExtractorVersion: "FEAT-1.1.0-4PILLAR"
         )
-        let featureNames = [
-            "dominant_peak_hz",
-            "spectral_centroid_hz",
-            "mid_to_high_band_db",
-            "log_decay_db_per_s",
-            "hf_scatter_db",
-            "cavity_multipath_db",
-            "echo_return_db",
-            "subband_0_db",
-            "subband_1_db",
-            "subband_2_db",
-            "subband_3_db",
-            "subband_4_db",
-            "subband_5_db"
-        ]
-        // Empirically grounded per-feature dispersion floors calibrated to counter-flat 20x iPhone repeatability
-        let defaultScales: [Double] = [
-            45.0,   // dominant_peak_hz (real flat-counter SD ~ 3.5 Hz; 45 Hz allows mild repositioning/temp drift)
-            95.0,   // spectral_centroid_hz (real SD ~ 43 Hz)
-            1.2,    // mid_to_high_band_db
-            0.35,   // log_decay_db_per_s (~40% proportional decay tolerance)
-            1.1,    // hf_scatter_db (real SD ~ 0.35 dB)
-            1.4,    // cavity_multipath_db (real SD ~ 0.45 dB)
-            1.2,    // echo_return_db (real SD ~ 0.2 dB)
-            1.5, 1.5, 1.5, 1.5, 1.5, 1.5 // 6-band spectral shape (real SD ~ 0.4 dB)
-        ]
+        let featureNames = localVesselFeatureNames
+        let defaultScales = localVesselDefaultScales
 
         var grouped: [String: [CalibratedAcousticPrototype]] = [:]
         for p in prototypes {
@@ -801,7 +906,7 @@ public enum LSLSignatureLibraryEvaluator {
             var model: LSLClassDistributionModel?
             if isReady {
                 let rows = list.map { p -> [Double] in
-                    let fm = canonicalFeatureMap(from: p.features)
+                    let fm = canonicalFeatureMap(from: p.features, emptyBaseline: emptyBaseline?.features)
                     return featureNames.map { fm[$0] ?? 0.0 }
                 }
                 let d = featureNames.count
@@ -812,11 +917,15 @@ public enum LSLSignatureLibraryEvaluator {
                 }
                 var invCov = Array(repeating: Array(repeating: 0.0, count: d), count: d)
                 for j in 0..<d {
+                    let key = featureNames[j]
                     let varEmp = rows.count > 1
                         ? rows.reduce(0.0) { $0 + ($1[j] - mu[j]) * ($1[j] - mu[j]) } / Double(rows.count - 1)
                         : 0.0
+                    let batchSDs = list.compactMap { $0.featureStdDevs?[key] }.filter { $0.isFinite && $0 > 0.0 }
+                    let maxBatchSD = batchSDs.max() ?? 0.0
+                    let batchVar = (1.5 * maxBatchSD) * (1.5 * maxBatchSD)
                     let floorVar = defaultScales[j] * defaultScales[j]
-                    let effVar = max(floorVar, varEmp)
+                    let effVar = max(floorVar, max(varEmp, batchVar))
                     invCov[j][j] = 1.0 / effVar
                 }
                 model = LSLClassDistributionModel(
@@ -826,7 +935,7 @@ public enum LSLSignatureLibraryEvaluator {
                     withinClassDispersion: 0.55,
                     matchThreshold: 1.55,
                     ambiguousThreshold: 2.25,
-                    minMarginOverRunnerUp: 0.20,
+                    minMarginOverRunnerUp: 0.25,
                     trainingSampleCount: totalSweeps,
                     trainingBatchCount: Set(refs.map(\.batchID)).count
                 )

@@ -485,6 +485,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
     public let geometryCondition: String?
     public let sourceBatchRunID: String?
     public let steadyStateSweepCount: Int?
+    public let featureStdDevs: [String: Double]?
 
     public init(
         id: UUID = UUID(),
@@ -493,7 +494,8 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         features: ExtractedConsumerFeatures,
         geometryCondition: String? = nil,
         sourceBatchRunID: String? = nil,
-        steadyStateSweepCount: Int? = nil
+        steadyStateSweepCount: Int? = nil,
+        featureStdDevs: [String: Double]? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -502,10 +504,11 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.geometryCondition = geometryCondition
         self.sourceBatchRunID = sourceBatchRunID
         self.steadyStateSweepCount = steadyStateSweepCount
+        self.featureStdDevs = featureStdDevs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, createdAt, targetID, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount
+        case id, createdAt, targetID, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs
     }
 
     public init(from decoder: Decoder) throws {
@@ -517,6 +520,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.geometryCondition = try c.decodeIfPresent(String.self, forKey: .geometryCondition)
         self.sourceBatchRunID = try c.decodeIfPresent(String.self, forKey: .sourceBatchRunID)
         self.steadyStateSweepCount = try c.decodeIfPresent(Int.self, forKey: .steadyStateSweepCount)
+        self.featureStdDevs = try c.decodeIfPresent([String: Double].self, forKey: .featureStdDevs)
     }
 }
 
@@ -2279,6 +2283,7 @@ public enum BatchSteadyStateFeatureAggregator {
         public let geometryCondition: String?
         public let batchRunID: String?
         public let steadyStateSweepCount: Int
+        public let featureStdDevs: [String: Double]
     }
 
     public static func aggregate(
@@ -2361,13 +2366,27 @@ public enum BatchSteadyStateFeatureAggregator {
             visionFeatures: first.visionFeatures
         )
 
+        let steadyFeatureMaps = feats.map { LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: $0) }
+        var measuredSDs: [String: Double] = [:]
+        if steadyFeatureMaps.count > 1, let keys = steadyFeatureMaps.first?.keys {
+            let n = Double(steadyFeatureMaps.count)
+            for key in keys {
+                let vals = steadyFeatureMaps.compactMap { $0[key] }.filter(\.isFinite)
+                guard vals.count > 1 else { continue }
+                let mean = vals.reduce(0.0, +) / n
+                let variance = vals.reduce(0.0) { $0 + ($1 - mean) * ($1 - mean) } / Double(vals.count - 1)
+                measuredSDs[key] = sqrt(max(0.0, variance))
+            }
+        }
+
         let geom = steadyItems.first?.geometryCondition
         let bID = steadyItems.first?.batchRunID
         return AggregatedBatchBaseline(
             features: aggFeatures,
             geometryCondition: geom,
             batchRunID: bID,
-            steadyStateSweepCount: steadyItems.count
+            steadyStateSweepCount: steadyItems.count,
+            featureStdDevs: measuredSDs
         )
     }
 }

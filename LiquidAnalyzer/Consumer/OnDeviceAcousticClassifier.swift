@@ -1354,12 +1354,19 @@ public struct OnDeviceAcousticClassifier: Sendable {
         bubbleDetected: Bool
     ) -> ConsumerScanItem {
         let geom = (geometryCondition?.isEmpty == false) ? geometryCondition! : GeometryTestCondition.stationary15InBaseline.rawValue
+        let emptyBaseline = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(
+            geometryCondition: geom,
+            prototypes: prototypes
+        )
         let library = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
             geometryCondition: geom,
             prototypes: prototypes,
             minSamplesPerClass: 2
         )
-        let featureMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: features)
+        let featureMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(
+            from: features,
+            emptyBaseline: emptyBaseline?.features
+        )
         let lslResult = LSLSignatureLibraryEvaluator.evaluate(
             scanID: "SCAN_\(scanSequenceNumber ?? 0)",
             scanConfig: library.acquisitionConfig,
@@ -1371,13 +1378,66 @@ public struct OnDeviceAcousticClassifier: Sendable {
         let diagEntries = lslResult.diagnosticRankedCandidates.map {
             CandidateScoreEntry(profileID: $0.entryID, displayName: $0.displayName, distance: $0.distance)
         }
+        let deltaTag = emptyBaseline != nil ? " • Empty-Glass ΔH Subtracted" : ""
         let acousticSummary = String(
-            format: "Measured f₁ = %.0f Hz • Centroid %.0f Hz • Decay %.0f dB/s%@",
+            format: "Measured f₁ = %.0f Hz • Centroid %.0f Hz • Decay %.0f dB/s%@%@",
             features.dominantPeakHz,
             features.spectralCentroidHz,
             features.decaySlopeDBPerSec,
-            bubbleDetected ? " • HF Bubble Scatter" : ""
+            bubbleDetected ? " • HF Bubble Scatter" : "",
+            deltaTag
         )
+
+        // If an Empty-Container baseline is enrolled for this geometry and the scan sits cleanly inside the dry-shell
+        // boundary (and closer to Empty Glass than any enrolled liquid), classify deterministically as Empty Container.
+        if let emptyBaseline {
+            let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(
+                features: features,
+                emptyBaseline: emptyBaseline
+            )
+            let nearestLiquidDist = diagEntries.first?.distance ?? Double.infinity
+            if dEmpty <= 1.35 && dEmpty + 0.25 < nearestLiquidDist {
+                let conf = min(96, max(72, Int(round(exp(-0.32 * dEmpty) * 96.0))))
+                return ConsumerScanItem(
+                    scanSequenceNumber: scanSequenceNumber,
+                    batchRunID: batchRunID,
+                    batchScanIndex: batchScanIndex,
+                    batchTotalCount: batchTotalCount,
+                    geometryCondition: geometryCondition,
+                    controlSeriesTag: controlSeriesTag,
+                    aeAfWbLockState: aeAfWbLockState,
+                    targetLockState: targetLockState,
+                    targetLockScore: targetLockScore,
+                    gateDecision: "LSL_EMPTY_CONTAINER",
+                    rejectionReason: nil,
+                    status: .emptyContainer,
+                    title: "Empty Container",
+                    formulaDisplay: "EMPTY_VESSEL",
+                    statusBadgeText: "LSL-1.0 Dry Baseline • \(conf)% Fit",
+                    confidencePercent: conf,
+                    scientificNote: String(
+                        format: "Acoustic response matches enrolled Empty Container baseline (d_empty = %.2f). No liquid load delta detected.",
+                        dEmpty
+                    ),
+                    constituents: [],
+                    tuneProfile: tuneProfile,
+                    measuredPeakHz: features.dominantPeakHz,
+                    measuredCentroidHz: features.spectralCentroidHz,
+                    measuredDecayDBPerSec: features.decaySlopeDBPerSec,
+                    measuredFeatures: features,
+                    topCandidateName: "Empty Container",
+                    topCandidateDistance: dEmpty,
+                    runnerUpTitle: diagEntries.first?.displayName,
+                    secondCandidateDistance: diagEntries.first?.distance,
+                    winningMargin: diagEntries.first.map { $0.distance - dEmpty },
+                    allCandidateDistances: diagEntries,
+                    thumbnailJPEGData: thumbnailJPEGData,
+                    modeAScreeningState: .emptyContainer,
+                    deltaEmptyBaseline: deltaEmpty,
+                    deltaWaterBaseline: deltaWater
+                )
+            }
+        }
 
         switch lslResult.identityResult.status {
         case .match:

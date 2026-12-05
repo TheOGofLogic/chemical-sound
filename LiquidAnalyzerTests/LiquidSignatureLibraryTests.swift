@@ -240,4 +240,183 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(unknown.identityResult.status, .unknown)
         XCTAssertNil(unknown.identityResult.matchedEntryID)
     }
+
+    func testFourPillarDeterministicWaterVsOilAndEmptyGlassSubtraction() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+
+        let emptyFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 23.0,
+            peakDBFS: -41.20,
+            clippedSamples: 0,
+            dominantPeakHz: 2_690.0,
+            secondaryPeaksHz: [2_420.0, 3_110.0],
+            spectralCentroidHz: 3_180.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 1_950.0,
+            highFreqBubbleScatterDB: -8.10,
+            cavityMultipathDB: -2.0,
+            subBandShapeDB: [-1.80, 9.50, 6.20, -4.10, -3.20, -7.20],
+            echoReturnDB: -24.1,
+            tailSNRDB: 17.5,
+            intraScanPersistenceRatio: 0.92,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_690.0, 2_420.0, 3_110.0, nil],
+                validityMask: [1, 1, 1, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: 1.10
+            )
+        )
+
+        // Empirical 3" counter-flat Water median (from real iPhone steady sweeps 3..20)
+        let waterFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 22.8,
+            peakDBFS: -42.95,
+            clippedSamples: 0,
+            dominantPeakHz: 2_614.6,
+            secondaryPeaksHz: [2_280.0, 2_954.0],
+            spectralCentroidHz: 3_487.0,
+            midToHighBandDB: 4.5,
+            decaySlopeDBPerSec: 1_650.0,
+            highFreqBubbleScatterDB: -6.24,
+            cavityMultipathDB: -2.8,
+            subBandShapeDB: [0.53, 8.17, 4.85, -4.35, -2.05, -7.10],
+            echoReturnDB: -24.5,
+            tailSNRDB: 16.2,
+            intraScanPersistenceRatio: 0.58,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_614.6, 2_280.0, 2_954.0, nil],
+                validityMask: [1, 1, 1, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: 0.60
+            )
+        )
+
+        // Empirical 3" counter-flat Cooking Oil median (from real iPhone steady sweeps 3..20)
+        let oilFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 20.5,
+            peakDBFS: -44.00,
+            clippedSamples: 0,
+            dominantPeakHz: 2_625.0,
+            secondaryPeaksHz: [1_781.0, 2_273.0],
+            spectralCentroidHz: 3_728.0,
+            midToHighBandDB: 2.1,
+            decaySlopeDBPerSec: 745.0,
+            highFreqBubbleScatterDB: -3.70,
+            cavityMultipathDB: -3.5,
+            subBandShapeDB: [4.80, 5.30, 2.45, -4.60, -0.90, -7.10],
+            echoReturnDB: -24.7,
+            tailSNRDB: 13.2,
+            intraScanPersistenceRatio: 0.22,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_625.0, 1_781.0, 2_273.0, nil],
+                validityMask: [1, 1, 1, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: -1.28
+            )
+        )
+
+        // Real previously-ambiguous Oil sweep (#320: slight noise on persistence & subband_1, yet cleanly Oil on all 4 pillars)
+        let oilNoisySweep320 = ExtractedConsumerFeatures(
+            activeSNRDB: 19.8,
+            peakDBFS: -43.99,
+            clippedSamples: 0,
+            dominantPeakHz: 2_624.5,
+            secondaryPeaksHz: [1_773.5, 2_270.1, 2_928.5],
+            spectralCentroidHz: 3_460.5,
+            midToHighBandDB: 3.1,
+            decaySlopeDBPerSec: 745.8,
+            highFreqBubbleScatterDB: -4.98,
+            cavityMultipathDB: -3.4,
+            subBandShapeDB: [4.59, 7.04, 2.08, -4.55, -1.90, -7.20],
+            echoReturnDB: -24.6,
+            tailSNRDB: 12.8,
+            intraScanPersistenceRatio: 0.595,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_624.5, 1_773.5, 2_270.1, nil],
+                validityMask: [1, 1, 1, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: -1.251
+            )
+        )
+
+        let emptyProto = CalibratedAcousticPrototype(
+            targetID: CalibratedAcousticPrototype.emptyContainerTargetID,
+            features: emptyFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_EMPTY",
+            steadyStateSweepCount: 18
+        )
+        let waterProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: waterFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_WATER",
+            steadyStateSweepCount: 18
+        )
+        let oilProto = CalibratedAcousticPrototype(
+            targetID: "OIL_VEG",
+            features: oilFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_OIL",
+            steadyStateSweepCount: 18
+        )
+
+        let protos = [emptyProto, waterProto, oilProto]
+        let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: protos,
+            minSamplesPerClass: 2
+        )
+        XCTAssertEqual(lib.acquisitionConfig.couplingMode, "AIRBORNE_MODE_A_DELTA_EMPTY")
+        XCTAssertEqual(lib.activeDeployableEntries.count, 2)
+
+        // 1. Previously-ambiguous Oil sweep #320 must now deterministically MATCH Cooking Oil with large margin
+        let oilMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: oilNoisySweep320, emptyBaseline: emptyFeat)
+        let oilRes = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_320",
+            scanConfig: lib.acquisitionConfig,
+            features: oilMap,
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(oilRes.identityResult.status, .match)
+        XCTAssertEqual(oilRes.identityResult.matchedEntryID, "OIL_VEG")
+        XCTAssertGreaterThan(oilRes.identityResult.winningMargin ?? 0.0, 1.2)
+
+        // 2. Water sweep must deterministically MATCH Water
+        let waterMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: waterFeat, emptyBaseline: emptyFeat)
+        let waterRes = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_187",
+            scanConfig: lib.acquisitionConfig,
+            features: waterMap,
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(waterRes.identityResult.status, .match)
+        XCTAssertEqual(waterRes.identityResult.matchedEntryID, "H2O_DIST")
+
+        // 3. Empty glass scan must be cleanly recognized as Empty Container (not forced into Water or Oil)
+        let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(features: emptyFeat, emptyBaseline: emptyProto)
+        XCTAssertLessThan(dEmpty, 0.1)
+    }
 }
