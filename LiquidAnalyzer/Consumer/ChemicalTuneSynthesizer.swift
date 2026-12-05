@@ -13,17 +13,28 @@ public struct ChemicalTuneSynthesizer: Sendable {
         self.durationSeconds = durationSeconds
     }
 
+    /// Stage 3 strict entry point: synthesizes audio directly from a preserved `LSLAnalysisResult`.
+    public func synthesizeSamples(for result: LSLAnalysisResult) -> [Float] {
+        let profile = LSLPostAnalysisSonifier.buildTuneProfile(from: result)
+        let peakHz = result.measuredFeatures["dominant_peak_hz"] ?? result.measuredFeatures["sound_speed_m_s"] ?? 2_200.0
+        return synthesizeSamples(from: profile, measuredPeakHz: peakHz)
+    }
+
     public func synthesizeSamples(for item: ConsumerScanItem) -> [Float] {
+        synthesizeSamples(from: item.tuneProfile, measuredPeakHz: item.measuredPeakHz)
+    }
+
+    private func synthesizeSamples(from tuneProfile: ChemicalTuneProfile, measuredPeakHz: Double) -> [Float] {
         let totalFrames = max(1, Int(round(sampleRateHz * durationSeconds)))
         var buffer = [Double](repeating: 0.0, count: totalFrames)
 
-        let freqs = item.tuneProfile.baseFrequenciesHz.isEmpty
+        let freqs = tuneProfile.baseFrequenciesHz.isEmpty
             ? [392.00, 493.88, 587.33, 783.99]
-            : item.tuneProfile.baseFrequenciesHz
+            : tuneProfile.baseFrequenciesHz
 
-        let shimmer = max(0.65, min(1.40, item.tuneProfile.shimmerMultiplier))
-        let decayRate = max(1.0, min(3.0, item.tuneProfile.warmthDecayPerSec))
-        let resonanceDetune = ((item.measuredPeakHz.truncatingRemainder(dividingBy: 500.0)) - 250.0) * 0.00004
+        let shimmer = max(0.65, min(1.40, tuneProfile.shimmerMultiplier))
+        let decayRate = max(1.0, min(3.0, tuneProfile.warmthDecayPerSec))
+        let resonanceDetune = ((measuredPeakHz.truncatingRemainder(dividingBy: 500.0)) - 250.0) * 0.00004
 
         // 1. Warm sustained harmonic chord bed
         for (voiceIdx, baseFreq) in freqs.prefix(4).enumerated() {

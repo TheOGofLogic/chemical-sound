@@ -130,6 +130,7 @@ fun LiquidAnalyzerConsumerApp(
     var selectedTab by remember { mutableStateOf(PrimaryTab.SCAN) }
     var flowState by remember { mutableStateOf(ScanScreenState.HOME) }
     var armedComparatorStage by remember { mutableStateOf<ComparatorStage?>(null) }
+    var armedEnrollEntryId by remember { mutableStateOf<String?>(null) }
     var comparatorRefreshTick by remember { mutableIntStateOf(0) }
     var scanProgress by remember { mutableFloatStateOf(0f) }
     var currentResult by remember { mutableStateOf<ScanResultItem?>(null) }
@@ -146,16 +147,20 @@ fun LiquidAnalyzerConsumerApp(
         )
     }
 
-    fun triggerScanWithStage(stage: ComparatorStage?) {
+    fun triggerScanWithStage(stage: ComparatorStage?, enrollId: String? = null) {
         activeScanJob = scope.launch {
             flowState = ScanScreenState.SCANNING
             scanProgress = 0.08f
-            val outcome = audioEngine.executeConsumerScan(comparatorStage = stage) { scanProgress = it }
+            val outcome = audioEngine.executeConsumerScan(
+                comparatorStage = stage,
+                enrollEntryId = enrollId
+            ) { scanProgress = it }
             outcome.fold(
                 onSuccess = { item ->
                     currentResult = item
                     comparatorRefreshTick++
                     armedComparatorStage = null
+                    armedEnrollEntryId = null
                     if (item.status != MatchStatus.INVALID_MEASUREMENT) {
                         history = listOf(item) + history.take(29)
                     }
@@ -174,15 +179,17 @@ fun LiquidAnalyzerConsumerApp(
     ) { perms ->
         hasCameraPerm = perms[Manifest.permission.CAMERA] == true
         if (perms[Manifest.permission.RECORD_AUDIO] == true && flowState == ScanScreenState.AIM) {
-            triggerScanWithStage(armedComparatorStage)
+            triggerScanWithStage(armedComparatorStage, armedEnrollEntryId)
         } else if (perms.containsKey(Manifest.permission.RECORD_AUDIO) && perms[Manifest.permission.RECORD_AUDIO] != true) {
             alertMessage = "Microphone access is required so Liquid Analyzer can measure sound-wave reflections."
         }
     }
 
     val emptyHz = remember(comparatorRefreshTick) { audioEngine.emptyCupPeakHz }
-    val waterHz = remember(comparatorRefreshTick) { audioEngine.waterBlankPeakHz }
-    val isComparatorReady = emptyHz != null && waterHz != null
+    val enrolledCounts = remember(comparatorRefreshTick) { audioEngine.signatureLibrary.enrolledSampleCounts() }
+    val activeValidatedCount = remember(comparatorRefreshTick) { audioEngine.signatureLibrary.activeValidatedEntryIds().size }
+    val totalCatalogCount = audioEngine.signatureLibrary.catalog.size
+    val isComparatorReady = activeValidatedCount > 0
 
     Scaffold(
         bottomBar = {
@@ -233,7 +240,9 @@ fun LiquidAnalyzerConsumerApp(
                         )
                         ScanScreenState.COMPARATOR -> ComparatorWizardScreen(
                             emptyCupHz = emptyHz,
-                            waterBlankHz = waterHz,
+                            enrolledCounts = enrolledCounts,
+                            activeValidatedCount = activeValidatedCount,
+                            totalCatalogCount = totalCatalogCount,
                             onClose = { flowState = ScanScreenState.HOME },
                             onReset = {
                                 audioEngine.clearComparatorBaselines()
@@ -241,6 +250,15 @@ fun LiquidAnalyzerConsumerApp(
                             },
                             onSelectStage = { stage ->
                                 armedComparatorStage = stage
+                                armedEnrollEntryId = null
+                                if (!hasCameraPerm) {
+                                    permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                                }
+                                flowState = ScanScreenState.AIM
+                            },
+                            onEnrollEntry = { entryId ->
+                                armedComparatorStage = null
+                                armedEnrollEntryId = entryId
                                 if (!hasCameraPerm) {
                                     permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
                                 }
@@ -250,8 +268,10 @@ fun LiquidAnalyzerConsumerApp(
                         ScanScreenState.AIM -> AimScreen(
                             hasCameraPerm = hasCameraPerm,
                             armedStage = armedComparatorStage,
+                            armedEnrollEntryId = armedEnrollEntryId,
                             onBack = {
                                 armedComparatorStage = null
+                                armedEnrollEntryId = null
                                 flowState = ScanScreenState.HOME
                             },
                             onGear = { selectedTab = PrimaryTab.MORE },
@@ -262,7 +282,7 @@ fun LiquidAnalyzerConsumerApp(
                                 if (!hasMic) {
                                     permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA))
                                 } else {
-                                    triggerScanWithStage(armedComparatorStage)
+                                    triggerScanWithStage(armedComparatorStage, armedEnrollEntryId)
                                 }
                             }
                         )
@@ -487,11 +507,11 @@ private fun HomeDashboardScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("3-Step Cup Comparator", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = HeaderNavy)
+                        Text("Active Liquid Signature Library", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = HeaderNavy)
                         if (isComparatorReady) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "READY",
+                                "ACTIVE",
                                 color = ResultGreen1,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
@@ -503,7 +523,7 @@ private fun HomeDashboardScreen(
                         }
                     }
                     Text(
-                        "Stationary same-cup comparator (Empty → Water → Sample) for clear liquids.",
+                        "Stage 1: Enroll verified physical liquid samples in your vessel before classifying unknowns.",
                         fontSize = 12.sp,
                         color = Color(0xFF475569)
                     )
@@ -512,23 +532,35 @@ private fun HomeDashboardScreen(
             }
         }
 
-        LearnCardItem("Multi-Modal Sensor Fusion", "Combines real-time camera color, turbidity & meniscus analysis with acoustic resonance.", ScanBlue)
-        LearnCardItem("Smart Empty-Cup Safety", "Verifies real liquid coupling to prevent false matches on dry glassware or flat surfaces.", ResultGreen1)
-        LearnCardItem("Composition & pH Reference", "Explore nominal formulas, pH ranges, and literature breakdowns offline.", CompOrange)
-        LearnCardItem("Chemical Tune & Spoken Readout", "Play polyphonic chemical chords and hear instant spoken result summaries.", TunePurple)
+        LearnCardItem("LSL-1.0 Verified Library Matching", "Never forces unknown liquids into a chemical name. Returns MATCH, AMBIGUOUS, UNKNOWN, or INVALID.", ScanBlue)
+        LearnCardItem("Deconvolved Acoustic Features", "48 kHz ESS inverse-filter deconvolution isolates container reflections from direct speaker bleed.", ResultGreen1)
+        LearnCardItem("Separated Reference vs. Measured", "Identity, Known Reference Description, and Measured Composition Estimate are never conflated.", CompOrange)
+        LearnCardItem("Post-Analysis Musical Encoding", "Sonification is generated strictly after measurement & classification from preserved outputs.", TunePurple)
     }
 }
 
 @Composable
 private fun ComparatorWizardScreen(
     emptyCupHz: Double?,
-    waterBlankHz: Double?,
+    enrolledCounts: Map<String, Int>,
+    activeValidatedCount: Int,
+    totalCatalogCount: Int,
     onClose: () -> Unit,
     onReset: () -> Unit,
-    onSelectStage: (ComparatorStage) -> Unit
+    onSelectStage: (ComparatorStage) -> Unit,
+    onEnrollEntry: (String) -> Unit
 ) {
+    val quickTargets = listOf(
+        "H2O_DIST" to "Distilled / Tap Water (H₂O)",
+        "NACL_AQ_SEAWATER" to "Saltwater / Saline (H₂O + NaCl)",
+        "VIN_WHITE_5PCT" to "White Vinegar (5% Acetic)",
+        "ETOH_PURE" to "Ethanol (C₂H₅OH)",
+        "OIL_OLIVE" to "Olive / Cooking Oil",
+        "MILK_WHOLE" to "Whole Milk"
+    )
+
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFF1F5FB))) {
-        TopHeaderBar(title = "3-Step Cup Comparator", onBack = onClose)
+        TopHeaderBar(title = "Active Signature Library (LSL-1.0)", onBack = onClose)
 
         Column(
             modifier = Modifier
@@ -537,46 +569,50 @@ private fun ComparatorWizardScreen(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Stationary Clear-Liquid Comparator", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = HeaderNavy)
+            Text("Stage 1: Enroll Verified Samples", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = HeaderNavy)
             Text(
-                "Keep your phone and cup at a fixed position to compare clear or fizzy household liquids against your Empty Cup and Water Blank.",
+                "Catalog loaded: $totalCatalogCount liquid classes/families. Active validated models for this vessel: $activeValidatedCount. Record >=2 verified scans per liquid in the same cup/position to activate matching.",
                 fontSize = 13.sp,
                 color = Color(0xFF475569)
             )
 
             ComparatorStepCard(
-                stepNum = "1",
-                title = "Step 1 • Scan Empty Cup",
-                statusLabel = if (emptyCupHz != null) "LOCKED (${emptyCupHz.roundToInt()} Hz)" else "REQUIRED",
+                stepNum = "0",
+                title = "Optional • Lock Empty Cup Baseline",
+                statusLabel = if (emptyCupHz != null) "LOCKED (${emptyCupHz.roundToInt()} Hz)" else "DRY VESSEL",
                 isComplete = emptyCupHz != null,
-                description = "Place your dry empty glass in position to lock its unloaded shell resonance.",
-                buttonTitle = "Scan & Lock Empty Cup",
+                description = "Lock your dry empty vessel resonance to verify liquid loading.",
+                buttonTitle = "Scan Empty Cup",
                 onAction = { onSelectStage(ComparatorStage.EMPTY_CUP) }
             )
 
-            ComparatorStepCard(
-                stepNum = "2",
-                title = "Step 2 • Scan Water Blank",
-                statusLabel = if (waterBlankHz != null) "LOCKED (${waterBlankHz.roundToInt()} Hz)" else "NEXT",
-                isComplete = waterBlankHz != null,
-                description = "Pour clean water to a repeatable fill mark and lock the aqueous mass-loading baseline.",
-                buttonTitle = "Scan & Lock Water Blank",
-                onAction = { onSelectStage(ComparatorStage.WATER_BLANK) }
-            )
+            quickTargets.forEachIndexed { idx, (entryId, label) ->
+                val count = enrolledCounts[entryId] ?: 0
+                val active = count >= AndroidLiquidSignatureLibrary.MIN_SAMPLES_TO_VALIDATE
+                ComparatorStepCard(
+                    stepNum = "${idx + 1}",
+                    title = label,
+                    statusLabel = if (active) "VALIDATED ($count scans)" else "$count / ${AndroidLiquidSignatureLibrary.MIN_SAMPLES_TO_VALIDATE} SCANS",
+                    isComplete = active,
+                    description = "Place verified '$label' in the exact same vessel/fill mark and record a controlled training scan.",
+                    buttonTitle = if (active) "Add Another Verified Scan ($label)" else "Enroll Verified Sample",
+                    onAction = { onEnrollEntry(entryId) }
+                )
+            }
 
             ComparatorStepCard(
-                stepNum = "3",
-                title = "Step 3 • Scan Test Liquid",
-                statusLabel = if (emptyCupHz != null && waterBlankHz != null) "READY" else "LOCK STEPS 1–2 FIRST",
-                isComplete = false,
-                description = "Empty, dry, and pour your test liquid to the same fill mark to evaluate ΔF/F_water, meniscus, and bubble scatter.",
-                buttonTitle = "Scan & Identify Test Liquid",
+                stepNum = "✓",
+                title = "Stage 2 • Classify Unknown Liquid",
+                statusLabel = if (activeValidatedCount > 0) "$activeValidatedCount ACTIVE" else "LIBRARY EMPTY",
+                isComplete = activeValidatedCount > 0,
+                description = "Evaluate an unknown sample strictly against validated classes above. Unseen liquids return UNKNOWN / NOT IN ACTIVE LIBRARY.",
+                buttonTitle = "Scan Unknown Sample",
                 onAction = { onSelectStage(ComparatorStage.TEST_SAMPLE) }
             )
 
-            if (emptyCupHz != null || waterBlankHz != null) {
+            if (emptyCupHz != null || enrolledCounts.isNotEmpty()) {
                 TextButton(onClick = onReset, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("Reset Saved Cup Baselines", color = Color.Red)
+                    Text("Reset Local Vessel Library", color = Color.Red)
                 }
             }
         }
@@ -658,15 +694,17 @@ private fun StepPill(modifier: Modifier, num: String, label: String, color: Colo
 private fun AimScreen(
     hasCameraPerm: Boolean,
     armedStage: ComparatorStage?,
+    armedEnrollEntryId: String? = null,
     onBack: () -> Unit,
     onGear: () -> Unit,
     onScan: () -> Unit
 ) {
-    val scanLabel = when (armedStage) {
-        ComparatorStage.EMPTY_CUP -> "SCAN EMPTY CUP"
-        ComparatorStage.WATER_BLANK -> "SCAN WATER BLANK"
-        ComparatorStage.TEST_SAMPLE -> "SCAN TEST LIQUID"
-        null -> "SCAN 1×"
+    val scanLabel = when {
+        armedEnrollEntryId != null -> "ENROLL $armedEnrollEntryId"
+        armedStage == ComparatorStage.EMPTY_CUP -> "SCAN EMPTY CUP"
+        armedStage == ComparatorStage.WATER_BLANK -> "ENROLL WATER"
+        armedStage == ComparatorStage.TEST_SAMPLE -> "CLASSIFY UNKNOWN"
+        else -> "SCAN 1×"
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -689,7 +727,8 @@ private fun AimScreen(
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        if (armedStage != null) "3-Step Comparator Active" else "MODE_AF • Optical + Acoustic Fusion",
+                        if (armedEnrollEntryId != null) "Stage 1: Enrolling $armedEnrollEntryId"
+                        else "LSL-1.0 • Verified Signature Library",
                         color = ScanCyan,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -726,7 +765,7 @@ private fun AimScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "On-device optical chromaticity + 48 kHz acoustic resonance",
+                        "Deconvolved 48 kHz ESS acoustic signature (LSL-1.0)",
                         color = Color.White,
                         fontSize = 11.sp
                     )
@@ -824,7 +863,7 @@ private fun ScanningScreen(progress: Float, onCancel: () -> Unit) {
         Spacer(modifier = Modifier.height(24.dp))
         Text("Analyzing Liquid...", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(6.dp))
-        Text("Fusing optical colorimetry & acoustic resonance", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+        Text("Deconvolving acoustic response & checking Active Library", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
 
         Spacer(modifier = Modifier.height(28.dp))
         LinearProgressIndicator(

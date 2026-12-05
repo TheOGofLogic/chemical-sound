@@ -7,7 +7,7 @@ plugins {
 // Automatically sync verified Float32 WAV stimuli & manifest from ../Assets into Android assets
 val syncWaveformAssets by tasks.registering(Copy::class) {
     from("../../Assets") {
-        include("*.wav", "waveform_manifest.json")
+        include("*.wav", "waveform_manifest.json", "catalog_v1_100plus.json")
     }
     into("src/main/assets")
 }
@@ -24,8 +24,8 @@ android {
         applicationId = "org.liquidanalyzer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()) ?: 8
-        versionName = "0.5.0"
+        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()) ?: 9
+        versionName = "0.6.0"
     }
 
     signingConfigs {

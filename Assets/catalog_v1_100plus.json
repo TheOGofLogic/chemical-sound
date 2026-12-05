@@ -1,0 +1,3924 @@
+{
+  "schema_version": "LSL-1.0.0",
+  "catalog_id": "LSL_CATALOG_CORE_108",
+  "catalog_version": "1.0.0",
+  "entry_count": 108,
+  "validated_active_count": 0,
+  "governing_notice": "All entries are initialized as UNMEASURED_CATALOG_ONLY. No chemical identity may be returned until Stage 1 verified physical measurements under a locked AcquisitionConfig promote the entry to VALIDATED_DEPLOYABLE.",
+  "entries": [
+    {
+      "entry_id": "H2O_DIST",
+      "display_name": "Distilled / Deionized Water",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O",
+        "typical_constituents": [
+          {
+            "name": "Water (H2O)",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 99.9%+ H2O.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99.9%+ H2O",
+      "known_variants_and_mixtures": [
+        "Milli-Q",
+        "Distilled"
+      ],
+      "known_interferents": [
+        "Tap water",
+        "Dilute vinegar",
+        "Low-salinity water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_TAP",
+      "display_name": "Municipal Tap Water",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O + trace minerals",
+        "typical_constituents": [
+          {
+            "name": "Water + dissolved minerals",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: TDS 50–500 ppm.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "TDS 50–500 ppm",
+      "known_variants_and_mixtures": [
+        "Hard tap",
+        "Soft tap"
+      ],
+      "known_interferents": [
+        "Distilled water",
+        "Spring water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_SPRING",
+      "display_name": "Mineral / Spring Water",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O + Ca2+/Mg2+/HCO3-",
+        "typical_constituents": [
+          {
+            "name": "Water + mineral ions",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: TDS 100–1500 ppm.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "TDS 100–1500 ppm",
+      "known_variants_and_mixtures": [
+        "Still mineral"
+      ],
+      "known_interferents": [
+        "Tap water",
+        "Distilled water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_SPARKLING",
+      "display_name": "Carbonated / Sparkling Water",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O + CO2(aq)",
+        "typical_constituents": [
+          {
+            "name": "Water + dissolved CO2",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 3–8 g/L CO2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3–8 g/L CO2",
+      "known_variants_and_mixtures": [
+        "Seltzer",
+        "Club soda"
+      ],
+      "known_interferents": [
+        "Tonic water",
+        "Clear soda"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_HEAVY",
+      "display_name": "Deuterium Oxide (Heavy Water)",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "D2O",
+        "typical_constituents": [
+          {
+            "name": "Deuterium oxide",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 99%+ D2O.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ D2O",
+      "known_variants_and_mixtures": [
+        "NMR grade D2O"
+      ],
+      "known_interferents": [
+        "Distilled water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_H2O2_3PCT",
+      "display_name": "Hydrogen Peroxide (3% Aqueous)",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O + H2O2",
+        "typical_constituents": [
+          {
+            "name": "Water + 3% H2O2",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 2.5–3.5% w/w H2O2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2.5–3.5% w/w H2O2",
+      "known_variants_and_mixtures": [
+        "Stabilized OTC 3%"
+      ],
+      "known_interferents": [
+        "Distilled water",
+        "Sparkling water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_H2O2_10PCT",
+      "display_name": "Hydrogen Peroxide (6–12% Aqueous)",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O + H2O2",
+        "typical_constituents": [
+          {
+            "name": "Water + H2O2",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 6–12% w/w H2O2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "6–12% w/w H2O2",
+      "known_variants_and_mixtures": [
+        "Cosmetic/lab peroxide"
+      ],
+      "known_interferents": [
+        "3% H2O2",
+        "Water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "H2O_BOILED_DEGASSED",
+      "display_name": "Degassed Water",
+      "family_id": "AQUEOUS_WATER",
+      "entry_kind": "PURE_SUBSTANCE",
+      "known_reference_description": {
+        "typical_formula": "H2O (degassed)",
+        "typical_constituents": [
+          {
+            "name": "De-aerated water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_WATER'; typical range: 99.9%+ H2O, low O2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99.9%+ H2O, low O2",
+      "known_variants_and_mixtures": [
+        "Boiled/vacuum degassed"
+      ],
+      "known_interferents": [
+        "Distilled water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NACL_AQ_ISOTONIC",
+      "display_name": "Isotonic Saline (0.9% NaCl)",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Water + Sodium Chloride",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 0.85–0.95% w/w NaCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "0.85–0.95% w/w NaCl",
+      "known_variants_and_mixtures": [
+        "Medical saline"
+      ],
+      "known_interferents": [
+        "Tap water",
+        "Dilute KCl"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NACL_AQ_LOW",
+      "display_name": "Low-Salinity Saltwater (1–3% NaCl)",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Water + Sodium Chloride",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 1–3% w/w NaCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1–3% w/w NaCl",
+      "known_variants_and_mixtures": [
+        "Brackish water"
+      ],
+      "known_interferents": [
+        "Seawater",
+        "Dilute sucrose"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NACL_AQ_SEAWATER",
+      "display_name": "Seawater / 3.5% NaCl Family",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaCl + sea salts",
+        "typical_constituents": [
+          {
+            "name": "Water + sea salts",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 3.0–4.0% w/w salinity.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3.0–4.0% w/w salinity",
+      "known_variants_and_mixtures": [
+        "Ocean water",
+        "Artificial seawater"
+      ],
+      "known_interferents": [
+        "Low-salinity NaCl",
+        "MgSO4 solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NACL_AQ_BRINE_MED",
+      "display_name": "Medium Brine (5–15% NaCl)",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Water + Sodium Chloride",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 5–15% w/w NaCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–15% w/w NaCl",
+      "known_variants_and_mixtures": [
+        "Pickling brine"
+      ],
+      "known_interferents": [
+        "CaCl2 brine",
+        "Sugar syrup"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NACL_AQ_BRINE_SAT",
+      "display_name": "Saturated NaCl Brine (20–26% NaCl)",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Water + Sodium Chloride",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 20–26% w/w NaCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "20–26% w/w NaCl",
+      "known_variants_and_mixtures": [
+        "Saturated halite brine"
+      ],
+      "known_interferents": [
+        "CaCl2 solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "KCL_AQ_FAMILY",
+      "display_name": "Potassium Chloride Solution",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + KCl",
+        "typical_constituents": [
+          {
+            "name": "Water + KCl",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 1–20% w/w KCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1–20% w/w KCl",
+      "known_variants_and_mixtures": [
+        "Electrode storage KCl"
+      ],
+      "known_interferents": [
+        "NaCl solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CACL2_AQ_FAMILY",
+      "display_name": "Calcium Chloride Brine",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CaCl2",
+        "typical_constituents": [
+          {
+            "name": "Water + CaCl2",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 5–35% w/w CaCl2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–35% w/w CaCl2",
+      "known_variants_and_mixtures": [
+        "De-icing brine"
+      ],
+      "known_interferents": [
+        "NaCl brine",
+        "MgCl2 brine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MGSO4_AQ_FAMILY",
+      "display_name": "Magnesium Sulfate (Epsom) Solution",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + MgSO4",
+        "typical_constituents": [
+          {
+            "name": "Water + MgSO4",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 2–25% w/w MgSO4.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2–25% w/w MgSO4",
+      "known_variants_and_mixtures": [
+        "Epsom bath solution"
+      ],
+      "known_interferents": [
+        "NaCl solution",
+        "Na2SO4 solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NAHCO3_AQ_FAMILY",
+      "display_name": "Sodium Bicarbonate Solution",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaHCO3",
+        "typical_constituents": [
+          {
+            "name": "Water + Baking Soda",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 1–8% w/w NaHCO3.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1–8% w/w NaHCO3",
+      "known_variants_and_mixtures": [
+        "Alkaline buffer"
+      ],
+      "known_interferents": [
+        "Dilute NaCl",
+        "Tap water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NA2CO3_AQ_FAMILY",
+      "display_name": "Sodium Carbonate Solution",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + Na2CO3",
+        "typical_constituents": [
+          {
+            "name": "Water + Washing Soda",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 2–15% w/w Na2CO3.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2–15% w/w Na2CO3",
+      "known_variants_and_mixtures": [
+        "Soda ash solution"
+      ],
+      "known_interferents": [
+        "NaHCO3 solution",
+        "NaOH dilute"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NAOCL_BLEACH_FAMILY",
+      "display_name": "Sodium Hypochlorite (Household Bleach)",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NaOCl",
+        "typical_constituents": [
+          {
+            "name": "Water + NaOCl",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 3–8.25% w/w NaOCl.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3–8.25% w/w NaOCl",
+      "known_variants_and_mixtures": [
+        "Laundry bleach"
+      ],
+      "known_interferents": [
+        "Medium NaCl brine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "NH4OH_AQ_FAMILY",
+      "display_name": "Aqueous Ammonia Solution",
+      "family_id": "AQUEOUS_ELECTROLYTES",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + NH3",
+        "typical_constituents": [
+          {
+            "name": "Water + Ammonia",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'AQUEOUS_ELECTROLYTES'; typical range: 2–10% w/w NH3.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2–10% w/w NH3",
+      "known_variants_and_mixtures": [
+        "Household ammonia"
+      ],
+      "known_interferents": [
+        "Water",
+        "Dilute ethanol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_PURE",
+      "display_name": "Anhydrous / 99%+ Ethanol",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH",
+        "typical_constituents": [
+          {
+            "name": "Ethanol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 99–100% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99–100% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "200-proof ethanol"
+      ],
+      "known_interferents": [
+        "Methanol",
+        "Isopropanol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_95_AZEOTROPE",
+      "display_name": "Rectified Spirit (95% Ethanol)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 94–96% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "94–96% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "190-proof spirit"
+      ],
+      "known_interferents": [
+        "Anhydrous ethanol",
+        "Isopropanol 91%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_70_DISINFECTANT",
+      "display_name": "Ethanol–Water (70% v/v)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 65–75% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "65–75% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "70% lab ethanol"
+      ],
+      "known_interferents": [
+        "Isopropanol 70%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_40_SPIRIT",
+      "display_name": "Ethanol–Water (35–45% v/v / Spirits)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 35–45% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "35–45% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "Vodka",
+        "Gin",
+        "White rum"
+      ],
+      "known_interferents": [
+        "20–30% ethanol (non-monotonic c curve)"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_20_FORTIFIED",
+      "display_name": "Ethanol–Water (15–25% v/v)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 15–25% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "15–25% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "Sake",
+        "Fortified base"
+      ],
+      "known_interferents": [
+        "40% ethanol (sound-speed ambiguity zone)"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_12_WINE_BASE",
+      "display_name": "Ethanol–Water (8–15% v/v)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 8–15% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "8–15% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "Dry wine alcohol range"
+      ],
+      "known_interferents": [
+        "Water",
+        "Dilute sugar solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETOH_05_BEER_BASE",
+      "display_name": "Ethanol–Water (3–7% v/v)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H5OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Ethanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 3–7% v/v ethanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3–7% v/v ethanol",
+      "known_variants_and_mixtures": [
+        "Light beer range"
+      ],
+      "known_interferents": [
+        "Water",
+        "Dilute vinegar"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "IPA_PURE",
+      "display_name": "Isopropyl Alcohol (99% IPA)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H8O",
+        "typical_constituents": [
+          {
+            "name": "Isopropanol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 98–100% v/v IPA.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "98–100% v/v IPA",
+      "known_variants_and_mixtures": [
+        "Electronics-grade IPA"
+      ],
+      "known_interferents": [
+        "Ethanol 99%",
+        "n-Propanol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "IPA_91_AQ",
+      "display_name": "Isopropyl Alcohol (91% Aqueous)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H8O + H2O",
+        "typical_constituents": [
+          {
+            "name": "Isopropanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 89–92% v/v IPA.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "89–92% v/v IPA",
+      "known_variants_and_mixtures": [
+        "Pharmacy 91% IPA"
+      ],
+      "known_interferents": [
+        "Ethanol 95%",
+        "IPA 70%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "IPA_70_AQ",
+      "display_name": "Isopropyl Alcohol (70% Rubbing Alcohol)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H8O + H2O",
+        "typical_constituents": [
+          {
+            "name": "Isopropanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 68–72% v/v IPA.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "68–72% v/v IPA",
+      "known_variants_and_mixtures": [
+        "OTC rubbing alcohol"
+      ],
+      "known_interferents": [
+        "Ethanol 70%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MEOH_PURE",
+      "display_name": "Methanol (Pure)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "CH3OH",
+        "typical_constituents": [
+          {
+            "name": "Methanol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 99%+ methanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ methanol",
+      "known_variants_and_mixtures": [
+        "Lab methanol"
+      ],
+      "known_interferents": [
+        "Ethanol",
+        "Acetone"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MEOH_AQ_FAMILY",
+      "display_name": "Methanol–Water Mixtures",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "CH3OH + H2O",
+        "typical_constituents": [
+          {
+            "name": "Methanol + Water",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 10–90% v/v methanol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–90% v/v methanol",
+      "known_variants_and_mixtures": [
+        "Windshield fluid base"
+      ],
+      "known_interferents": [
+        "Ethanol–water mixtures"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "PROPYLENE_GLYCOL_PURE",
+      "display_name": "Propylene Glycol (USP)",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H8O2",
+        "typical_constituents": [
+          {
+            "name": "1,2-Propanediol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 99%+ propylene glycol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ propylene glycol",
+      "known_variants_and_mixtures": [
+        "Food/pharma PG"
+      ],
+      "known_interferents": [
+        "Ethylene glycol",
+        "Glycerol–water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "GLYCEROL_AQ_FAMILY",
+      "display_name": "Glycerol / Glycerin & Aqueous Family",
+      "family_id": "ALCOHOLS_AND_MIXTURES",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H8O3 (+ H2O)",
+        "typical_constituents": [
+          {
+            "name": "Glycerol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ALCOHOLS_AND_MIXTURES'; typical range: 10–100% w/w glycerol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–100% w/w glycerol",
+      "known_variants_and_mixtures": [
+        "Pure glycerin",
+        "Glycerol–water"
+      ],
+      "known_interferents": [
+        "Corn syrup",
+        "Propylene glycol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "VIN_WHITE_5PCT",
+      "display_name": "Distilled White Vinegar (5% Acetic)",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CH3COOH",
+        "typical_constituents": [
+          {
+            "name": "Water + Acetic Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 4.5–5.5% w/v acetic acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4.5–5.5% w/v acetic acid",
+      "known_variants_and_mixtures": [
+        "Household white vinegar"
+      ],
+      "known_interferents": [
+        "Distilled water",
+        "Citric acid 5%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "VIN_CLEANING_10PCT",
+      "display_name": "Cleaning / Pickling Vinegar (6–10%)",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CH3COOH",
+        "typical_constituents": [
+          {
+            "name": "Water + Acetic Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 6–10% w/v acetic acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "6–10% w/v acetic acid",
+      "known_variants_and_mixtures": [
+        "Cleaning vinegar"
+      ],
+      "known_interferents": [
+        "White vinegar 5%",
+        "Saline"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "VIN_APPLE_CIDER",
+      "display_name": "Apple Cider Vinegar",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CH3COOH + malic",
+        "typical_constituents": [
+          {
+            "name": "Water + Acetic/Malic acids",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 4.5–5.5% acidity.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4.5–5.5% acidity",
+      "known_variants_and_mixtures": [
+        "Filtered ACV",
+        "Unfiltered ACV"
+      ],
+      "known_interferents": [
+        "White vinegar",
+        "Iced tea"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "VIN_BALSAMIC",
+      "display_name": "Balsamic Vinegar",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CH3COOH + grape must",
+        "typical_constituents": [
+          {
+            "name": "Acetic acid + sugars/must",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 6% acidity + high solids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "6% acidity + high solids",
+      "known_variants_and_mixtures": [
+        "Modena balsamic"
+      ],
+      "known_interferents": [
+        "Soy sauce",
+        "Molasses dilution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "VIN_RICE",
+      "display_name": "Rice Vinegar",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CH3COOH",
+        "typical_constituents": [
+          {
+            "name": "Water + Acetic Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 4–4.5% acidity.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4–4.5% acidity",
+      "known_variants_and_mixtures": [
+        "Unseasoned rice vinegar"
+      ],
+      "known_interferents": [
+        "White vinegar",
+        "Water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ACETIC_GLACIAL",
+      "display_name": "Glacial Acetic Acid",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "CH3COOH",
+        "typical_constituents": [
+          {
+            "name": "Acetic acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 99%+ acetic acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ acetic acid",
+      "known_variants_and_mixtures": [
+        "Lab glacial acetic"
+      ],
+      "known_interferents": [
+        "Ethanol",
+        "Ethyl acetate"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CITRIC_AQ_FAMILY",
+      "display_name": "Citric Acid Aqueous Solution",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C6H8O7",
+        "typical_constituents": [
+          {
+            "name": "Water + Citric Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 1–30% w/w citric acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1–30% w/w citric acid",
+      "known_variants_and_mixtures": [
+        "Descaler solution"
+      ],
+      "known_interferents": [
+        "Lemon juice",
+        "Vinegar"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "LACTIC_AQ_FAMILY",
+      "display_name": "Lactic Acid Aqueous Solution",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C3H6O3",
+        "typical_constituents": [
+          {
+            "name": "Water + Lactic Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 5–88% w/w lactic acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–88% w/w lactic acid",
+      "known_variants_and_mixtures": [
+        "Food acidulant"
+      ],
+      "known_interferents": [
+        "Citric acid",
+        "Glycerol–water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "PHOSPHORIC_AQ_DILUTE",
+      "display_name": "Dilute Phosphoric Acid",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + H3PO4",
+        "typical_constituents": [
+          {
+            "name": "Water + Phosphoric Acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 1–25% w/w H3PO4.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1–25% w/w H3PO4",
+      "known_variants_and_mixtures": [
+        "Acidulant/rust converter"
+      ],
+      "known_interferents": [
+        "Citric acid",
+        "Brine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "LEMON_LIME_JUICE",
+      "display_name": "Lemon / Lime Juice",
+      "family_id": "ORGANIC_ACIDS_VINEGARS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + citric acid",
+        "typical_constituents": [
+          {
+            "name": "Water + 4–6% citric acid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'ORGANIC_ACIDS_VINEGARS'; typical range: 4–6% citric acid.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4–6% citric acid",
+      "known_variants_and_mixtures": [
+        "Fresh lemon",
+        "Bottled lime"
+      ],
+      "known_interferents": [
+        "Citric acid solution",
+        "Vinegar"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "SUC_AQ_LOW",
+      "display_name": "Dilute Sucrose Solution (5–15% Brix)",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C12H22O11",
+        "typical_constituents": [
+          {
+            "name": "Water + Sucrose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 5–15% w/w sucrose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–15% w/w sucrose",
+      "known_variants_and_mixtures": [
+        "Sweetened beverage base"
+      ],
+      "known_interferents": [
+        "Fruit juice",
+        "Saline"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "SUC_AQ_MED",
+      "display_name": "Medium Sucrose Solution (20–40% Brix)",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C12H22O11",
+        "typical_constituents": [
+          {
+            "name": "Water + Sucrose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 20–40% w/w sucrose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "20–40% w/w sucrose",
+      "known_variants_and_mixtures": [
+        "Light syrup"
+      ],
+      "known_interferents": [
+        "Glucose solution",
+        "Medium brine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "SUC_SIMPLE_SYRUP",
+      "display_name": "Simple Syrup (50–65% Brix)",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C12H22O11",
+        "typical_constituents": [
+          {
+            "name": "Water + Sucrose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 50–65% w/w sucrose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "50–65% w/w sucrose",
+      "known_variants_and_mixtures": [
+        "1:1 and 2:1 simple syrup"
+      ],
+      "known_interferents": [
+        "Maple syrup",
+        "Agave nectar"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "GLUCOSE_AQ_FAMILY",
+      "display_name": "D-Glucose (Dextrose) Solution",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C6H12O6",
+        "typical_constituents": [
+          {
+            "name": "Water + Glucose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 5–40% w/w glucose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–40% w/w glucose",
+      "known_variants_and_mixtures": [
+        "Dextrose standard"
+      ],
+      "known_interferents": [
+        "Sucrose solution",
+        "Fructose solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "FRUCTOSE_AQ_FAMILY",
+      "display_name": "Fructose Aqueous Solution",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C6H12O6",
+        "typical_constituents": [
+          {
+            "name": "Water + Fructose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 5–50% w/w fructose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–50% w/w fructose",
+      "known_variants_and_mixtures": [
+        "HFCS base"
+      ],
+      "known_interferents": [
+        "Glucose solution",
+        "Sucrose solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MALTOSE_AQ_FAMILY",
+      "display_name": "Maltose / Wort Solution",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C12H22O11",
+        "typical_constituents": [
+          {
+            "name": "Water + Maltose",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 5–30% w/w maltose.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–30% w/w maltose",
+      "known_variants_and_mixtures": [
+        "Brewing wort"
+      ],
+      "known_interferents": [
+        "Sucrose solution",
+        "Glucose solution"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "HONEY_RAW",
+      "display_name": "Honey (Liquid)",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Fructose + Glucose + H2O",
+        "typical_constituents": [
+          {
+            "name": "Invert sugars + 16–20% H2O",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 78–84% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "78–84% Brix",
+      "known_variants_and_mixtures": [
+        "Clover honey",
+        "Wildflower honey"
+      ],
+      "known_interferents": [
+        "Corn syrup",
+        "Glycerol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MAPLE_SYRUP",
+      "display_name": "Maple Syrup",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + Sucrose",
+        "typical_constituents": [
+          {
+            "name": "Sucrose + 33% H2O",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 66–68% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "66–68% Brix",
+      "known_variants_and_mixtures": [
+        "Grade A amber/dark"
+      ],
+      "known_interferents": [
+        "Simple syrup",
+        "Agave nectar"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CORN_SYRUP",
+      "display_name": "Corn Syrup (Light / Dark)",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Glucose polymers + H2O",
+        "typical_constituents": [
+          {
+            "name": "Maltose/glucose + H2O",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 75–82% solids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "75–82% solids",
+      "known_variants_and_mixtures": [
+        "Light corn syrup"
+      ],
+      "known_interferents": [
+        "Honey",
+        "Glycerol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "AGAVE_NECTAR",
+      "display_name": "Agave Syrup",
+      "family_id": "SUGARS_AND_SYRUPS",
+      "entry_kind": "CONCENTRATION_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Fructose + H2O",
+        "typical_constituents": [
+          {
+            "name": "Fructose + 25% H2O",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SUGARS_AND_SYRUPS'; typical range: 72–76% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "72–76% Brix",
+      "known_variants_and_mixtures": [
+        "Blue agave"
+      ],
+      "known_interferents": [
+        "Maple syrup",
+        "Simple syrup"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_OLIVE",
+      "display_name": "Olive Oil (Extra Virgin / Refined)",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides (oleic)",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "EVOO",
+        "Light olive oil"
+      ],
+      "known_interferents": [
+        "Canola oil",
+        "Avocado oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_CANOLA",
+      "display_name": "Canola / Rapeseed Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Refined canola"
+      ],
+      "known_interferents": [
+        "Vegetable oil",
+        "Sunflower oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_VEG_SOY",
+      "display_name": "Soybean / Vegetable Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides (linoleic)",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Standard vegetable oil"
+      ],
+      "known_interferents": [
+        "Canola oil",
+        "Corn oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_SUNFLOWER",
+      "display_name": "Sunflower Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "High-oleic sunflower"
+      ],
+      "known_interferents": [
+        "Canola oil",
+        "Corn oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_CORN",
+      "display_name": "Corn Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Refined corn oil"
+      ],
+      "known_interferents": [
+        "Soybean oil",
+        "Sunflower oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_PEANUT",
+      "display_name": "Peanut Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Refined peanut oil"
+      ],
+      "known_interferents": [
+        "Olive oil",
+        "Sesame oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_SESAME",
+      "display_name": "Sesame Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Toasted sesame",
+        "Light sesame"
+      ],
+      "known_interferents": [
+        "Peanut oil",
+        "Olive oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_AVOCADO",
+      "display_name": "Avocado Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Triglycerides (oleic)",
+        "typical_constituents": [
+          {
+            "name": "Plant triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids",
+      "known_variants_and_mixtures": [
+        "Refined avocado oil"
+      ],
+      "known_interferents": [
+        "Olive oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_COCONUT_LIQUID",
+      "display_name": "Coconut Oil (Liquid / MCT)",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Medium-chain triglycerides",
+        "typical_constituents": [
+          {
+            "name": "MCT triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids (>25 C / MCT).",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids (>25 C / MCT)",
+      "known_variants_and_mixtures": [
+        "Fractionated MCT"
+      ],
+      "known_interferents": [
+        "Palm oil",
+        "Mineral oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_CASTOR",
+      "display_name": "Castor Oil",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "Ricinolein triglycerides",
+        "typical_constituents": [
+          {
+            "name": "Hydroxylated triglycerides",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ lipids (high viscosity).",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ lipids (high viscosity)",
+      "known_variants_and_mixtures": [
+        "USP castor oil"
+      ],
+      "known_interferents": [
+        "Silicone oil",
+        "Glycerol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_MINERAL",
+      "display_name": "Mineral Oil (Paraffinic)",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "CnH2n+2 alkanes",
+        "typical_constituents": [
+          {
+            "name": "Refined hydrocarbons",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 99%+ white mineral oil.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ white mineral oil",
+      "known_variants_and_mixtures": [
+        "USP mineral oil",
+        "Baby oil"
+      ],
+      "known_interferents": [
+        "Vegetable oil",
+        "Silicone oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "OIL_SILICONE",
+      "display_name": "Silicone Oil (PDMS)",
+      "family_id": "OILS_AND_LIPIDS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "(C2H6OSi)n",
+        "typical_constituents": [
+          {
+            "name": "Polydimethylsiloxane",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'OILS_AND_LIPIDS'; typical range: 10–1000 cSt PDMS.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–1000 cSt PDMS",
+      "known_variants_and_mixtures": [
+        "Low/med viscosity PDMS"
+      ],
+      "known_interferents": [
+        "Mineral oil",
+        "Castor oil"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_WHOLE",
+      "display_name": "Whole Milk (~3.25% Fat)",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + lactose + casein + fat",
+        "typical_constituents": [
+          {
+            "name": "Aqueous dairy emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 3.2–3.8% milkfat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3.2–3.8% milkfat",
+      "known_variants_and_mixtures": [
+        "Pasteurized whole"
+      ],
+      "known_interferents": [
+        "2% milk",
+        "Oat milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_2PCT",
+      "display_name": "Reduced-Fat Milk (2%)",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + lactose + casein + fat",
+        "typical_constituents": [
+          {
+            "name": "Aqueous dairy emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 1.8–2.2% milkfat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1.8–2.2% milkfat",
+      "known_variants_and_mixtures": [
+        "2% dairy milk"
+      ],
+      "known_interferents": [
+        "Whole milk",
+        "Skim milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_SKIM",
+      "display_name": "Skim / Fat-Free Milk",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + lactose + proteins",
+        "typical_constituents": [
+          {
+            "name": "Aqueous protein dispersion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: <0.5% milkfat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "<0.5% milkfat",
+      "known_variants_and_mixtures": [
+        "Nonfat milk"
+      ],
+      "known_interferents": [
+        "2% milk",
+        "Almond milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CREAM_HALF_HALF",
+      "display_name": "Half-and-Half (~10–12% Fat)",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + emulsified milkfat",
+        "typical_constituents": [
+          {
+            "name": "Dairy cream emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 10.5–12% milkfat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10.5–12% milkfat",
+      "known_variants_and_mixtures": [
+        "Coffee cream"
+      ],
+      "known_interferents": [
+        "Whole milk",
+        "Heavy cream"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CREAM_HEAVY",
+      "display_name": "Heavy Whipping Cream (36%+ Fat)",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + emulsified milkfat",
+        "typical_constituents": [
+          {
+            "name": "High-fat dairy emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 35–40% milkfat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "35–40% milkfat",
+      "known_variants_and_mixtures": [
+        "Whipping cream"
+      ],
+      "known_interferents": [
+        "Half-and-half",
+        "Coconut milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_ALMOND",
+      "display_name": "Almond Milk",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + almond emulsion + gums",
+        "typical_constituents": [
+          {
+            "name": "Plant-based emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 2–5% almond solids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2–5% almond solids",
+      "known_variants_and_mixtures": [
+        "Unsweetened",
+        "Sweetened"
+      ],
+      "known_interferents": [
+        "Skim milk",
+        "Oat milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_OAT",
+      "display_name": "Oat Milk",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + oat starch/beta-glucan",
+        "typical_constituents": [
+          {
+            "name": "Plant-based emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 8–12% oat solids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "8–12% oat solids",
+      "known_variants_and_mixtures": [
+        "Barista oat",
+        "Original oat"
+      ],
+      "known_interferents": [
+        "Whole milk",
+        "Soy milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_SOY",
+      "display_name": "Soy Milk",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + soy protein/lipids",
+        "typical_constituents": [
+          {
+            "name": "Plant-based emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 6–10% soy solids.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "6–10% soy solids",
+      "known_variants_and_mixtures": [
+        "Unsweetened",
+        "Vanilla"
+      ],
+      "known_interferents": [
+        "Whole milk",
+        "Oat milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MILK_COCONUT",
+      "display_name": "Coconut Milk (Canned/Beverage)",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + coconut lipids",
+        "typical_constituents": [
+          {
+            "name": "Plant lipid emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: 5–22% coconut fat.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–22% coconut fat",
+      "known_variants_and_mixtures": [
+        "Full-fat",
+        "Light"
+      ],
+      "known_interferents": [
+        "Heavy cream",
+        "Whole milk"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "BUTTERMILK_KEFIR",
+      "display_name": "Cultured Buttermilk / Kefir",
+      "family_id": "DAIRY_AND_EMULSIONS",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + lactic acid + casein",
+        "typical_constituents": [
+          {
+            "name": "Fermented dairy emulsion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'DAIRY_AND_EMULSIONS'; typical range: pH 4.3–4.6, viscous.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "pH 4.3–4.6, viscous",
+      "known_variants_and_mixtures": [
+        "Cultured buttermilk"
+      ],
+      "known_interferents": [
+        "Whole milk",
+        "Drinkable yogurt"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "JUICE_ORANGE",
+      "display_name": "Orange Juice",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + sugars + citric acid",
+        "typical_constituents": [
+          {
+            "name": "Citrus juice",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 10–12% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–12% Brix",
+      "known_variants_and_mixtures": [
+        "Pulp-free",
+        "With pulp"
+      ],
+      "known_interferents": [
+        "Grapefruit juice",
+        "Pineapple juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "JUICE_APPLE",
+      "display_name": "Apple Juice",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + sugars + malic acid",
+        "typical_constituents": [
+          {
+            "name": "Clarified fruit juice",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 11–13% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "11–13% Brix",
+      "known_variants_and_mixtures": [
+        "Clear apple",
+        "Apple cider"
+      ],
+      "known_interferents": [
+        "Iced tea",
+        "Sucrose 10%"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "JUICE_GRAPE",
+      "display_name": "Grape Juice",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + sugars + tartaric",
+        "typical_constituents": [
+          {
+            "name": "Fruit juice + anthocyanins",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 15–18% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "15–18% Brix",
+      "known_variants_and_mixtures": [
+        "Concord purple",
+        "White grape"
+      ],
+      "known_interferents": [
+        "Cranberry juice",
+        "Red wine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "JUICE_CRANBERRY",
+      "display_name": "Cranberry Juice Cocktail",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + sugars + organic acids",
+        "typical_constituents": [
+          {
+            "name": "Berry juice blend",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 10–14% Brix.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–14% Brix",
+      "known_variants_and_mixtures": [
+        "Cocktail",
+        "100% cranberry"
+      ],
+      "known_interferents": [
+        "Grape juice",
+        "Pomegranate juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "JUICE_TOMATO",
+      "display_name": "Tomato / Vegetable Juice",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + pulp + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Suspended vegetable puree",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 5–7% solids + salt.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–7% solids + salt",
+      "known_variants_and_mixtures": [
+        "Salted tomato"
+      ],
+      "known_interferents": [
+        "Carrot juice",
+        "Fruit smoothie"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "COFFEE_BLACK",
+      "display_name": "Brewed Black Coffee",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + coffee solubles",
+        "typical_constituents": [
+          {
+            "name": "Brewed aqueous infusion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 1.1–1.6% TDS.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "1.1–1.6% TDS",
+      "known_variants_and_mixtures": [
+        "Drip",
+        "Americano",
+        "Cold brew"
+      ],
+      "known_interferents": [
+        "Black tea",
+        "Flat cola"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ESPRESSO_SHOT",
+      "display_name": "Espresso",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + emulsified coffee oils",
+        "typical_constituents": [
+          {
+            "name": "Concentrated coffee extraction",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 8–12% TDS.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "8–12% TDS",
+      "known_variants_and_mixtures": [
+        "Single/double shot"
+      ],
+      "known_interferents": [
+        "Black coffee",
+        "Cold brew concentrate"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "TEA_BLACK_ICED",
+      "display_name": "Black Tea / Iced Tea",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + tea polyphenols",
+        "typical_constituents": [
+          {
+            "name": "Aqueous botanical infusion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 0.2–0.5% TDS (+ sugar).",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "0.2–0.5% TDS (+ sugar)",
+      "known_variants_and_mixtures": [
+        "Unsweetened",
+        "Sweet tea"
+      ],
+      "known_interferents": [
+        "Apple juice",
+        "Green tea"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "TEA_GREEN",
+      "display_name": "Green Tea",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + catechins",
+        "typical_constituents": [
+          {
+            "name": "Aqueous botanical infusion",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 0.2–0.4% TDS.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "0.2–0.4% TDS",
+      "known_variants_and_mixtures": [
+        "Sencha",
+        "Matcha light"
+      ],
+      "known_interferents": [
+        "Water",
+        "Black tea"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "COLA_CARBONATED",
+      "display_name": "Carbonated Cola",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CO2 + sugar + H3PO4",
+        "typical_constituents": [
+          {
+            "name": "Carbonated soft drink",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 10–11% sugar + CO2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–11% sugar + CO2",
+      "known_variants_and_mixtures": [
+        "Regular cola"
+      ],
+      "known_interferents": [
+        "Diet cola",
+        "Root beer"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "COLA_DIET",
+      "display_name": "Diet / Zero-Sugar Cola",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + CO2 + sweeteners",
+        "typical_constituents": [
+          {
+            "name": "Low-solids carbonated soda",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: <0.5% solids + CO2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "<0.5% solids + CO2",
+      "known_variants_and_mixtures": [
+        "Aspartame/sucralose cola"
+      ],
+      "known_interferents": [
+        "Sparkling water",
+        "Regular cola"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "SPORTS_ELECTROLYTE",
+      "display_name": "Electrolyte Sports Drink",
+      "family_id": "BEVERAGES_NON_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + sugars + Na+/K+",
+        "typical_constituents": [
+          {
+            "name": "Aqueous sugar-electrolyte",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_NON_ALCOHOLIC'; typical range: 5–7% carbs + salts.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "5–7% carbs + salts",
+      "known_variants_and_mixtures": [
+        "Isotonic sports drink"
+      ],
+      "known_interferents": [
+        "Dilute sucrose",
+        "Fruit juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "WINE_RED",
+      "display_name": "Red Wine",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + polyphenols",
+        "typical_constituents": [
+          {
+            "name": "Fermented grape wine",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 11–15% ABV.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "11–15% ABV",
+      "known_variants_and_mixtures": [
+        "Cabernet",
+        "Pinot",
+        "Merlot"
+      ],
+      "known_interferents": [
+        "White wine",
+        "Grape juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "WINE_WHITE",
+      "display_name": "White Wine",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + tartaric",
+        "typical_constituents": [
+          {
+            "name": "Fermented grape wine",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 10–14% ABV.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "10–14% ABV",
+      "known_variants_and_mixtures": [
+        "Chardonnay",
+        "Sauvignon Blanc"
+      ],
+      "known_interferents": [
+        "Ethanol 12%",
+        "Apple juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "BEER_LAGER",
+      "display_name": "Beer / Lager (Carbonated)",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + maltose + CO2",
+        "typical_constituents": [
+          {
+            "name": "Carbonated malt brew",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 4–6% ABV + CO2.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4–6% ABV + CO2",
+      "known_variants_and_mixtures": [
+        "Pilsner",
+        "Pale ale"
+      ],
+      "known_interferents": [
+        "Hard cider",
+        "Sparkling water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "CIDER_HARD",
+      "display_name": "Hard Apple Cider",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + malic + CO2",
+        "typical_constituents": [
+          {
+            "name": "Fermented apple beverage",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 4.5–7% ABV.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "4.5–7% ABV",
+      "known_variants_and_mixtures": [
+        "Dry cider",
+        "Sweet cider"
+      ],
+      "known_interferents": [
+        "Beer",
+        "Apple juice"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "WHISKEY_BOURBON",
+      "display_name": "Whiskey / Aged Dark Spirit",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + oak congeners",
+        "typical_constituents": [
+          {
+            "name": "Distilled spirit",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 40–50% ABV.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "40–50% ABV",
+      "known_variants_and_mixtures": [
+        "Bourbon",
+        "Scotch",
+        "Rye"
+      ],
+      "known_interferents": [
+        "Vodka 40%",
+        "Rum"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "LIQUEUR_SWEET",
+      "display_name": "Sweet Liqueur / Cordial",
+      "family_id": "BEVERAGES_ALCOHOLIC",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH + sucrose",
+        "typical_constituents": [
+          {
+            "name": "Alcohol–sugar–water ternary",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'BEVERAGES_ALCOHOLIC'; typical range: 15–35% ABV + 15–35% sugar.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "15–35% ABV + 15–35% sugar",
+      "known_variants_and_mixtures": [
+        "Amaretto",
+        "Triple sec"
+      ],
+      "known_interferents": [
+        "Syrup",
+        "Fortified wine"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ACETONE_PURE",
+      "display_name": "Acetone",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C3H6O",
+        "typical_constituents": [
+          {
+            "name": "Propanone",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 99%+ acetone.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ acetone",
+      "known_variants_and_mixtures": [
+        "Nail polish remover base"
+      ],
+      "known_interferents": [
+        "Methanol",
+        "Ethyl acetate"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETHYL_ACETATE",
+      "display_name": "Ethyl Acetate",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C4H8O2",
+        "typical_constituents": [
+          {
+            "name": "Ethyl ethanoate",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 99%+ ethyl acetate.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ ethyl acetate",
+      "known_variants_and_mixtures": [
+        "Non-acetone remover"
+      ],
+      "known_interferents": [
+        "Acetone",
+        "Ethanol"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "HEXANE_HEPTANE",
+      "display_name": "Hexane / Heptane (Aliphatic)",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C6H14 / C7H16",
+        "typical_constituents": [
+          {
+            "name": "Nonpolar alkane solvent",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 99%+.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+",
+      "known_variants_and_mixtures": [
+        "Lab n-hexane"
+      ],
+      "known_interferents": [
+        "Mineral spirits",
+        "Gasoline"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "TOLUENE_XYLENE",
+      "display_name": "Toluene / Aromatic Solvent",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C7H8",
+        "typical_constituents": [
+          {
+            "name": "Aromatic hydrocarbon",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 99%+.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+",
+      "known_variants_and_mixtures": [
+        "Lab toluene"
+      ],
+      "known_interferents": [
+        "Xylene",
+        "Mineral spirits"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "DMSO_PURE",
+      "display_name": "Dimethyl Sulfoxide (DMSO)",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "(CH3)2SO",
+        "typical_constituents": [
+          {
+            "name": "DMSO",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 99%+ DMSO.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "99%+ DMSO",
+      "known_variants_and_mixtures": [
+        "Lab solvent"
+      ],
+      "known_interferents": [
+        "Ethylene glycol",
+        "Water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "ETHYLENE_GLYCOL_COOLANT",
+      "display_name": "Ethylene Glycol / Antifreeze Family",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "C2H6O2 (+ H2O)",
+        "typical_constituents": [
+          {
+            "name": "Ethylene glycol",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 30–100% glycol.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "30–100% glycol",
+      "known_variants_and_mixtures": [
+        "50/50 coolant",
+        "Concentrate"
+      ],
+      "known_interferents": [
+        "Propylene glycol",
+        "Glycerol–water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "DETERGENT_DISH_CONC",
+      "display_name": "Liquid Dish Soap (Concentrate)",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + anionic surfactants",
+        "typical_constituents": [
+          {
+            "name": "Surfactant gel/liquid",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 15–35% surfactant.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "15–35% surfactant",
+      "known_variants_and_mixtures": [
+        "Standard dish soap"
+      ],
+      "known_interferents": [
+        "Hand soap",
+        "Shampoo"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "DETERGENT_SOAPY_WATER",
+      "display_name": "Soapy Water (Dilute Surfactant)",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + 0.1–2% surfactant",
+        "typical_constituents": [
+          {
+            "name": "Dilute aqueous surfactant",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 0.1–2% surfactant.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "0.1–2% surfactant",
+      "known_variants_and_mixtures": [
+        "Wash water"
+      ],
+      "known_interferents": [
+        "Tap water",
+        "Bubble bath"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "LAUNDRY_DETERGENT_LIQ",
+      "display_name": "Liquid Laundry Detergent",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + surfactants + builders",
+        "typical_constituents": [
+          {
+            "name": "Formulated surfactant",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 20–40% active.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "20–40% active",
+      "known_variants_and_mixtures": [
+        "HE liquid detergent"
+      ],
+      "known_interferents": [
+        "Dish soap",
+        "Fabric softener"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "GLASS_CLEANER_AQ",
+      "display_name": "Ammonia/Alcohol Glass Cleaner",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + IPA/NH3 + surfactant",
+        "typical_constituents": [
+          {
+            "name": "Aqueous window cleaner",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 2–10% co-solvent.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "2–10% co-solvent",
+      "known_variants_and_mixtures": [
+        "Blue glass cleaner"
+      ],
+      "known_interferents": [
+        "Dilute alcohol",
+        "Tap water"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "MOUTHWASH_AQ",
+      "display_name": "Mouthwash (Alcohol / Alcohol-Free)",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + C2H5OH/cetylpyridinium",
+        "typical_constituents": [
+          {
+            "name": "Oral rinse solution",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 0–27% ABV + solutes.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "0–27% ABV + solutes",
+      "known_variants_and_mixtures": [
+        "Antiseptic rinse"
+      ],
+      "known_interferents": [
+        "Ethanol 20%",
+        "Saline"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "SOY_SAUCE",
+      "display_name": "Soy Sauce",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + 14–18% NaCl + amino acids",
+        "typical_constituents": [
+          {
+            "name": "High-salinity fermented sauce",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 14–18% w/v salt.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "14–18% w/v salt",
+      "known_variants_and_mixtures": [
+        "Brewed shoyu",
+        "Tamari"
+      ],
+      "known_interferents": [
+        "Medium/saturated NaCl brine",
+        "Balsamic"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "WORCESTERSHIRE_SAUCE",
+      "display_name": "Worcestershire Sauce",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + vinegar + molasses + salt",
+        "typical_constituents": [
+          {
+            "name": "Fermented condiment",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: Mixed acid-salt-sugar.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "Mixed acid-salt-sugar",
+      "known_variants_and_mixtures": [
+        "Standard condiment"
+      ],
+      "known_interferents": [
+        "Soy sauce",
+        "Balsamic"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    },
+    {
+      "entry_id": "HOT_SAUCE_VINEGAR",
+      "display_name": "Vinegar-Based Hot Sauce",
+      "family_id": "SOLVENTS_AND_HOUSEHOLD",
+      "entry_kind": "MIXTURE_FAMILY",
+      "known_reference_description": {
+        "typical_formula": "H2O + vinegar + pepper + NaCl",
+        "typical_constituents": [
+          {
+            "name": "Acidic salted suspension",
+            "role": "Reference constituent"
+          }
+        ],
+        "nominal_concentration_note": "Reference class family 'SOLVENTS_AND_HOUSEHOLD'; typical range: 3–6% salt + acetic.",
+        "disclaimer": "Reference description typically associated with this library class. Does NOT represent a direct chemical composition measurement of this sample."
+      },
+      "concentration_range": "3–6% salt + acetic",
+      "known_variants_and_mixtures": [
+        "Cayenne pepper sauce"
+      ],
+      "known_interferents": [
+        "Vinegar",
+        "Saline"
+      ],
+      "temperature_c_range": [
+        18.0,
+        28.0
+      ],
+      "acquisition_config_id": null,
+      "algorithm_version": "LSL-1.0.0",
+      "validation_status": "UNMEASURED_CATALOG_ONLY",
+      "verified_sample_refs": [],
+      "distribution_model": null,
+      "quantitative_estimator": null,
+      "validation_metrics": null
+    }
+  ]
+}

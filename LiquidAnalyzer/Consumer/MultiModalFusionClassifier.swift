@@ -1,14 +1,17 @@
 import Foundation
 
-/// Selects between v0.5.0 Consumer Multi-Modal Sensor Fusion (`MODE_AF_FUSION`) and frozen Phase R2 Pure-Acoustic `MODE_A`.
+/// Selects between `LSL-1.0` Strict Liquid Signature Library (default), legacy Multi-Modal Fusion, and Pure-Acoustic `MODE_A`.
 public enum ConsumerInferenceMode: String, Codable, CaseIterable, Equatable, Sendable {
+    case signatureLibraryStrict = "SIGNATURE_LIBRARY_LSL1"
     case multiModalFusion = "MULTI_MODAL_FUSION"
     case pureAcousticModeA = "PURE_ACOUSTIC_MODE_A"
 
     public var displayTitle: String {
         switch self {
+        case .signatureLibraryStrict:
+            return "Liquid Signature Library (LSL-1.0 Strict)"
         case .multiModalFusion:
-            return "Multi-Modal Fusion (Acoustic + Vision)"
+            return "Legacy Multi-Modal Heuristic (Experimental)"
         case .pureAcousticModeA:
             return "Pure Acoustic Screening (MODE_A Frozen)"
         }

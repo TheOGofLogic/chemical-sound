@@ -411,9 +411,10 @@
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       await new Promise(r => setTimeout(r, 450));
       stream.getTracks().forEach(t => t.stop());
-      return "H2O_DIST";
+      // LSL-1.0 invariant: browser demo has no verified active library models -> NEVER fabricate "H2O_DIST"
+      return "UNMATCHED";
     } catch {
-      return "H2O_DIST";
+      return "UNMATCHED";
     }
   }
 

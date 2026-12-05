@@ -68,7 +68,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var voiceAnnouncementsEnabled: Bool = true
     @Published public var selectedGeometryCondition: GeometryTestCondition = .stationary15InBaseline
     @Published public var selectedControlSeriesTag: ControlSeriesTag = .unlabeledBlind
-    @Published public var selectedInferenceMode: ConsumerInferenceMode = .multiModalFusion {
+    @Published public var selectedInferenceMode: ConsumerInferenceMode = .signatureLibraryStrict {
         didSet {
             if oldValue != selectedInferenceMode {
                 reconcileHistoryWithCalibratedBaselines(forGeometry: nil)

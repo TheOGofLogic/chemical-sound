@@ -39,9 +39,12 @@ from .gate0b_decision import (
     evaluate_gate0b_metrics,
     validate_gate0b_design,
 )
+from .baseline_anomaly import load_change_test_csv, score_drink_change_experiment
+from .catalog_seed import export_default_catalog
 from .m3b_auditor import audit_m3b_bundle, run_m3b_complete_verification, summarize_m3b_audio
 from .reporting import write_experiment_artifacts
 from .schema_qc import QCThresholds, evaluate_scan_qc, read_scans_jsonl
+from .signature_library import LiquidSignatureLibrary
 from .synthetic import simulate_staged_dataset
 from .waveforms import (
     ESSConfig,
@@ -749,7 +752,85 @@ def build_parser() -> argparse.ArgumentParser:
     p_syn.add_argument("--seed", type=int, default=20261116)
     p_syn.set_defaults(func=_cmd_run_synthetic_validation)
 
+    # Liquid Signature Library (LSL-1.0) CLI group
+    p_lsl_grp = sub.add_parser(
+        "lsl",
+        help="Versioned Liquid Signature Library (LSL-1.0) catalog and bundle inspection commands",
+    )
+    lsl_sub = p_lsl_grp.add_subparsers(dest="lsl_subcommand", required=True)
+
+    p_lsl_init = lsl_sub.add_parser(
+        "init-catalog",
+        help="Export the 100+ liquid class/family seed catalog (all UNMEASURED_CATALOG_ONLY)",
+    )
+    p_lsl_init.add_argument(
+        "--output",
+        default="src/liquid_analyzer/data/catalog_v1_100plus.json",
+        help="Output path for the seed catalog JSON",
+    )
+    p_lsl_init.set_defaults(func=_cmd_lsl_init_catalog)
+
+    p_lsl_ins = lsl_sub.add_parser(
+        "inspect-library",
+        help="Verify SHA-256 integrity and summarize active validated classes in an LSL-1.0 bundle",
+    )
+    p_lsl_ins.add_argument("--library", required=True, help="Path to LSL-1.0 library JSON file")
+    p_lsl_ins.set_defaults(func=_cmd_lsl_inspect_library)
+
+    p_lsl_chg = lsl_sub.add_parser(
+        "score-change-test",
+        help="Score a real-phone Known-Baseline Drink Change Test CSV (Unchanged vs. Surrogate Doses)",
+    )
+    p_lsl_chg.add_argument("--csv", required=True, help="Exported CSV annotated with test_condition & is_changed")
+    p_lsl_chg.add_argument("--output", default=None, help="Optional JSON report output path")
+    p_lsl_chg.set_defaults(func=_cmd_lsl_score_change_test)
+
     return parser
+
+
+def _cmd_lsl_init_catalog(args: argparse.Namespace) -> int:
+    payload = export_default_catalog(Path(args.output))
+    print(
+        json.dumps(
+            {
+                "output": str(args.output),
+                "schema_version": payload["schema_version"],
+                "entry_count": payload["entry_count"],
+                "validated_active_count": payload["validated_active_count"],
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_lsl_inspect_library(args: argparse.Namespace) -> int:
+    lib = LiquidSignatureLibrary.load_json(Path(args.library), verify_digest=True)
+    summary = {
+        "library_id": lib.library_id,
+        "library_version": lib.library_version,
+        "schema_version": lib.schema_version,
+        "bundle_sha256": lib.bundle_sha256,
+        "integrity_verified": lib.verify_integrity(),
+        "acquisition_config_id": lib.acquisition_config.config_id,
+        "hardware_domain": lib.acquisition_config.hardware_domain,
+        "total_catalog_entries": len(lib.entries),
+        "validated_active_entries": [e.entry_id for e in lib.active_entries],
+    }
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def _cmd_lsl_score_change_test(args: argparse.Namespace) -> int:
+    trials, feat_cols = load_change_test_csv(Path(args.csv))
+    report = score_drink_change_experiment(trials, feat_cols)
+    text = json.dumps(report, indent=2)
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text + "\n", encoding="utf-8")
+    print(text)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -12,6 +12,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import androidx.camera.core.ImageProxy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -492,14 +493,17 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
     val emptyCupPeakHz: Double?
         get() = if (prefs.contains("empty_peak_hz")) prefs.getFloat("empty_peak_hz", 0f).toDouble() else null
 
+    val signatureLibrary = AndroidLiquidSignatureLibrary(context)
+
     val waterBlankPeakHz: Double?
         get() = if (prefs.contains("water_peak_hz")) prefs.getFloat("water_peak_hz", 0f).toDouble() else null
 
     val hasReadyComparatorBaselines: Boolean
-        get() = emptyCupPeakHz != null && waterBlankPeakHz != null
+        get() = signatureLibrary.activeValidatedEntryIds().isNotEmpty() || (emptyCupPeakHz != null && waterBlankPeakHz != null)
 
     fun clearComparatorBaselines() {
         prefs.edit().clear().apply()
+        signatureLibrary.clearLocalLibrary()
     }
 
     fun hasExternalAudioRouteConnected(): Boolean {
@@ -523,6 +527,7 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
     @SuppressLint("MissingPermission")
     suspend fun executeConsumerScan(
         comparatorStage: ComparatorStage? = null,
+        enrollEntryId: String? = null,
         onProgress: (Float) -> Unit
     ): Result<ScanResultItem> = withContext(Dispatchers.Default) {
         if (hasExternalAudioRouteConnected()) {
@@ -543,6 +548,7 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
         val totalRecordSamples = preRollSamples + activeSamples + postRollSamples
 
         val sweep = buildEssSweep(activeSamples)
+        val inverseFilter = buildEssInverseFilter(sweep)
         val minBufBytes = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
@@ -605,18 +611,25 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
 
         try {
             recorder.startRecording()
-            onProgress(0.45f)
+            onProgress(0.42f)
+
+            // Continuously drain AudioRecord on IO thread during playback to eliminate buffer overruns & misalignment
+            val recordJob = async(Dispatchers.IO) {
+                var offset = 0
+                val chunk = 1024
+                while (offset < totalRecordSamples && isActive) {
+                    val toRead = min(chunk, totalRecordSamples - offset)
+                    val read = recorder.read(captured, offset, toRead, AudioRecord.READ_BLOCKING)
+                    if (read <= 0) break
+                    offset += read
+                }
+                offset
+            }
+
             delay(150L)
             track.play()
             onProgress(0.68f)
-            delay(360L)
-
-            var offset = 0
-            while (offset < totalRecordSamples && isActive) {
-                val read = recorder.read(captured, offset, totalRecordSamples - offset, AudioRecord.READ_NON_BLOCKING)
-                if (read <= 0) break
-                offset += read
-            }
+            recordJob.await()
             lastExcitationEndMs = System.currentTimeMillis()
             onProgress(0.88f)
         } finally {
@@ -627,7 +640,15 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
         }
 
         val optics = LiveCameraOpticsAnalyzer.latestSnapshot
-        val result = classifyMultiModalSignal(captured, preRollSamples, activeSamples, optics, comparatorStage)
+        val result = classifyMultiModalSignal(
+            samples = captured,
+            inverseFilter = inverseFilter,
+            preFrames = preRollSamples,
+            actFrames = activeSamples,
+            optics = optics,
+            comparatorStage = comparatorStage,
+            enrollEntryId = enrollEntryId
+        )
         onProgress(1.0f)
         Result.success(result)
     }
@@ -651,12 +672,61 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
         return out
     }
 
+    /** Farina matched inverse filter for ESS deconvolution (time-reversed with -6 dB/octave amplitude envelope). */
+    private fun buildEssInverseFilter(sweep: FloatArray): DoubleArray {
+        val n = sweep.size
+        val f1 = 400.0
+        val f2 = 14_000.0
+        val duration = n.toDouble() / sampleRate.toDouble()
+        val l = duration / ln(f2 / f1)
+        val inv = DoubleArray(n)
+        var energy = 1e-12
+        for (i in 0 until n) {
+            val revIdx = n - 1 - i
+            val t = revIdx.toDouble() / sampleRate.toDouble()
+            val v = sweep[revIdx].toDouble() * exp(-t / l)
+            inv[i] = v
+            energy += v * v
+        }
+        val norm = sqrt(energy)
+        for (i in 0 until n) inv[i] /= norm
+        return inv
+    }
+
+    /** FFT-based exact linear convolution for ESS impulse-response extraction. */
+    private fun fastLinearConvolve(signal: FloatArray, kernel: DoubleArray): DoubleArray {
+        val outLen = signal.size + kernel.size - 1
+        var nFft = 1
+        while (nFft < outLen) nFft = nFft shl 1
+        val aR = DoubleArray(nFft)
+        val aI = DoubleArray(nFft)
+        val bR = DoubleArray(nFft)
+        val bI = DoubleArray(nFft)
+        for (i in signal.indices) aR[i] = if (signal[i].isFinite()) signal[i].toDouble() else 0.0
+        for (i in kernel.indices) bR[i] = kernel[i]
+        fftRadix2(aR, aI)
+        fftRadix2(bR, bI)
+        val cR = DoubleArray(nFft)
+        val cI = DoubleArray(nFft)
+        for (i in 0 until nFft) {
+            cR[i] = aR[i] * bR[i] - aI[i] * bI[i]
+            cI[i] = aR[i] * bI[i] + aI[i] * bR[i]
+        }
+        // Inverse FFT via conjugate -> forward FFT -> conjugate / N
+        for (i in 0 until nFft) cI[i] = -cI[i]
+        fftRadix2(cR, cI)
+        val invN = 1.0 / nFft.toDouble()
+        return DoubleArray(outLen) { idx -> cR[idx] * invN }
+    }
+
     private fun classifyMultiModalSignal(
         samples: FloatArray,
+        inverseFilter: DoubleArray,
         preFrames: Int,
         actFrames: Int,
         optics: OpticalVisionSnapshot?,
-        comparatorStage: ComparatorStage?
+        comparatorStage: ComparatorStage?,
+        enrollEntryId: String? = null
     ): ScanResultItem {
         val clipLin = 10.0.pow(-0.5 / 20.0)
         var clipped = 0
@@ -664,23 +734,59 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
             if (v.isFinite() && abs(v.toDouble()) >= clipLin) clipped++
         }
 
-        val preRms = rms(samples, 0, min(samples.size, preFrames))
-        val actRms = rms(samples, preFrames, min(samples.size, preFrames + actFrames))
-        val earlyPostRms = rms(samples, preFrames + actFrames, min(samples.size, preFrames + actFrames + 2400))
-        val latePostRms = rms(samples, preFrames + actFrames + 2400, min(samples.size, preFrames + actFrames + 6000))
-        val snrDb = 20.0 * log10((actRms + 1e-9) / (preRms + 1e-9))
-        val decayDbPerSec = (20.0 * log10((earlyPostRms + 1e-7) / (latePostRms + 1e-7)) / 0.0625).coerceIn(38.0, 180.0)
+        // Stage 1A: Exact ESS matched-filter deconvolution (matching iOS MODE_A impulse-response pipeline)
+        val ir = fastLinearConvolve(samples, inverseFilter)
+        val expectedPeak = preFrames + inverseFilter.size - 1
+        val searchLo = max(0, inverseFilter.size - 1 - (0.050 * sampleRate).toInt())
+        val searchHi = min(ir.size, expectedPeak + (0.180 * sampleRate).toInt())
+        var peakIdx = min(max(0, expectedPeak), max(0, ir.size - 1))
+        var maxAbsIr = 0.0
+        for (idx in searchLo until searchHi) {
+            val a = abs(ir[idx])
+            if (a > maxAbsIr) {
+                maxAbsIr = a
+                peakIdx = idx
+            }
+        }
 
-        // Pre-roll ambient HF scatter gate (prevents false fizz triggers from room transients)
-        val preHfRatioDb = computeHighScatterDb(samples, max(0, preFrames - 4096))
+        val alignedActStart = max(0, min(samples.size - 1, peakIdx - (inverseFilter.size - 1)))
+        val alignedActEnd = min(samples.size, alignedActStart + max(1, actFrames))
+        val alignedPreEnd = max(64, min(samples.size, alignedActStart))
+        val alignedPreStart = max(0, alignedPreEnd - (0.080 * sampleRate).toInt())
+
+        val preRms = rms(samples, alignedPreStart, alignedPreEnd)
+        val actRms = rms(samples, alignedActStart, alignedActEnd)
+        val snrDb = 20.0 * log10((actRms + 1e-9) / (preRms + 1e-9))
+
+        // Causal container reflection gate [t0 + 2.15 ms .. t0 + 15.5 ms]
+        val tailStart = min(ir.size, peakIdx + (0.00215 * sampleRate).toInt())
+        val tailEnd = min(ir.size, peakIdx + (0.0155 * sampleRate).toInt())
+        val tailLen = max(0, tailEnd - tailStart)
+        var tailEnergy = 1e-18
+        var earlyEnergy = 1e-18
+        var lateEnergy = 1e-18
+        val midTail = tailStart + tailLen / 2
+        for (k in tailStart until tailEnd) {
+            val e = ir[k] * ir[k]
+            tailEnergy += e
+            if (k < midTail) earlyEnergy += e else lateEnergy += e
+        }
+        val tailMeanPow = tailEnergy / max(1, tailLen).toDouble()
+        val noisePow = max(1e-18, preRms * preRms)
+        val tailSnrDb = (10.0 * log10(tailMeanPow / noisePow)).coerceIn(-10.0, 60.0)
+        val halfDurSec = max(0.002, (tailLen / 2.0) / sampleRate.toDouble())
+        val decayDbPerSec = (10.0 * log10((earlyEnergy + 1e-15) / (lateEnergy + 1e-15)) / halfDurSec).coerceIn(25.0, 400.0)
+
+        // FFT on Hann-windowed deconvolved container reflection tail (NEVER raw direct bleed)
         val nFft = 4096
         val real = DoubleArray(nFft)
         val imag = DoubleArray(nFft)
-        val start = min(samples.size, preFrames)
-        val copyLen = min(nFft, max(0, samples.size - start))
-        for (i in 0 until copyLen) {
-            val w = 0.5 * (1.0 - cos(2.0 * PI * i / max(1, copyLen - 1)))
-            real[i] = samples[start + i].toDouble() * w
+        val copyLen = min(nFft, tailLen)
+        if (copyLen >= 64) {
+            for (i in 0 until copyLen) {
+                val w = 0.5 * (1.0 - cos(2.0 * PI * i / max(1, copyLen - 1)))
+                real[i] = ir[tailStart + i] * w
+            }
         }
         fftRadix2(real, imag)
 
@@ -728,54 +834,76 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
         val centroidHz = weightedFreq / totalPower
         val midToHighDb = (10.0 * log10(midPower / highPower)).coerceIn(-14.0, 14.0)
         val highScatterDb = (10.0 * log10(upperScatterPower / corePower)).coerceIn(-14.0, 6.0)
-        val preRollExcessHfDb = preHfRatioDb - (-4.5)
-        val isVerifiedEffervescent = highScatterDb >= -3.8 && preRollExcessHfDb <= 0.0
-
         val meanBinP = if (flatCount > 0) totalPower / flatCount else 1e-15
         val spectralFlatness = if (flatCount > 0) (exp(logPowerSum / flatCount) / max(meanBinP, 1e-18)).coerceIn(0.0, 1.0) else 0.5
         val peakProminenceDb = max(0.0, 10.0 * log10(bestPower / max(meanBinP, 1e-18)))
         val nowTime = java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.util.Date())
 
-        if (clipped > 12 || snrDb < 6.0) {
+        val extractedFeatures = LslAcousticFeatures(
+            dominantPeakHz = dominantHz,
+            spectralCentroidHz = centroidHz,
+            midToHighDb = midToHighDb,
+            decayDbPerSec = decayDbPerSec,
+            highScatterDb = highScatterDb,
+            tailSnrDb = tailSnrDb,
+            activeSnrDb = snrDb,
+            spectralFlatness = spectralFlatness,
+            peakProminenceDb = peakProminenceDb
+        )
+
+        // Independent Signal Quality Gate -> INVALID
+        val qcFailures = mutableListOf<String>()
+        if (clipped > 12) qcFailures.add("ADC_CLIPPING ($clipped samples)")
+        if (snrDb < 6.0) qcFailures.add("LOW_ACTIVE_SNR (${"%.1f".format(Locale.US, snrDb)} dB)")
+        if (copyLen < 64 || tailSnrDb < 2.0) qcFailures.add("LOW_DECONVOLVED_TAIL_SNR (${"%.1f".format(Locale.US, tailSnrDb)} dB)")
+
+        if (qcFailures.isNotEmpty()) {
+            val invOutcome = signatureLibrary.evaluateUnknownScan(extractedFeatures, qcPassed = false, qcFailureReasons = qcFailures)
+            val tune = signatureLibrary.buildPostAnalysisTune(extractedFeatures, invOutcome)
             return ScanResultItem(
                 id = "scan_${System.currentTimeMillis()}",
                 timestampLabel = nowTime,
                 status = MatchStatus.INVALID_MEASUREMENT,
-                title = "Scan Unclear",
-                formulaDisplay = "Signal Quality Gate",
-                nominalPhRange = "Unavailable",
-                badgeText = "Rescan Needed • Raise Volume Slightly",
-                scientificNote = "Ambient room noise was too close to the acoustic sweep or media volume was muted. Hold steady in a quiet spot and tap SCAN again.",
+                title = "Invalid Scan",
+                formulaDisplay = "INVALID",
+                nominalPhRange = "Signal QC Rejected",
+                badgeText = "Invalid Measurement • Rescan Needed",
+                scientificNote = "Acquisition rejected by signal QC (${qcFailures.joinToString(", ")}). Hold steady in a quiet room at moderate volume and scan again.",
                 constituents = emptyList(),
-                attribution = null,
-                tuneFrequenciesHz = listOf(392.0, 493.88, 587.33, 783.99),
-                shimmer = 1.0,
-                warmthDecay = 1.6,
-                tuneSummary = "Captured acoustic echo preview.",
+                attribution = MultiModalAttributionInfo(
+                    acousticEvidence = "Active SNR ${"%.1f".format(Locale.US, snrDb)} dB • Deconvolved Tail SNR ${"%.1f".format(Locale.US, tailSnrDb)} dB",
+                    visionEvidence = "LSL-1.0 strict acoustic QC gate (no chemical guess emitted).",
+                    comparatorEvidence = null,
+                    recommendsComparator = false
+                ),
+                tuneFrequenciesHz = tune.frequenciesHz,
+                shimmer = tune.shimmer,
+                warmthDecay = tune.warmthDecay,
+                tuneSummary = tune.summary,
                 measuredPeakHz = dominantHz
             )
         }
 
-        // Guided 3-Step Cup Comparator baseline capture stages
+        // Stage 1: Empty Cup Baseline or Verified Reference Sample Enrollment into Active Liquid Signature Library
         if (comparatorStage == ComparatorStage.EMPTY_CUP) {
             prefs.edit().putFloat("empty_peak_hz", dominantHz.toFloat()).apply()
             return ScanResultItem(
                 id = "scan_${System.currentTimeMillis()}",
                 timestampLabel = nowTime,
                 status = MatchStatus.EMPTY_CONTAINER,
-                title = "Step 1 Locked • Empty Cup",
+                title = "Empty Cup Baseline Saved",
                 formulaDisplay = "EMPTY_CONTAINER (${dominantHz.roundToInt()} Hz)",
                 nominalPhRange = "Dry vessel baseline (no liquid)",
-                badgeText = "Empty Cup Baseline Saved",
-                scientificNote = "Dry container shell resonance locked at ${dominantHz.roundToInt()} Hz. Proceed to Step 2 and pour clean water to your fill mark.",
+                badgeText = "Vessel Baseline Locked",
+                scientificNote = "Dry vessel deconvolved resonance locked at ${dominantHz.roundToInt()} Hz. Next, enroll >=2 verified scans per reference liquid in this exact vessel.",
                 constituents = emptyList(),
                 attribution = MultiModalAttributionInfo(
-                    acousticEvidence = "Dry vessel mode f₁ = ${dominantHz.roundToInt()} Hz, decay = ${decayDbPerSec.roundToInt()} dB/s",
-                    visionEvidence = optics?.let { "Dry container frame verified (Sat ${"%.2f".format(Locale.US, it.meanSaturation)})" } ?: "Acoustic baseline lock",
-                    comparatorEvidence = "Step 1 of 3 complete • Ready for Water Blank",
+                    acousticEvidence = "Deconvolved f₁ = ${dominantHz.roundToInt()} Hz • Decay ${decayDbPerSec.roundToInt()} dB/s • Tail SNR ${"%.1f".format(Locale.US, tailSnrDb)} dB",
+                    visionEvidence = "Stage 1 Vessel Baseline Lock (${AndroidLiquidSignatureLibrary.CONFIG_ID})",
+                    comparatorEvidence = "Enrolled active classes: ${signatureLibrary.activeValidatedEntryIds().size}",
                     recommendsComparator = false
                 ),
-                tuneFrequenciesHz = listOf(392.0, 493.88, 587.33),
+                tuneFrequenciesHz = listOf(261.63, 392.0, 523.25),
                 shimmer = 0.9,
                 warmthDecay = 1.4,
                 tuneSummary = "Dry vessel baseline reference tone.",
@@ -783,79 +911,66 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
             )
         }
 
-        if (comparatorStage == ComparatorStage.WATER_BLANK) {
-            prefs.edit().putFloat("water_peak_hz", dominantHz.toFloat()).apply()
-            val emptyHz = emptyCupPeakHz
-            val shiftPct = if (emptyHz != null && emptyHz > 100.0) abs(dominantHz - emptyHz) / emptyHz * 100.0 else 0.0
+        val resolvedEnrollId = enrollEntryId ?: if (comparatorStage == ComparatorStage.WATER_BLANK) "H2O_DIST" else null
+        if (resolvedEnrollId != null) {
+            val count = signatureLibrary.enrollVerifiedSample(resolvedEnrollId, extractedFeatures)
+            if (resolvedEnrollId == "H2O_DIST") {
+                prefs.edit().putFloat("water_peak_hz", dominantHz.toFloat()).apply()
+            }
+            val cat = signatureLibrary.catalog.firstOrNull { it.entryId == resolvedEnrollId }
+            val dispName = cat?.displayName ?: resolvedEnrollId
+            val promoted = count >= AndroidLiquidSignatureLibrary.MIN_SAMPLES_TO_VALIDATE
             return ScanResultItem(
                 id = "scan_${System.currentTimeMillis()}",
                 timestampLabel = nowTime,
                 status = MatchStatus.REFERENCE_MATCH,
-                title = "Step 2 Locked • Water Blank",
-                formulaDisplay = "H₂O Reference (${dominantHz.roundToInt()} Hz)",
-                nominalPhRange = "pH 6.8 – 7.2 (Water Blank Reference)",
-                badgeText = "Water Reference Saved • |Δf/f| = ${"%.1f".format(Locale.US, shiftPct)}%",
-                scientificNote = "Aqueous mass-loading baseline stored. Empty, dry, and pour your test liquid to the exact same fill mark for Step 3.",
-                constituents = ReferenceCatalog.profiles.first { it.id == "H2O_DIST" }.constituents,
+                title = "Enrolled: $dispName",
+                formulaDisplay = if (promoted) "VALIDATED_DEPLOYABLE ($count scans)" else "PROVISIONAL ($count / ${AndroidLiquidSignatureLibrary.MIN_SAMPLES_TO_VALIDATE})",
+                nominalPhRange = cat?.concentrationRange ?: "Local verified reference",
+                badgeText = if (promoted) "Active in Library • $count Verified Scans" else "Record 1 More Scan to Activate",
+                scientificNote = "Stored verified acoustic signature (f₁ = ${dominantHz.roundToInt()} Hz, decay = ${decayDbPerSec.roundToInt()} dB/s) for '$dispName' under locked vessel config ${AndroidLiquidSignatureLibrary.CONFIG_ID}.",
+                constituents = listOf(
+                    ConstituentItem(
+                        symbol = cat?.typicalFormula ?: resolvedEnrollId,
+                        name = dispName,
+                        roleDescription = "Reference description (not directly measured): ${cat?.nominalConcentrationNote ?: "Verified local reference"}"
+                    )
+                ),
                 attribution = MultiModalAttributionInfo(
-                    acousticEvidence = "Water Blank f₁ = ${dominantHz.roundToInt()} Hz (|Δf/f| = ${"%.1f".format(Locale.US, shiftPct)}% vs Empty Cup)",
-                    visionEvidence = optics?.let { "Meniscus ${"%.1f".format(Locale.US, it.meniscusAngleDeg)}° • Clear neutral baseline" } ?: "Aqueous reference stored",
-                    comparatorEvidence = "Steps 1 & 2 locked • 3-Step Cup Comparator READY",
+                    acousticEvidence = "Deconvolved f₁ = ${dominantHz.roundToInt()} Hz • Centroid ${centroidHz.roundToInt()} Hz • Decay ${decayDbPerSec.roundToInt()} dB/s",
+                    visionEvidence = "Stage 1 Verified Sample Association (zero color guessing)",
+                    comparatorEvidence = "Active validated classes in library: ${signatureLibrary.activeValidatedEntryIds().size} / ${signatureLibrary.catalog.size}",
                     recommendsComparator = false
                 ),
-                tuneFrequenciesHz = listOf(392.00, 493.88, 587.33, 783.99, 880.00),
-                shimmer = 1.06,
-                warmthDecay = 1.45,
-                tuneSummary = "Calibrated H₂O reference chord.",
+                tuneFrequenciesHz = listOf(293.66, 369.99, 440.00, 587.33),
+                shimmer = 1.05,
+                warmthDecay = 1.5,
+                tuneSummary = "Verified enrollment confirmation tone.",
                 measuredPeakHz = dominantHz
             )
         }
 
-        // Solid flat surface rejection
-        if (spectralFlatness > 0.57 && peakProminenceDb < 7.6) {
-            return ScanResultItem(
-                id = "scan_${System.currentTimeMillis()}",
-                timestampLabel = nowTime,
-                status = MatchStatus.NON_LIQUID_SURFACE,
-                title = "Solid / Non-Liquid Surface",
-                formulaDisplay = "No Open Liquid Container",
-                nominalPhRange = "Not applicable",
-                badgeText = "Solid Surface • Aim Into Cup or Glass",
-                scientificNote = "Broadband reflection matches a flat solid surface rather than a liquid-filled vessel. Point into an open glass, mug, or cup containing liquid.",
-                constituents = emptyList(),
-                attribution = null,
-                tuneFrequenciesHz = listOf(392.0, 493.88, 587.33),
-                shimmer = 1.0,
-                warmthDecay = 1.6,
-                tuneSummary = "Surface reflection echo.",
-                measuredPeakHz = dominantHz
-            )
-        }
-
-        // Empty-Cup Safety Gate (checks stored Empty Cup baseline OR dry-shell low-damping + zero optical liquid pool)
+        // Empty-Cup Safety Gate (only against an actual saved dry Empty Cup baseline)
         val savedEmptyHz = emptyCupPeakHz
         val nearSavedEmpty = savedEmptyHz != null && abs(dominantHz - savedEmptyHz) / max(savedEmptyHz, 1.0) < 0.032
-        val looksOpticallyDry = optics != null && !optics.hasLiquidPoolContrast && optics.meanSaturation < 0.14 && !isVerifiedEffervescent
-        val dryShellSignature = decayDbPerSec < 54.0 && centroidHz > 2950.0 && !isVerifiedEffervescent
-
-        if (nearSavedEmpty || (looksOpticallyDry && dryShellSignature)) {
+        if (nearSavedEmpty) {
             return ScanResultItem(
                 id = "scan_${System.currentTimeMillis()}",
                 timestampLabel = nowTime,
                 status = MatchStatus.EMPTY_CONTAINER,
                 title = "Empty Container / Low Coupling",
                 formulaDisplay = "EMPTY_CONTAINER",
-                nominalPhRange = "No liquid detected",
-                badgeText = "Safety Gate Triggered • Dry Glass or Mug",
-                scientificNote = "Container boundary audit found no liquid mass-loading above the dry vessel shell. Pour a test liquid into the container and scan again.",
+                nominalPhRange = "No liquid load above saved empty baseline",
+                badgeText = "Matches Saved Empty Cup Baseline",
+                scientificNote = "Deconvolved resonance (${dominantHz.roundToInt()} Hz) stays within 3.2% of your saved dry Empty Cup baseline.",
                 constituents = emptyList(),
                 attribution = MultiModalAttributionInfo(
-                    acousticEvidence = "Unloaded shell mode f₁ = ${dominantHz.roundToInt()} Hz, low damping (${decayDbPerSec.roundToInt()} dB/s)",
-                    visionEvidence = optics?.let { "No chromatic or meniscus pool boundary detected (Sat ${"%.2f".format(Locale.US, it.meanSaturation)})" } ?: "Dry shell signature",
+                    acousticEvidence = "Deconvolved f₁ = ${dominantHz.roundToInt()} Hz • Decay ${decayDbPerSec.roundToInt()} dB/s",
+                    visionEvidence = "Dry vessel baseline check",
                     comparatorEvidence = null,
                     recommendsComparator = false
                 ),
-                tuneFrequenciesHz = listOf(392.0, 493.88, 587.33),
+                tuneFrequenciesHz = listOf(261.63, 392.0, 523.25),
                 shimmer = 0.9,
                 warmthDecay = 1.4,
                 tuneSummary = "Dry container resonance.",
@@ -863,154 +978,128 @@ class LiquidAnalyzerAudioEngine(private val context: Context) {
             )
         }
 
-        // Uncalibrated clear-liquid honesty check (unless 3-Step Comparator baselines are locked or liquid is fizzy!)
-        val isOpticallyClear = optics != null && optics.meanSaturation < 0.19 && optics.meanValue in 0.26..0.84
-        if (isOpticallyClear && !isVerifiedEffervescent && comparatorStage != ComparatorStage.TEST_SAMPLE && !hasReadyComparatorBaselines) {
-            return ScanResultItem(
-                id = "scan_${System.currentTimeMillis()}",
-                timestampLabel = nowTime,
-                status = MatchStatus.NO_VALIDATED_MATCH,
-                title = "Clear Liquid Detected",
-                formulaDisplay = "Aqueous Candidate • Calibration Needed",
-                nominalPhRange = "Use 3-Step Cup Comparator for clear fluids",
-                badgeText = "Liquid Loaded • Run 3-Step Cup Comparator",
-                scientificNote = "Liquid mass-loading was verified above an empty cup, but clear non-fizzy liquids (water, vinegar, saline) require stationary same-cup calibration. Tap '3-Step Cup Comparator' on the Home screen.",
-                constituents = listOf(
-                    ConstituentItem("f₁ ≈ ${dominantHz.roundToInt()} Hz", "Liquid-Loaded Mode", "Stationary Water Blank required to separate clear solutes")
-                ),
-                attribution = MultiModalAttributionInfo(
-                    acousticEvidence = "Liquid mass load detected at f₁ = ${dominantHz.roundToInt()} Hz (still, non-fizzy)",
-                    visionEvidence = "Clear low-chroma fluid (Sat ${"%.2f".format(Locale.US, optics?.meanSaturation ?: 0.0)}, Meniscus ${"%.1f".format(Locale.US, optics?.meniscusAngleDeg ?: 42.0)}°)",
-                    comparatorEvidence = null,
-                    recommendsComparator = true
-                ),
-                tuneFrequenciesHz = listOf(392.00, 493.88, 587.33, 783.99),
-                shimmer = 1.04,
-                warmthDecay = 1.55,
-                tuneSummary = "Mapped chord from measured liquid-loaded container resonance.",
-                measuredPeakHz = dominantHz
-            )
-        }
+        // Stage 2: Strict LSL-1.0 Open-Set 4-State Evaluation (MATCH | AMBIGUOUS | UNKNOWN | INVALID)
+        val outcome = signatureLibrary.evaluateUnknownScan(extractedFeatures, qcPassed = true)
+        // Stage 3: Strictly Downstream Post-Analysis Sonification
+        val tune = signatureLibrary.buildPostAnalysisTune(extractedFeatures, outcome)
 
-        // Bayesian Multi-Modal Acoustic + Optical Scoring
-        val waterRefHz = waterBlankPeakHz
-        val scored = ReferenceCatalog.profiles.mapNotNull { prof ->
-            if (prof.requiresFizzyScatter && !isVerifiedEffervescent) return@mapNotNull null
-            if (!prof.requiresFizzyScatter && isVerifiedEffervescent && prof.id in setOf("COFFEE_BREW", "H2O_DIST", "VIN_WHITE", "NACL_AQ")) {
-                return@mapNotNull null
+        val acousticEvidence = "Deconvolved f₁ = ${dominantHz.roundToInt()} Hz • Centroid ${centroidHz.roundToInt()} Hz • Decay ${decayDbPerSec.roundToInt()} dB/s • Tail SNR ${"%.1f".format(Locale.US, tailSnrDb)} dB"
+
+        return when (outcome.status) {
+            LslStatus.MATCH -> {
+                val matchedName = outcome.matchedDisplayName ?: "Validated Match"
+                val ref = outcome.knownReferenceDescription
+                val d = outcome.winningDistance ?: 0.0
+                val mText = outcome.winningMargin?.let { ", margin +${"%.2f".format(Locale.US, it)}" } ?: ""
+                val conf = (exp(-0.32 * d) * 96.0).roundToInt().coerceIn(70, 96)
+                ScanResultItem(
+                    id = "scan_${System.currentTimeMillis()}",
+                    timestampLabel = nowTime,
+                    status = MatchStatus.REFERENCE_MATCH,
+                    title = matchedName,
+                    formulaDisplay = ref?.typicalFormula ?: "Library Reference",
+                    nominalPhRange = "Measured Composition Estimate: Not directly measured (identity match only)",
+                    badgeText = "LSL-1.0 MATCH • $conf% Fit (d = ${"%.2f".format(Locale.US, d)}$mText)",
+                    scientificNote = "Identity: $matchedName from verified Active Library (${outcome.activeValidatedCount} active / ${outcome.totalCatalogCount} catalog). Known Reference Description: ${ref?.nominalConcentrationNote ?: ""}. ${ref?.disclaimer ?: ""}",
+                    constituents = listOf(
+                        ConstituentItem(
+                            symbol = ref?.typicalFormula ?: "REF",
+                            name = "Known Reference Description (Not Directly Measured)",
+                            roleDescription = ref?.nominalConcentrationNote ?: "Class-level reference metadata"
+                        ),
+                        ConstituentItem(
+                            symbol = "N/A",
+                            name = "Measured Composition Estimate",
+                            roleDescription = "Not directly measured by airborne phone audio"
+                        )
+                    ),
+                    attribution = MultiModalAttributionInfo(
+                        acousticEvidence = acousticEvidence,
+                        visionEvidence = "Identity derived strictly from verified acoustic signature library (${outcome.libraryId}) — zero color guessing.",
+                        comparatorEvidence = "Measured Composition Estimate: None (identity match only)",
+                        recommendsComparator = false
+                    ),
+                    tuneFrequenciesHz = tune.frequenciesHz,
+                    shimmer = tune.shimmer,
+                    warmthDecay = tune.warmthDecay,
+                    tuneSummary = tune.summary,
+                    measuredPeakHz = dominantHz
+                )
             }
 
-            val dp = (dominantHz - prof.expectedPeakHz) / 580.0
-            val dc = (centroidHz - prof.expectedCentroidHz) / 650.0
-            val db = (midToHighDb - prof.expectedMidToHighDb) / 3.8
-            val dd = (decayDbPerSec - prof.expectedDecayDbPerSec) / 38.0
-            val ds = (highScatterDb - prof.expectedHighScatterDb) / 3.2
-            val acousticDist = sqrt(0.26 * dp * dp + 0.22 * dc * dc + 0.16 * db * db + 0.14 * dd * dd + 0.22 * ds * ds)
-
-            var visionPenalty = 0.0
-            if (optics != null) {
-                if (optics.meanSaturation < prof.expectedMinSat - 0.08 || optics.meanSaturation > prof.expectedMaxSat + 0.10) {
-                    visionPenalty += 1.35
+            LslStatus.AMBIGUOUS -> {
+                val plausibleNames = outcome.plausibleCandidates.joinToString(", ") {
+                    "${it.displayName} (d=${"%.2f".format(Locale.US, it.distance)})"
                 }
-                if (optics.meanValue < prof.expectedMinVal - 0.10 || optics.meanValue > prof.expectedMaxVal + 0.10) {
-                    visionPenalty += 1.25
-                }
-                if (prof.expectedHueDeg != null && optics.meanSaturation >= 0.18) {
-                    val rawDiff = abs(optics.meanHueDeg - prof.expectedHueDeg)
-                    val hueDiff = min(rawDiff, 360.0 - rawDiff)
-                    visionPenalty += (hueDiff / 38.0).pow(1.4)
-                }
-                if (prof.id == "MILK_DAIRY" && optics.meanLuma > 0.84 && optics.meanSaturation < 0.20) {
-                    visionPenalty -= 0.55
-                }
-            } else if (prof.requiresComparatorForClear && waterRefHz == null) {
-                return@mapNotNull null
+                ScanResultItem(
+                    id = "scan_${System.currentTimeMillis()}",
+                    timestampLabel = nowTime,
+                    status = MatchStatus.NO_VALIDATED_MATCH,
+                    title = "Ambiguous Signature",
+                    formulaDisplay = "AMBIGUOUS",
+                    nominalPhRange = "Multiple plausible library classes",
+                    badgeText = "AMBIGUOUS • No Single Identity Forced",
+                    scientificNote = "Measurement overlapped multiple enrolled library classes: $plausibleNames. Reason: ${outcome.reasonCodes.joinToString("; ")}.",
+                    constituents = outcome.plausibleCandidates.map {
+                        ConstituentItem(
+                            symbol = "d=${"%.2f".format(Locale.US, it.distance)}",
+                            name = it.displayName,
+                            roleDescription = "Plausible candidate within ambiguity bound (<= ${"%.2f".format(Locale.US, it.ambiguousThreshold)})"
+                        )
+                    },
+                    attribution = MultiModalAttributionInfo(
+                        acousticEvidence = acousticEvidence,
+                        visionEvidence = "LSL-1.0 Status: AMBIGUOUS (${outcome.activeValidatedCount} active classes)",
+                        comparatorEvidence = "Measured Composition Estimate: Unavailable (ambiguous)",
+                        recommendsComparator = true
+                    ),
+                    tuneFrequenciesHz = tune.frequenciesHz,
+                    shimmer = tune.shimmer,
+                    warmthDecay = tune.warmthDecay,
+                    tuneSummary = tune.summary,
+                    measuredPeakHz = dominantHz
+                )
             }
 
-            // Stationary 3-Step Comparator differential bonus for clear liquids
-            var compPenalty = 0.0
-            if (waterRefHz != null && waterRefHz > 100.0 && prof.requiresComparatorForClear) {
-                val relShiftPct = (dominantHz - waterRefHz) / waterRefHz * 100.0
-                compPenalty = when (prof.id) {
-                    "H2O_DIST" -> abs(relShiftPct) / 2.2
-                    "VIN_WHITE" -> abs(relShiftPct - (-2.4)) / 2.5
-                    "NACL_AQ" -> abs(relShiftPct - 3.6) / 2.8
-                    else -> 0.5
+            LslStatus.UNKNOWN, LslStatus.INVALID -> {
+                val noModels = outcome.activeValidatedCount == 0
+                val note = if (noModels) {
+                    "Valid deconvolved acoustic signature measured, but 0 of ${outcome.totalCatalogCount} catalog classes have verified training samples enrolled for this vessel yet. Open 'Active Library Enrollment' to record >=2 verified scans per liquid."
+                } else {
+                    val nearest = outcome.diagnosticRanked.firstOrNull()
+                    val nearText = nearest?.let { " Nearest diagnostic distance: ${it.displayName} (d = ${"%.2f".format(Locale.US, it.distance)} > ${"%.2f".format(Locale.US, it.ambiguousThreshold)})." } ?: ""
+                    "Valid deconvolved acoustic signature measured, but it falls outside every validated class boundary in your Active Library.$nearText No chemical name was invented."
                 }
+                ScanResultItem(
+                    id = "scan_${System.currentTimeMillis()}",
+                    timestampLabel = nowTime,
+                    status = MatchStatus.NO_VALIDATED_MATCH,
+                    title = "Unknown / Not in Active Library",
+                    formulaDisplay = "UNKNOWN",
+                    nominalPhRange = "Measured Composition Estimate: None",
+                    badgeText = if (noModels) "UNKNOWN • Active Library Empty (0 / ${outcome.totalCatalogCount})" else "UNKNOWN • Outside Active Library Boundaries",
+                    scientificNote = note,
+                    constituents = listOf(
+                        ConstituentItem(
+                            symbol = "${dominantHz.roundToInt()} Hz",
+                            name = "Measured Acoustic Signature Only",
+                            roleDescription = "Centroid ${centroidHz.roundToInt()} Hz • Decay ${decayDbPerSec.roundToInt()} dB/s • Tail SNR ${"%.1f".format(Locale.US, tailSnrDb)} dB"
+                        )
+                    ),
+                    attribution = MultiModalAttributionInfo(
+                        acousticEvidence = acousticEvidence,
+                        visionEvidence = "LSL-1.0 Status: UNKNOWN (${outcome.activeValidatedCount} active / ${outcome.totalCatalogCount} catalog entries)",
+                        comparatorEvidence = "Enroll verified samples in your exact vessel to build an active library.",
+                        recommendsComparator = true
+                    ),
+                    tuneFrequenciesHz = tune.frequenciesHz,
+                    shimmer = tune.shimmer,
+                    warmthDecay = tune.warmthDecay,
+                    tuneSummary = tune.summary,
+                    measuredPeakHz = dominantHz
+                )
             }
-
-            val fusedDist = (0.52 * acousticDist + 0.48 * visionPenalty + 0.35 * compPenalty).coerceAtLeast(0.05)
-            prof to fusedDist
-        }.sortedBy { it.second }
-
-        if (scored.isEmpty() || scored.first().second > 2.75) {
-            return ScanResultItem(
-                id = "scan_${System.currentTimeMillis()}",
-                timestampLabel = nowTime,
-                status = MatchStatus.NO_VALIDATED_MATCH,
-                title = "Unmatched Liquid",
-                formulaDisplay = "Multi-Modal Profile",
-                nominalPhRange = "Outside reference library",
-                badgeText = "Inconclusive • Outside Calibrated Library",
-                scientificNote = "Acoustic and optical features were captured cleanly, but did not closely match a calibrated household liquid class.",
-                constituents = listOf(
-                    ConstituentItem("≈ ${dominantHz.roundToInt()} Hz", "Dominant Resonance", "Measured container-liquid frequency")
-                ),
-                attribution = MultiModalAttributionInfo(
-                    acousticEvidence = "Peak f₁ = ${dominantHz.roundToInt()} Hz, centroid = ${centroidHz.roundToInt()} Hz",
-                    visionEvidence = optics?.let { "Hue ${it.meanHueDeg.roundToInt()}°, Sat ${"%.2f".format(Locale.US, it.meanSaturation)}, Val ${"%.2f".format(Locale.US, it.meanValue)}" } ?: "Acoustic-only capture",
-                    comparatorEvidence = null,
-                    recommendsComparator = isOpticallyClear
-                ),
-                tuneFrequenciesHz = listOf(329.63, 369.99, 440.00, 587.33, 659.25),
-                shimmer = 1.0,
-                warmthDecay = 1.75,
-                tuneSummary = "Mapped musical chord derived from measured resonance.",
-                measuredPeakHz = dominantHz
-            )
         }
-
-        val (bestProf, bestDist) = scored.first()
-        val secondDist = scored.getOrNull(1)?.second ?: (bestDist + 0.65)
-        val margin = (secondDist - bestDist).coerceAtLeast(0.0)
-        val rawSim = exp(-0.42 * bestDist) * (0.80 + 0.20 * min(1.0, margin / 0.40))
-        val confidence = (rawSim * 96.0).roundToInt().coerceIn(64, 96)
-
-        val emptyShiftNote = savedEmptyHz?.let {
-            val pct = abs(dominantHz - it) / max(it, 1.0) * 100.0
-            " (|Δf/f| = ${"%.1f".format(Locale.US, pct)}% vs Empty Cup)"
-        } ?: ""
-
-        val compSummary = waterRefHz?.let { wHz ->
-            val dPct = (dominantHz - wHz) / max(wHz, 1.0) * 100.0
-            "ΔF/F_water = ${"%+.2f".format(Locale.US, dPct)}% vs locked Water Blank"
-        }
-
-        return ScanResultItem(
-            id = "scan_${System.currentTimeMillis()}",
-            timestampLabel = nowTime,
-            status = MatchStatus.REFERENCE_MATCH,
-            title = bestProf.displayName,
-            formulaDisplay = bestProf.formulaDisplay,
-            nominalPhRange = bestProf.nominalPhRange,
-            badgeText = "Reference Match • $confidence% Fusion Confidence",
-            scientificNote = "Multi-modal optical + acoustic match to ${bestProf.displayName} reference profile. Educational household reference only—not a quantitative laboratory or medical safety assay.",
-            constituents = bestProf.constituents,
-            attribution = MultiModalAttributionInfo(
-                acousticEvidence = "f₁ = ${dominantHz.roundToInt()} Hz$emptyShiftNote • Decay ${decayDbPerSec.roundToInt()} dB/s" +
-                    if (isVerifiedEffervescent) " • Fizz scatter ${"%+.1f".format(Locale.US, highScatterDb)} dB" else "",
-                visionEvidence = optics?.let {
-                    "Hue ${it.meanHueDeg.roundToInt()}°, Sat ${"%.2f".format(Locale.US, it.meanSaturation)}, Meniscus ${"%.1f".format(Locale.US, it.meniscusAngleDeg)}°"
-                } ?: "Acoustic resonance channel",
-                comparatorEvidence = compSummary,
-                recommendsComparator = false
-            ),
-            tuneFrequenciesHz = bestProf.tuneFrequenciesHz,
-            shimmer = bestProf.shimmer,
-            warmthDecay = bestProf.warmthDecay,
-            tuneSummary = bestProf.tuneSummary,
-            measuredPeakHz = dominantHz
-        )
     }
 
     private fun computeHighScatterDb(samples: FloatArray, startIdx: Int): Double {

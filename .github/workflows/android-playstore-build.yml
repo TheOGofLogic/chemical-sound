@@ -1,4 +1,4 @@
-name: Build Signed Android v0.5.0 AAB (Liquid Analyzer)
+name: Build Signed Android v0.6.0 AAB (Liquid Analyzer)
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
       version_code:
         description: "Integer versionCode for Google Play"
         required: true
-        default: "8"
+        default: "9"
 
 permissions:
   contents: write
@@ -93,17 +93,17 @@ jobs:
       - name: Build Signed Release Android App Bundle (.aab)
         working-directory: android
         env:
-          ANDROID_VERSION_CODE: ${{ github.event.inputs.version_code || '8' }}
+          ANDROID_VERSION_CODE: ${{ github.event.inputs.version_code || '9' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ env.EFFECTIVE_KS_PASS }}
           ANDROID_KEY_ALIAS: ${{ env.EFFECTIVE_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ env.EFFECTIVE_KEY_PASS }}
         run: |
           gradle bundleRelease --no-daemon
 
-      - name: Verify Keystore Signature, SDK Versions & Stage Signed v0.5.0 vc8 AAB
+      - name: Verify Keystore Signature, SDK Versions & Stage Signed v0.6.0 vc9 AAB
         run: |
           set -euo pipefail
-          VC="${{ github.event.inputs.version_code || '8' }}"
+          VC="${{ github.event.inputs.version_code || '9' }}"
           mkdir -p release/google-play
           SRC_AAB=$(ls android/app/build/outputs/bundle/release/*.aab | head -n 1)
           FRAG_VER=$(unzip -p "$SRC_AAB" "base/root/META-INF/androidx.fragment_fragment.version" 2>/dev/null || true)
@@ -114,7 +114,7 @@ jobs:
             echo "ERROR: Outdated androidx.fragment:1.1.0 is still bundled!"
             exit 1
           fi
-          DEST_AAB="release/google-play/LiquidAnalyzer-v0.5.0-vc${VC}-signed.aab"
+          DEST_AAB="release/google-play/LiquidAnalyzer-v0.6.0-vc${VC}-signed.aab"
           cp "$SRC_AAB" "$DEST_AAB"
           jarsigner -verify -verbose -certs "$DEST_AAB" | head -n 35
           sha256sum "$DEST_AAB" | tee "${DEST_AAB}.sha256.txt"
@@ -122,18 +122,18 @@ jobs:
       - name: Upload Signed .aab Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LiquidAnalyzer-v0.5.0-vc8-Signed-AAB
+          name: LiquidAnalyzer-v0.6.0-vc9-Signed-AAB
           path: |
-            release/google-play/LiquidAnalyzer-v0.5.0-vc*-signed.aab
-            release/google-play/LiquidAnalyzer-v0.5.0-vc*-signed.aab.sha256.txt
+            release/google-play/LiquidAnalyzer-v0.6.0-vc*-signed.aab
+            release/google-play/LiquidAnalyzer-v0.6.0-vc*-signed.aab.sha256.txt
 
-      - name: Commit Signed v0.5.0 AAB to release/google-play
+      - name: Commit Signed v0.6.0 AAB to release/google-play
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f release/google-play/LiquidAnalyzer-v0.5.0-vc*-signed.aab release/google-play/LiquidAnalyzer-v0.5.0-vc*-signed.aab.sha256.txt
+          git add -f release/google-play/LiquidAnalyzer-v0.6.0-vc*-signed.aab release/google-play/LiquidAnalyzer-v0.6.0-vc*-signed.aab.sha256.txt
           if ! git diff --cached --quiet; then
-            git commit -m "chore(release): publish signed LiquidAnalyzer-v0.5.0-vc8-signed.aab (API 36) [skip ci]"
+            git commit -m "chore(release): publish signed LiquidAnalyzer-v0.6.0-vc9-signed.aab (API 36) [skip ci]"
             git pull --rebase origin main
             git push origin HEAD:main
           fi

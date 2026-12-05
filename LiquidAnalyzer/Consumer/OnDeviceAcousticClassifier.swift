@@ -263,6 +263,27 @@ public struct OnDeviceAcousticClassifier: Sendable {
             )
         }
 
+        // 2B. LSL-1.0 Strict Liquid Signature Library Mode (Zero Hardcoded Chemical / Optical Guessing)
+        if activeMode == .signatureLibraryStrict {
+            return evaluateStrictSignatureLibrary(
+                features: features,
+                scanSequenceNumber: scanSequenceNumber,
+                batchRunID: batchRunID,
+                batchScanIndex: batchScanIndex,
+                batchTotalCount: batchTotalCount,
+                geometryCondition: geometryCondition,
+                controlSeriesTag: controlSeriesTag,
+                aeAfWbLockState: resolvedOpticsState,
+                targetLockState: resolvedTargetState,
+                targetLockScore: targetLockScore,
+                prototypes: calibratedPrototypes,
+                thumbnailJPEGData: thumbnailJPEGData,
+                deltaEmpty: deltaEmpty,
+                deltaWater: deltaWater,
+                bubbleDetected: bubbleDetected
+            )
+        }
+
         // 3. Calibrated Indirect Inference & Differential Baseline Normalization (`Delta X_empty` / `Delta X_water`)
         if !calibratedPrototypes.isEmpty,
            let calibratedResult = matchCalibratedPrototypes(
@@ -928,6 +949,68 @@ public struct OnDeviceAcousticClassifier: Sendable {
             )
         }
 
+        // Re-evaluate strictly under LSL-1.0 when signatureLibraryStrict is active
+        if activeMode == .signatureLibraryStrict {
+            let strict = evaluateStrictSignatureLibrary(
+                features: features,
+                scanSequenceNumber: item.scanSequenceNumber,
+                batchRunID: item.batchRunID,
+                batchScanIndex: item.batchScanIndex,
+                batchTotalCount: item.batchTotalCount,
+                geometryCondition: item.geometryCondition,
+                controlSeriesTag: item.controlSeriesTag,
+                aeAfWbLockState: item.aeAfWbLockState,
+                targetLockState: item.targetLockState,
+                targetLockScore: item.targetLockScore,
+                prototypes: calibratedPrototypes,
+                thumbnailJPEGData: item.thumbnailJPEGData,
+                deltaEmpty: deltaEmpty,
+                deltaWater: deltaWater,
+                bubbleDetected: bubbleDetected
+            )
+            return ConsumerScanItem(
+                id: item.id,
+                scannedAt: item.scannedAt,
+                scanSequenceNumber: strict.scanSequenceNumber,
+                batchRunID: strict.batchRunID,
+                batchScanIndex: strict.batchScanIndex,
+                batchTotalCount: strict.batchTotalCount,
+                geometryCondition: strict.geometryCondition,
+                controlSeriesTag: strict.controlSeriesTag,
+                aeAfWbLockState: strict.aeAfWbLockState,
+                targetLockState: strict.targetLockState,
+                targetLockScore: strict.targetLockScore,
+                gateDecision: strict.gateDecision,
+                rejectionReason: strict.rejectionReason,
+                status: strict.status,
+                title: strict.title,
+                formulaDisplay: strict.formulaDisplay,
+                statusBadgeText: strict.statusBadgeText,
+                confidencePercent: strict.confidencePercent,
+                scientificNote: strict.scientificNote,
+                constituents: strict.constituents,
+                tuneProfile: strict.tuneProfile,
+                measuredPeakHz: strict.measuredPeakHz,
+                measuredCentroidHz: strict.measuredCentroidHz,
+                measuredDecayDBPerSec: strict.measuredDecayDBPerSec,
+                measuredFeatures: features,
+                topCandidateName: strict.topCandidateName,
+                topCandidateDistance: strict.topCandidateDistance,
+                runnerUpTitle: strict.runnerUpTitle,
+                runnerUpSimilarityPercent: strict.runnerUpSimilarityPercent,
+                secondCandidateDistance: strict.secondCandidateDistance,
+                winningMargin: strict.winningMargin,
+                allCandidateDistances: strict.allCandidateDistances,
+                thumbnailJPEGData: item.thumbnailJPEGData,
+                isConditioningCycle: item.isConditioningCycle,
+                conditioningTag: item.conditioningTag,
+                modeAScreeningState: strict.modeAScreeningState,
+                deltaEmptyBaseline: deltaEmpty,
+                deltaWaterBaseline: deltaWater,
+                fusionAttribution: strict.fusionAttribution
+            )
+        }
+
         if let calibratedResult = matchCalibratedPrototypes(
             features: features,
             scanSequenceNumber: item.scanSequenceNumber,
@@ -1247,6 +1330,220 @@ public struct OnDeviceAcousticClassifier: Sendable {
             deltaWaterBaseline: deltaWater,
             fusionAttribution: clearGuidance
         )
+    }
+
+    // MARK: - LSL-1.0 Strict Liquid Signature Library Evaluator (Zero Heuristic Chemical Guessing)
+
+    private func evaluateStrictSignatureLibrary(
+        features: ExtractedConsumerFeatures,
+        scanSequenceNumber: Int?,
+        batchRunID: String?,
+        batchScanIndex: Int?,
+        batchTotalCount: Int?,
+        geometryCondition: String?,
+        controlSeriesTag: String?,
+        aeAfWbLockState: String?,
+        targetLockState: String?,
+        targetLockScore: Double?,
+        prototypes: [CalibratedAcousticPrototype],
+        thumbnailJPEGData: Data?,
+        deltaEmpty: DifferentialBaselineVector?,
+        deltaWater: DifferentialBaselineVector?,
+        bubbleDetected: Bool
+    ) -> ConsumerScanItem {
+        let geom = (geometryCondition?.isEmpty == false) ? geometryCondition! : GeometryTestCondition.stationary15InBaseline.rawValue
+        let library = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: prototypes,
+            minSamplesPerClass: 2
+        )
+        let featureMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: features)
+        let lslResult = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_\(scanSequenceNumber ?? 0)",
+            scanConfig: library.acquisitionConfig,
+            features: featureMap,
+            qcPassed: true,
+            library: library
+        )
+        let tuneProfile = LSLPostAnalysisSonifier.buildTuneProfile(from: lslResult)
+        let diagEntries = lslResult.diagnosticRankedCandidates.map {
+            CandidateScoreEntry(profileID: $0.entryID, displayName: $0.displayName, distance: $0.distance)
+        }
+        let acousticSummary = String(
+            format: "Measured f₁ = %.0f Hz • Centroid %.0f Hz • Decay %.0f dB/s%@",
+            features.dominantPeakHz,
+            features.spectralCentroidHz,
+            features.decaySlopeDBPerSec,
+            bubbleDetected ? " • HF Bubble Scatter" : ""
+        )
+
+        switch lslResult.identityResult.status {
+        case .match:
+            let name = lslResult.identityResult.matchedDisplayName ?? "Validated Library Match"
+            let formula = lslResult.knownReferenceDescription?.typicalFormula ?? "Library Reference"
+            let d = lslResult.identityResult.winningDistance ?? 0.0
+            let m = lslResult.identityResult.winningMargin ?? 0.5
+            let conf = min(96, max(70, Int(round(exp(-0.32 * d) * 96.0))))
+            let refConstituents: [ReferenceConstituent] = (lslResult.knownReferenceDescription?.typicalConstituents ?? []).map {
+                ReferenceConstituent(
+                    symbol: $0["symbol"] ?? "•",
+                    name: $0["name"] ?? "Reference Constituent",
+                    roleDescription: "Known Reference Description (not directly measured): \($0["role"] ?? "")"
+                )
+            }
+            let measuredSummary = lslResult.measuredCompositionEstimate.map {
+                String(format: "Measured %@: %.2f ± %.2f %@", $0.analyteName, $0.estimatedValue, $0.uncertaintyPM, $0.unit)
+            } ?? "Measured Composition Estimate: Not directly measured by this sensor/model."
+            let attr = MultiModalAttribution(
+                inferenceMode: "SIGNATURE_LIBRARY_LSL1",
+                acousticEvidenceSummary: acousticSummary,
+                visionEvidenceSummary: "Identity from verified acoustic signature library (\(library.libraryID)) — zero color guessing.",
+                comparatorEvidenceSummary: measuredSummary,
+                mahalanobisDistance: d,
+                secondBestDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                recommendsGuidedComparator: false
+            )
+            return ConsumerScanItem(
+                scanSequenceNumber: scanSequenceNumber,
+                batchRunID: batchRunID,
+                batchScanIndex: batchScanIndex,
+                batchTotalCount: batchTotalCount,
+                geometryCondition: geometryCondition,
+                controlSeriesTag: controlSeriesTag,
+                aeAfWbLockState: aeAfWbLockState,
+                targetLockState: targetLockState,
+                targetLockScore: targetLockScore,
+                gateDecision: "LSL_MATCH",
+                rejectionReason: nil,
+                status: .referenceMatch,
+                title: name,
+                formulaDisplay: formula,
+                statusBadgeText: "LSL-1.0 Match • \(conf)% Fit",
+                confidencePercent: conf,
+                scientificNote: "Identity: \(name) (d = \(String(format: "%.2f", d)), margin = +\(String(format: "%.2f", m))). Reference Description is class-level metadata only; \(measuredSummary)",
+                constituents: refConstituents,
+                tuneProfile: tuneProfile,
+                measuredPeakHz: features.dominantPeakHz,
+                measuredCentroidHz: features.spectralCentroidHz,
+                measuredDecayDBPerSec: features.decaySlopeDBPerSec,
+                measuredFeatures: features,
+                topCandidateName: name,
+                topCandidateDistance: d,
+                runnerUpTitle: diagEntries.dropFirst().first?.displayName,
+                secondCandidateDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                allCandidateDistances: diagEntries,
+                thumbnailJPEGData: thumbnailJPEGData,
+                modeAScreeningState: bubbleDetected ? .bubbleScatterDetected : .calibratedClassCandidate,
+                deltaEmptyBaseline: deltaEmpty,
+                deltaWaterBaseline: deltaWater,
+                fusionAttribution: attr
+            )
+
+        case .ambiguous:
+            let plausibleNames = lslResult.identityResult.plausibleCandidates.map(\.displayName).joined(separator: ", ")
+            let attr = MultiModalAttribution(
+                inferenceMode: "SIGNATURE_LIBRARY_LSL1",
+                acousticEvidenceSummary: acousticSummary,
+                visionEvidenceSummary: "AMBIGUOUS: Multiple plausible library classes (\(plausibleNames)).",
+                comparatorEvidenceSummary: "Measured Composition Estimate: Unavailable (ambiguous identity).",
+                mahalanobisDistance: lslResult.identityResult.winningDistance,
+                secondBestDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                recommendsGuidedComparator: true
+            )
+            return ConsumerScanItem(
+                scanSequenceNumber: scanSequenceNumber,
+                batchRunID: batchRunID,
+                batchScanIndex: batchScanIndex,
+                batchTotalCount: batchTotalCount,
+                geometryCondition: geometryCondition,
+                controlSeriesTag: controlSeriesTag,
+                aeAfWbLockState: aeAfWbLockState,
+                targetLockState: targetLockState,
+                targetLockScore: targetLockScore,
+                gateDecision: "LSL_AMBIGUOUS",
+                rejectionReason: lslResult.identityResult.reasonCodes.joined(separator: "; "),
+                status: .unmatchedSignature,
+                title: "Ambiguous Signature",
+                formulaDisplay: "AMBIGUOUS",
+                statusBadgeText: "Ambiguous • Plausible: \(plausibleNames)",
+                confidencePercent: nil,
+                scientificNote: "Measurement fell within plausible overlap of multiple enrolled library classes (\(plausibleNames)). No single identity forced.",
+                constituents: [],
+                tuneProfile: tuneProfile,
+                measuredPeakHz: features.dominantPeakHz,
+                measuredCentroidHz: features.spectralCentroidHz,
+                measuredDecayDBPerSec: features.decaySlopeDBPerSec,
+                measuredFeatures: features,
+                topCandidateName: diagEntries.first?.displayName,
+                topCandidateDistance: diagEntries.first?.distance,
+                runnerUpTitle: diagEntries.dropFirst().first?.displayName,
+                secondCandidateDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                allCandidateDistances: diagEntries,
+                thumbnailJPEGData: thumbnailJPEGData,
+                modeAScreeningState: .noValidatedMatch,
+                deltaEmptyBaseline: deltaEmpty,
+                deltaWaterBaseline: deltaWater,
+                fusionAttribution: attr
+            )
+
+        case .unknown, .invalid:
+            let isInvalid = (lslResult.identityResult.status == .invalid)
+            let reason = lslResult.identityResult.reasonCodes.joined(separator: "; ")
+            let noActiveModels = lslResult.identityResult.reasonCodes.contains("NO_VALIDATED_MODELS_IN_ACTIVE_LIBRARY")
+            let note = noActiveModels
+                ? "No verified liquid models are enrolled in the Active Library for this setup yet. Record >=2 verified reference samples per liquid under this same vessel geometry to enable matching."
+                : "Valid acoustic signature captured, but outside all validated class boundaries in the Active Library (\(reason)). No chemical name invented."
+            let attr = MultiModalAttribution(
+                inferenceMode: "SIGNATURE_LIBRARY_LSL1",
+                acousticEvidenceSummary: acousticSummary,
+                visionEvidenceSummary: isInvalid ? "INVALID: Acquisition or config check failed." : "UNKNOWN / NOT IN ACTIVE LIBRARY.",
+                comparatorEvidenceSummary: "Measured Composition Estimate: None (unknown / uncalibrated).",
+                mahalanobisDistance: lslResult.identityResult.winningDistance,
+                secondBestDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                recommendsGuidedComparator: true
+            )
+            return ConsumerScanItem(
+                scanSequenceNumber: scanSequenceNumber,
+                batchRunID: batchRunID,
+                batchScanIndex: batchScanIndex,
+                batchTotalCount: batchTotalCount,
+                geometryCondition: geometryCondition,
+                controlSeriesTag: controlSeriesTag,
+                aeAfWbLockState: aeAfWbLockState,
+                targetLockState: targetLockState,
+                targetLockScore: targetLockScore,
+                gateDecision: isInvalid ? "LSL_INVALID" : "LSL_UNKNOWN",
+                rejectionReason: reason,
+                status: isInvalid ? .unclearScan : .unmatchedSignature,
+                title: isInvalid ? "Invalid Scan" : "Unknown / Not in Active Library",
+                formulaDisplay: isInvalid ? "INVALID" : "UNKNOWN",
+                statusBadgeText: isInvalid ? "Invalid Measurement" : "Unknown • Not in Active Library",
+                confidencePercent: nil,
+                scientificNote: note,
+                constituents: [],
+                tuneProfile: tuneProfile,
+                measuredPeakHz: features.dominantPeakHz,
+                measuredCentroidHz: features.spectralCentroidHz,
+                measuredDecayDBPerSec: features.decaySlopeDBPerSec,
+                measuredFeatures: features,
+                topCandidateName: diagEntries.first?.displayName,
+                topCandidateDistance: diagEntries.first?.distance,
+                runnerUpTitle: diagEntries.dropFirst().first?.displayName,
+                secondCandidateDistance: diagEntries.dropFirst().first?.distance,
+                winningMargin: lslResult.identityResult.winningMargin,
+                allCandidateDistances: diagEntries,
+                thumbnailJPEGData: thumbnailJPEGData,
+                modeAScreeningState: isInvalid ? .rejectedSignalQuality : (bubbleDetected ? .bubbleScatterDetected : .noValidatedMatch),
+                deltaEmptyBaseline: deltaEmpty,
+                deltaWaterBaseline: deltaWater,
+                fusionAttribution: attr
+            )
+        }
     }
 
     private func matchCalibratedPrototypes(
