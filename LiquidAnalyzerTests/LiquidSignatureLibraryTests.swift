@@ -493,5 +493,76 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         )
         XCTAssertNotNil(emptyAgg)
         XCTAssertEqual(emptyAgg?.steadyStateSweepCount, 1)
+
+        // 8. Search Engine decisive separation ratio: clear winner (d1=0.35) vs distant runner-up (d2=0.95) -> MATCH; tied duplicates -> AMBIGUOUS
+        let cfgSE = makeConfig(id: "SE_BENCH_V1")
+        let refsSE = [LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES", containerID: "C1", rawWavSHA256: "h1")]
+        let vinModel = LSLClassDistributionModel(
+            featureNames: ["subband_0_db", "subband_2_db"],
+            meanVector: [1.7, 3.8],
+            invCovMatrix: [[1.0, 0.0], [0.0, 1.0]],
+            withinClassDispersion: 0.4,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 17,
+            trainingBatchCount: 1
+        )
+        let waterCloseModel = LSLClassDistributionModel(
+            featureNames: ["subband_0_db", "subband_2_db"],
+            meanVector: [2.9, 3.2],
+            invCovMatrix: [[1.0, 0.0], [0.0, 1.0]],
+            withinClassDispersion: 0.4,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 18,
+            trainingBatchCount: 1
+        )
+        let seLib = LSLLiquidSignatureLibrary(
+            libraryID: "SE_LIB",
+            libraryVersion: "1.0.0",
+            acquisitionConfig: cfgSE,
+            entries: [
+                LSLLibraryEntry(
+                    entryID: "VIN_WHITE_5PCT",
+                    displayName: "Distilled White Vinegar",
+                    familyID: "ACIDS",
+                    knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "CH3COOH", typicalConstituents: [], nominalConcentrationNote: "5%"),
+                    acquisitionConfigID: cfgSE.configID,
+                    validationStatus: .validatedDeployable,
+                    verifiedSampleRefs: refsSE,
+                    distributionModel: vinModel
+                ),
+                LSLLibraryEntry(
+                    entryID: "H2O_DIST",
+                    displayName: "Water",
+                    familyID: "AQUEOUS",
+                    knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H2O", typicalConstituents: [], nominalConcentrationNote: "100%"),
+                    acquisitionConfigID: cfgSE.configID,
+                    validationStatus: .validatedDeployable,
+                    verifiedSampleRefs: refsSE,
+                    distributionModel: waterCloseModel
+                )
+            ]
+        )
+        let decisiveMatch = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SE_VIN",
+            scanConfig: cfgSE,
+            features: ["subband_0_db": 1.8, "subband_2_db": 3.7],
+            qcPassed: true,
+            library: seLib
+        )
+        XCTAssertEqual(decisiveMatch.identityResult.status, .match)
+        XCTAssertEqual(decisiveMatch.identityResult.matchedEntryID, "VIN_WHITE_5PCT")
+
+        let unknown7th = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SE_7TH_UNKNOWN",
+            scanConfig: cfgSE,
+            features: ["subband_0_db": 8.0, "subband_2_db": -2.0],
+            qcPassed: true,
+            library: seLib
+        )
+        XCTAssertEqual(unknown7th.identityResult.status, .unknown)
     }
 }

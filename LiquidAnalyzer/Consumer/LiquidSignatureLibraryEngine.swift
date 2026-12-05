@@ -630,12 +630,13 @@ public enum LSLSignatureLibraryEvaluator {
         }
 
         let matchedWithinBound = scored.map(\.cand).filter { $0.distance <= $0.matchThreshold }
-        let minMargin = best.entry.distributionModel?.minMarginOverRunnerUp ?? 0.25
+        let minMargin = best.entry.distributionModel?.minMarginOverRunnerUp ?? 0.22
         let passesMatchBound = best.cand.distance <= best.cand.matchThreshold
-        let isUniqueMatchBound = matchedWithinBound.count == 1
         let passesMargin = margin.map { $0 >= minMargin } ?? true
+        let passesSeparationRatio = runnerUp.map { $0.distance >= best.cand.distance * 1.45 } ?? true
+        let isDecisiveWinner = (matchedWithinBound.count == 1) || (passesMargin && passesSeparationRatio)
 
-        if passesMatchBound && isUniqueMatchBound && passesMargin {
+        if passesMatchBound && isDecisiveWinner && passesMargin {
             let measuredEst = best.entry.quantitativeEstimator?.predict(features: features)
             return LSLAnalysisResult(
                 scanID: scanID,
@@ -939,9 +940,9 @@ public enum LSLSignatureLibraryEvaluator {
                     meanVector: mu,
                     invCovMatrix: invCov,
                     withinClassDispersion: 0.55,
-                    matchThreshold: 1.55,
-                    ambiguousThreshold: 2.25,
-                    minMarginOverRunnerUp: 0.25,
+                    matchThreshold: 1.35,
+                    ambiguousThreshold: 1.95,
+                    minMarginOverRunnerUp: 0.22,
                     trainingSampleCount: totalSweeps,
                     trainingBatchCount: Set(refs.map(\.batchID)).count
                 )

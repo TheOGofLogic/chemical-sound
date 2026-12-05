@@ -874,7 +874,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.5") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "28") • 2-Column Paired Library)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.6") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "29") • Library Search Engine)"
                     )
                 }
             }
@@ -1137,6 +1137,16 @@ public struct ActiveLibraryBrowserView: View {
             pairErrorMessage = "No scan in memory yet. Go to Scan, run a 20× (or 1×) scan, then tap Pair."
             return
         }
+        // Prevent accidentally pairing the exact same scan batch to two different materials!
+        if let currentBatchID = items.first?.batchRunID, !currentBatchID.isEmpty,
+           let duplicate = consumer.calibratedPrototypes.first(where: {
+               $0.sourceBatchRunID == currentBatchID && $0.targetID != targetID
+           }) {
+            let otherName = displayTitle(for: duplicate.targetID)
+            pairConfirmationMessage = nil
+            pairErrorMessage = "DUPLICATE SCAN BLOCKED: This scan (\(currentBatchID)) is already paired to '\(otherName)'. Go to Scan tab, run a NEW scan of \(displayName), then tap Pair."
+            return
+        }
         do {
             let saved = try consumer.teachCalibratedBatchBaselineVerified(items: items, targetID: targetID)
             let sweeps = saved.steadyStateSweepCount ?? items.count
@@ -1169,6 +1179,30 @@ public struct ActiveLibraryBrowserView: View {
         )
         let pending = resolvedPairItems
         let pendingAgg = pending.isEmpty ? nil : BatchSteadyStateFeatureAggregator.aggregate(items: pending, targetID: "PREVIEW")
+        let pendingGeom = pending.first?.geometryCondition ?? GeometryTestCondition.stationary15InBaseline.rawValue
+        let searchEval = pending.isEmpty
+            ? nil
+            : LSLSignatureLibraryEvaluator.evaluateCohortBurst(
+                items: pending,
+                geometryCondition: pendingGeom,
+                prototypes: activeProtos,
+                minSamplesPerClass: 1
+            )
+        let pendingBatchID = pending.first?.batchRunID
+        let alreadyPairedToProto: CalibratedAcousticPrototype? = {
+            guard let bID = pendingBatchID, !bID.isEmpty else { return nil }
+            return activeProtos.first { $0.sourceBatchRunID == bID }
+        }()
+        // Detect any duplicate pairs sharing the exact same scan batch ID so the user can immediately spot and fix them
+        let duplicateBatchGroups: [[CalibratedAcousticPrototype]] = {
+            var byBatch: [String: [CalibratedAcousticPrototype]] = [:]
+            for p in activeProtos {
+                if let bID = p.sourceBatchRunID, !bID.isEmpty {
+                    byBatch[bID, default: []].append(p)
+                }
+            }
+            return byBatch.values.filter { $0.count > 1 }
+        }()
         let corePairedCount = Self.coreBenchItems.filter { protoByID[$0.id] != nil }.count
         let allEntries = catalog?.entries ?? []
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1184,6 +1218,98 @@ public struct ActiveLibraryBrowserView: View {
 
         NavigationStack {
             List {
+                Section("0. Library Search Engine (Input X vs. Paired List)") {
+                    if !duplicateBatchGroups.isEmpty {
+                        ForEach(Array(duplicateBatchGroups.enumerated()), id: \.offset) { _, group in
+                            let names = group.map { displayTitle(for: $0.targetID) }.joined(separator: " & ")
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                                Text("DUPLICATE SCAN DETECTED: \(names) were paired from the EXACT SAME scan. Unpair duplicates and run a separate scan for each liquid!")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+
+                    if let eval = searchEval {
+                        let headline: String = {
+                            if eval.isEmptyContainer {
+                                return "IDENTIFIED: EMPTY CUP / GLASS"
+                            }
+                            switch eval.result.identityResult.status {
+                            case .match:
+                                return "IDENTIFIED: \(eval.result.identityResult.matchedDisplayName ?? "MATCH")"
+                            case .ambiguous:
+                                return "AMBIGUOUS: Multiple Overlapping Signatures"
+                            case .unknown:
+                                return "UNKNOWN — SUBSTANCE NOT IN LIBRARY"
+                            case .invalid:
+                                return "INVALID SCAN"
+                            }
+                        }()
+                        let headlineColor: Color = {
+                            if eval.isEmptyContainer { return LiquidAnalyzerPalette.scanBlue }
+                            switch eval.result.identityResult.status {
+                            case .match: return LiquidAnalyzerPalette.resultGreenStart
+                            case .ambiguous: return LiquidAnalyzerPalette.compositionOrange
+                            case .unknown, .invalid: return .secondary
+                            }
+                        }()
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(headline)
+                                .font(.headline.weight(.heavy))
+                                .foregroundStyle(headlineColor)
+
+                            if let dEmpty = eval.emptyDistance {
+                                HStack {
+                                    Text("vs. Empty Cup / Glass")
+                                        .font(.caption.monospaced())
+                                    Spacer()
+                                    Text(String(format: "d = %.2f %@", dEmpty, eval.isEmptyContainer ? "(MATCH)" : ""))
+                                        .font(.caption.monospaced().weight(eval.isEmptyContainer ? .bold : .regular))
+                                        .foregroundStyle(eval.isEmptyContainer ? LiquidAnalyzerPalette.scanBlue : .secondary)
+                                }
+                            }
+
+                            if eval.result.diagnosticRankedCandidates.isEmpty {
+                                Text("Pair at least 1 liquid below to enable live library search.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Divider()
+                                Text("Ranked Search Results (Lower Distance = Closer Match; > 1.95 = Outside Library)")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                ForEach(Array(eval.result.diagnosticRankedCandidates.enumerated()), id: \.offset) { idx, cand in
+                                    let fitPct = max(0, min(99, Int(round(exp(-0.42 * cand.distance) * 100.0))))
+                                    let isWinner = (idx == 0 && eval.result.identityResult.status == .match && !eval.isEmptyContainer)
+                                    HStack {
+                                        Text("#\(idx + 1) \(cand.displayName)")
+                                            .font(.caption.monospaced().weight(isWinner ? .bold : .regular))
+                                            .foregroundStyle(isWinner ? LiquidAnalyzerPalette.resultGreenStart : .primary)
+                                        Spacer()
+                                        Text(String(format: "d = %.2f (%d%%)", cand.distance, fitPct))
+                                            .font(.caption.monospaced().weight(isWinner ? .bold : .regular))
+                                            .foregroundStyle(
+                                                isWinner
+                                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                                    : (cand.distance <= cand.matchThreshold ? LiquidAnalyzerPalette.compositionOrange : .secondary)
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    } else {
+                        Text("Run a scan in the Scan tab to search it against your paired library.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("1. Latest Scan Input Ready to Pair") {
                     if let conf = pairConfirmationMessage {
                         HStack(alignment: .top, spacing: 8) {
@@ -1211,9 +1337,18 @@ public struct ActiveLibraryBrowserView: View {
                         let sub2 = agg.features.subBandShapeDB.count > 2 ? agg.features.subBandShapeDB[2] : 0.0
                         let slope = agg.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("INPUT READY: \(agg.steadyStateSweepCount) sweep(s) from latest \(pending.count)-scan capture")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                            if let already = alreadyPairedToProto {
+                                Text("CURRENT SCAN ALREADY PAIRED TO: \(displayTitle(for: already.targetID))")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
+                                Text("To pair another liquid, switch to the Scan tab and run a NEW 20× scan first.")
+                                    .font(.caption2)
+                                    .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                            } else {
+                                Text("NEW UNPAIRED SCAN READY: \(agg.steadyStateSweepCount) sweep(s) from \(pending.count)-scan capture")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                            }
                             Text(
                                 String(
                                     format: "Peak %.0f Hz • Centroid %.0f Hz • sub0 %+.2f • sub2 %+.2f • slope %+.2f",
@@ -1226,9 +1361,6 @@ public struct ActiveLibraryBrowserView: View {
                             )
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                            Text("Tap 'Pair' on any row below to save these exact parameters under that item in your library.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
                     } else {
