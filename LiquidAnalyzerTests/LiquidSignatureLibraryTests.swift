@@ -654,4 +654,129 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(unk?.status, .unknown)
         XCTAssertNil(unk?.matchedEntryID)
     }
+
+    func testOption2SixLevelToleranceMatcherBoundariesCriticalAndOpenSet() {
+        // 1. Verify exact 6-level boundaries
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 0.00), .exact)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 0.25), .exact)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 0.251), .strong)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 0.50), .strong)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 0.501), .acceptable)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 1.00), .acceptable)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 1.001), .borderline)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 1.50), .borderline)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 1.501), .outside)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 2.50), .outside)
+        XCTAssertEqual(LSLToleranceLevel.classify(normalizedMiss: 2.501), .incompatible)
+
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let waterFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 22.8,
+            peakDBFS: -42.95,
+            clippedSamples: 0,
+            dominantPeakHz: 2_614.6,
+            spectralCentroidHz: 3_487.0,
+            midToHighBandDB: 4.5,
+            decaySlopeDBPerSec: 1_650.0,
+            highFreqBubbleScatterDB: -6.24,
+            subBandShapeDB: [0.53, 8.17, 4.85, -4.35, -2.05, -7.10],
+            echoReturnDB: -24.5,
+            tailSNRDB: 16.2,
+            intraScanPersistenceRatio: 0.58,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_614.6, nil, nil, nil],
+                validityMask: [1, 0, 0, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: 0.60
+            )
+        )
+        let oilFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 20.5,
+            peakDBFS: -44.00,
+            clippedSamples: 0,
+            dominantPeakHz: 2_625.0,
+            spectralCentroidHz: 3_728.0,
+            midToHighBandDB: 2.1,
+            decaySlopeDBPerSec: 745.0,
+            highFreqBubbleScatterDB: -3.70,
+            subBandShapeDB: [4.80, 5.30, 2.45, -4.60, -0.90, -7.10],
+            echoReturnDB: -24.7,
+            tailSNRDB: 13.2,
+            intraScanPersistenceRatio: 0.22,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_625.0, nil, nil, nil],
+                validityMask: [1, 0, 0, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: -1.28
+            )
+        )
+        let protos = [
+            CalibratedAcousticPrototype(targetID: "H2O_DIST", features: waterFeat, geometryCondition: geom, steadyStateSweepCount: 18),
+            CalibratedAcousticPrototype(targetID: "OIL_VEG_SOY", features: oilFeat, geometryCondition: geom, steadyStateSweepCount: 18)
+        ]
+
+        // 2. Clean Water match + order independence
+        let resA = LSLParameterToleranceMatcher.evaluate(
+            scanID: "TOL_W",
+            features: waterFeat,
+            geometryCondition: geom,
+            prototypes: protos
+        )
+        let resB = LSLParameterToleranceMatcher.evaluate(
+            scanID: "TOL_W",
+            features: waterFeat,
+            geometryCondition: geom,
+            prototypes: protos.reversed()
+        )
+        XCTAssertEqual(resA.status, .match)
+        XCTAssertEqual(resA.matchedEntryID, "H2O_DIST")
+        XCTAssertEqual(resA.rankedCandidates.first?.matchedCount, 13)
+        XCTAssertEqual(resA.status, resB.status)
+        XCTAssertEqual(resA.matchedEntryID, resB.matchedEntryID)
+
+        // 3. Excluded unknown liquid -> UNKNOWN (never forced to nearest class)
+        let farUnknown = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: -32.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_100.0,
+            spectralCentroidHz: 5_200.0,
+            midToHighBandDB: -6.0,
+            decaySlopeDBPerSec: 120.0,
+            highFreqBubbleScatterDB: 1.5,
+            subBandShapeDB: [-9.0, -4.0, -8.0, 7.0, 9.0, 4.0],
+            echoReturnDB: -15.0,
+            tailSNRDB: 12.0,
+            intraScanPersistenceRatio: 0.05
+        )
+        let resUnk = LSLParameterToleranceMatcher.evaluate(
+            scanID: "TOL_UNK",
+            features: farUnknown,
+            geometryCondition: geom,
+            prototypes: protos
+        )
+        XCTAssertEqual(resUnk.status, .unknown)
+        XCTAssertNil(resUnk.matchedEntryID)
+
+        // 4. Invalid QC -> INVALID (never returns a liquid)
+        let resInv = LSLParameterToleranceMatcher.evaluate(
+            scanID: "TOL_INV",
+            features: waterFeat,
+            geometryCondition: geom,
+            prototypes: protos,
+            qcPassed: false
+        )
+        XCTAssertEqual(resInv.status, .invalid)
+        XCTAssertNil(resInv.matchedEntryID)
+    }
 }

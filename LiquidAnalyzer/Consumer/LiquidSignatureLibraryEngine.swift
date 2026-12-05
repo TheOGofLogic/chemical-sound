@@ -1438,6 +1438,393 @@ public enum LSLBoundedNCCMatcher {
     }
 }
 
+// MARK: - Option 2: Six-Level Parameter-by-Parameter Tolerance Matcher (v0.7.1 Build 31)
+// Runs completely independently in parallel with Option 1 (`LSLBoundedNCCMatcher`) on the identical scan.
+
+public enum LSLToleranceLevel: Int, Codable, CaseIterable, Equatable, Sendable {
+    case exact = 1
+    case strong = 2
+    case acceptable = 3
+    case borderline = 4
+    case outside = 5
+    case incompatible = 6
+
+    public var label: String {
+        switch self {
+        case .exact: return "EXACT"
+        case .strong: return "STRONG"
+        case .acceptable: return "ACCEPTABLE"
+        case .borderline: return "BORDERLINE"
+        case .outside: return "OUTSIDE"
+        case .incompatible: return "INCOMPATIBLE"
+        }
+    }
+
+    public var isInTolerance: Bool {
+        rawValue <= 3
+    }
+
+    public static func classify(normalizedMiss nm: Double) -> LSLToleranceLevel {
+        guard nm.isFinite, nm >= 0.0 else { return .incompatible }
+        if nm <= 0.25 { return .exact }
+        if nm <= 0.50 { return .strong }
+        if nm <= 1.00 { return .acceptable }
+        if nm <= 1.50 { return .borderline }
+        if nm <= 2.50 { return .outside }
+        return .incompatible
+    }
+}
+
+public struct LSLParameterComparison: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { parameterName }
+    public let parameterName: String
+    public let inputValue: Double
+    public let referenceCenter: Double
+    public let tolerance: Double
+    public let weight: Double
+    public let isCritical: Bool
+    public let absoluteDifference: Double
+    public let normalizedMiss: Double
+    public let distanceOutsideTolerance: Double
+    public let level: LSLToleranceLevel
+    public let inTolerance: Bool
+    public let weightedPenalty: Double
+}
+
+public struct LSLToleranceCandidateEvaluation: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { entryID }
+    public let entryID: String
+    public let displayName: String
+    public let matchedCount: Int
+    public let totalCount: Int
+    public let exactCount: Int
+    public let strongCount: Int
+    public let acceptableCount: Int
+    public let borderlineCount: Int
+    public let outsideCount: Int
+    public let incompatibleCount: Int
+    public let criticalLevel6Failures: [String]
+    public let failedParameters: [LSLParameterComparison]
+    public let allParameters: [LSLParameterComparison]
+    public let totalWeightedPenalty: Double
+    public let meanNormalizedMiss: Double
+    public let accepted: Bool
+    public let plausible: Bool
+    public let rejectionReasons: [String]
+}
+
+public struct LSLToleranceMatchAuditResult: Codable, Equatable, Sendable {
+    public let scanID: String
+    public let rawChecksum: String
+    public let algorithmVersion: String
+    public let status: LSLClassificationStatus
+    public let matchedEntryID: String?
+    public let matchedDisplayName: String?
+    public let bestEntryID: String?
+    public let bestPenalty: Double?
+    public let secondBestEntryID: String?
+    public let secondBestPenalty: Double?
+    public let penaltySeparation: Double?
+    public let reason: String
+    public let rankedCandidates: [LSLToleranceCandidateEvaluation]
+}
+
+public enum LSLParameterToleranceMatcher {
+    public static let algorithmVersion = "LSL-TOL-6LVL-1.0.0"
+
+    /// Prospective discriminatory weights & critical flags frozen prior to blind testing.
+    public static let criticalParameterNames: Set<String> = [
+        "subband_0_db",
+        "subband_2_db",
+        "attenuation_slope_db_khz",
+        "hf_scatter_db",
+        "cepstral_2"
+    ]
+
+    public static func weight(for parameterName: String) -> Double {
+        criticalParameterNames.contains(parameterName) ? 1.5 : 1.0
+    }
+
+    public static func evaluate(
+        scanID: String,
+        features: ExtractedConsumerFeatures,
+        geometryCondition: String,
+        prototypes: [CalibratedAcousticPrototype],
+        qcPassed: Bool = true,
+        minMatchedFraction: Double = 0.69,
+        maxWeightedPenalty: Double = 2.25,
+        ambiguousMinMatchedFraction: Double = 0.50,
+        ambiguousMaxWeightedPenalty: Double = 4.50,
+        minPenaltySeparation: Double = 0.45
+    ) -> LSLToleranceMatchAuditResult {
+        if !qcPassed {
+            return LSLToleranceMatchAuditResult(
+                scanID: scanID,
+                rawChecksum: features.featureVectorChecksum,
+                algorithmVersion: algorithmVersion,
+                status: .invalid,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                bestEntryID: nil,
+                bestPenalty: nil,
+                secondBestEntryID: nil,
+                secondBestPenalty: nil,
+                penaltySeparation: nil,
+                reason: "QC_FAILED_INVALID_ACQUISITION",
+                rankedCandidates: []
+            )
+        }
+
+        let emptyProto = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(
+            geometryCondition: geometryCondition,
+            prototypes: prototypes
+        )
+        let queryMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(
+            from: features,
+            emptyBaseline: emptyProto?.features
+        )
+
+        var grouped: [String: [CalibratedAcousticPrototype]] = [:]
+        for p in prototypes {
+            if let pg = p.geometryCondition, !pg.isEmpty, pg != geometryCondition { continue }
+            if p.targetID == CalibratedAcousticPrototype.solidSurfaceTargetID { continue }
+            if p.targetID == CalibratedAcousticPrototype.emptyContainerTargetID { continue }
+            grouped[p.targetID, default: []].append(p)
+        }
+        guard !grouped.isEmpty else {
+            return LSLToleranceMatchAuditResult(
+                scanID: scanID,
+                rawChecksum: features.featureVectorChecksum,
+                algorithmVersion: algorithmVersion,
+                status: .unknown,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                bestEntryID: nil,
+                bestPenalty: nil,
+                secondBestEntryID: nil,
+                secondBestPenalty: nil,
+                penaltySeparation: nil,
+                reason: "NO_PAIRED_TOLERANCE_MODELS",
+                rankedCandidates: []
+            )
+        }
+
+        let paramNames = LSLSignatureLibraryEvaluator.localVesselFeatureNames
+        let defaultFloors = LSLSignatureLibraryEvaluator.localVesselDefaultScales
+        var evaluations: [LSLToleranceCandidateEvaluation] = []
+
+        for cid in grouped.keys.sorted() {
+            guard let list = grouped[cid], !list.isEmpty else { continue }
+            let protoMaps = list.map {
+                LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: $0.features, emptyBaseline: emptyProto?.features)
+            }
+            let dispName = LSLCatalogBundleLoader.entry(forID: cid)?.displayName
+                ?? ReferenceLiquidProfile.fusionLibrary.first(where: { $0.id == cid })?.displayName
+                ?? (cid == "ETOH_PURE" ? "Ethanol (C₂H₅OH)" : cid)
+
+            var allComps: [LSLParameterComparison] = []
+            var failedComps: [LSLParameterComparison] = []
+            var critL6: [String] = []
+            var counts = [Int](repeating: 0, count: 6)
+            var matchedCnt = 0
+            var totalPenalty = 0.0
+            var sumNM = 0.0
+
+            for (idx, pname) in paramNames.enumerated() {
+                let vals = protoMaps.compactMap { $0[pname] }.filter(\.isFinite).sorted()
+                guard !vals.isEmpty else { continue }
+                let m = vals.count / 2
+                let center = (vals.count % 2 != 0) ? vals[m] : 0.5 * (vals[m - 1] + vals[m])
+                let empVar = vals.count > 1
+                    ? vals.reduce(0.0) { $0 + ($1 - center) * ($1 - center) } / Double(vals.count - 1)
+                    : 0.0
+                let batchSD = list.compactMap { $0.featureStdDevs?[pname] }.filter { $0.isFinite && $0 > 0.0 }.max() ?? 0.0
+                let tol = max(defaultFloors[idx], max(2.0 * sqrt(max(0.0, empVar)), 2.0 * batchSD))
+                let w = weight(for: pname)
+                let isCrit = criticalParameterNames.contains(pname)
+
+                let inputVal = queryMap[pname] ?? Double.nan
+                let absDiff: Double
+                let nm: Double
+                let distOut: Double
+                let lvl: LSLToleranceLevel
+                let pen: Double
+                if inputVal.isFinite {
+                    absDiff = abs(inputVal - center)
+                    nm = absDiff / tol
+                    distOut = max(0.0, absDiff - tol)
+                    lvl = LSLToleranceLevel.classify(normalizedMiss: nm)
+                    pen = w * max(0.0, nm - 1.0)
+                } else {
+                    absDiff = Double.infinity
+                    nm = Double.infinity
+                    distOut = Double.infinity
+                    lvl = .incompatible
+                    pen = w * 5.0
+                }
+
+                if lvl.isInTolerance { matchedCnt += 1 }
+                counts[lvl.rawValue - 1] += 1
+                totalPenalty += pen
+                sumNM += nm.isFinite ? nm : 10.0
+
+                let comp = LSLParameterComparison(
+                    parameterName: pname,
+                    inputValue: inputVal,
+                    referenceCenter: center,
+                    tolerance: tol,
+                    weight: w,
+                    isCritical: isCrit,
+                    absoluteDifference: absDiff,
+                    normalizedMiss: nm,
+                    distanceOutsideTolerance: distOut,
+                    level: lvl,
+                    inTolerance: lvl.isInTolerance,
+                    weightedPenalty: pen
+                )
+                allComps.append(comp)
+                if !lvl.isInTolerance { failedComps.append(comp) }
+                if isCrit && lvl == .incompatible { critL6.append(pname) }
+            }
+
+            let totalN = allComps.count
+            let minReq = max(1, Int(ceil(minMatchedFraction * Double(totalN))))
+            let ambReq = max(1, Int(ceil(ambiguousMinMatchedFraction * Double(totalN))))
+            var rejReasons: [String] = []
+            if !critL6.isEmpty {
+                rejReasons.append("CRITICAL_L6:\(critL6.joined(separator: ","))")
+            }
+            if matchedCnt < minReq {
+                rejReasons.append("MATCHED:\(matchedCnt)/\(totalN)<\(minReq)")
+            }
+            if totalPenalty > maxWeightedPenalty {
+                rejReasons.append(String(format: "PENALTY:%.2f>%.2f", totalPenalty, maxWeightedPenalty))
+            }
+            let accepted = rejReasons.isEmpty
+            let plausible = accepted || (critL6.isEmpty && matchedCnt >= ambReq && totalPenalty <= ambiguousMaxWeightedPenalty)
+
+            evaluations.append(
+                LSLToleranceCandidateEvaluation(
+                    entryID: cid,
+                    displayName: dispName,
+                    matchedCount: matchedCnt,
+                    totalCount: totalN,
+                    exactCount: counts[0],
+                    strongCount: counts[1],
+                    acceptableCount: counts[2],
+                    borderlineCount: counts[3],
+                    outsideCount: counts[4],
+                    incompatibleCount: counts[5],
+                    criticalLevel6Failures: critL6,
+                    failedParameters: failedComps.sorted { $0.normalizedMiss > $1.normalizedMiss },
+                    allParameters: allComps,
+                    totalWeightedPenalty: totalPenalty,
+                    meanNormalizedMiss: sumNM / Double(max(1, totalN)),
+                    accepted: accepted,
+                    plausible: plausible,
+                    rejectionReasons: rejReasons
+                )
+            )
+        }
+
+        evaluations.sort { a, b in
+            if a.criticalLevel6Failures.count != b.criticalLevel6Failures.count {
+                return a.criticalLevel6Failures.count < b.criticalLevel6Failures.count
+            }
+            let pa = (a.totalWeightedPenalty * 1e6).rounded()
+            let pb = (b.totalWeightedPenalty * 1e6).rounded()
+            if pa != pb { return pa < pb }
+            if a.matchedCount != b.matchedCount { return a.matchedCount > b.matchedCount }
+            let ma = (a.meanNormalizedMiss * 1e6).rounded()
+            let mb = (b.meanNormalizedMiss * 1e6).rounded()
+            if ma != mb { return ma < mb }
+            return a.entryID < b.entryID
+        }
+
+        guard let best = evaluations.first else {
+            return LSLToleranceMatchAuditResult(
+                scanID: scanID,
+                rawChecksum: features.featureVectorChecksum,
+                algorithmVersion: algorithmVersion,
+                status: .unknown,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                bestEntryID: nil,
+                bestPenalty: nil,
+                secondBestEntryID: nil,
+                secondBestPenalty: nil,
+                penaltySeparation: nil,
+                reason: "NO_EVALUATED_CANDIDATES",
+                rankedCandidates: []
+            )
+        }
+        let second = evaluations.count > 1 ? evaluations[1] : nil
+        let sep = second.map { $0.totalWeightedPenalty - best.totalWeightedPenalty }
+
+        if !evaluations.contains(where: \.plausible) {
+            return LSLToleranceMatchAuditResult(
+                scanID: scanID,
+                rawChecksum: features.featureVectorChecksum,
+                algorithmVersion: algorithmVersion,
+                status: .unknown,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                bestEntryID: best.entryID,
+                bestPenalty: best.totalWeightedPenalty,
+                secondBestEntryID: second?.entryID,
+                secondBestPenalty: second?.totalWeightedPenalty,
+                penaltySeparation: sep,
+                reason: String(
+                    format: "NO_CLASS_SATISFIED_TOLERANCE: nearest=%@ (%d/%d, pen=%.2f)",
+                    best.entryID, best.matchedCount, best.totalCount, best.totalWeightedPenalty
+                ),
+                rankedCandidates: evaluations
+            )
+        }
+
+        let passesSep = sep.map { $0 >= minPenaltySeparation } ?? true
+        if best.accepted && passesSep {
+            return LSLToleranceMatchAuditResult(
+                scanID: scanID,
+                rawChecksum: features.featureVectorChecksum,
+                algorithmVersion: algorithmVersion,
+                status: .match,
+                matchedEntryID: best.entryID,
+                matchedDisplayName: best.displayName,
+                bestEntryID: best.entryID,
+                bestPenalty: best.totalWeightedPenalty,
+                secondBestEntryID: second?.entryID,
+                secondBestPenalty: second?.totalWeightedPenalty,
+                penaltySeparation: sep,
+                reason: String(
+                    format: "ACCEPTED: %d/%d in tolerance, penalty=%.2f",
+                    best.matchedCount, best.totalCount, best.totalWeightedPenalty
+                ),
+                rankedCandidates: evaluations
+            )
+        }
+
+        return LSLToleranceMatchAuditResult(
+            scanID: scanID,
+            rawChecksum: features.featureVectorChecksum,
+            algorithmVersion: algorithmVersion,
+            status: .ambiguous,
+            matchedEntryID: nil,
+            matchedDisplayName: nil,
+            bestEntryID: best.entryID,
+            bestPenalty: best.totalWeightedPenalty,
+            secondBestEntryID: second?.entryID,
+            secondBestPenalty: second?.totalWeightedPenalty,
+            penaltySeparation: sep,
+            reason: String(
+                format: "AMBIGUOUS: best=%@ (pen=%.2f) vs second=%@ (sep=%.2f)",
+                best.entryID, best.totalWeightedPenalty, second?.entryID ?? "none", sep ?? 0.0
+            ),
+            rankedCandidates: evaluations
+        )
+    }
+}
+
 /// Stage 3: Pure post-analysis musical sonifier driven strictly by preserved Stage 1 + Stage 2 outputs.
 public enum LSLPostAnalysisSonifier {
     public static func buildTuneProfile(from result: LSLAnalysisResult) -> ChemicalTuneProfile {

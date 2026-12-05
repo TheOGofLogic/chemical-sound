@@ -874,7 +874,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.0") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "30") • Shift-Invariant NCC)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.1") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "31") • Dual NCC + Tolerance)"
                     )
                 }
             }
@@ -1197,6 +1197,20 @@ public struct ActiveLibraryBrowserView: View {
                 prototypes: activeProtos
             )
         }()
+        let tolEval: LSLToleranceMatchAuditResult? = {
+            guard let agg = pendingAgg else { return nil }
+            return LSLParameterToleranceMatcher.evaluate(
+                scanID: agg.batchRunID ?? "COHORT_TOL",
+                features: agg.features,
+                geometryCondition: pendingGeom,
+                prototypes: activeProtos,
+                qcPassed: true
+            )
+        }()
+        let matchersDisagree: Bool = {
+            guard let ncc = nccEval, let tol = tolEval else { return false }
+            return (ncc.status != tol.status) || (ncc.matchedEntryID != tol.matchedEntryID)
+        }()
         let pendingBatchID = pending.first?.batchRunID
         let alreadyPairedToProto: CalibratedAcousticPrototype? = {
             guard let bID = pendingBatchID, !bID.isEmpty else { return nil }
@@ -1227,7 +1241,24 @@ public struct ActiveLibraryBrowserView: View {
 
         NavigationStack {
             List {
-                Section("0. Library Search Engine (Method 2 Shift NCC + Method 1 Fixed)") {
+                Section("0. Dual Search Engine (Option 1 Shift NCC vs. Option 2 Tolerance)") {
+                    if matchersDisagree {
+                        HStack(alignment: .center, spacing: 8) {
+                            Image(systemName: "exclamationmark.octagon.fill")
+                                .foregroundStyle(.white)
+                            Text("MATCHERS DISAGREE: REVIEW EVIDENCE")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(.white)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(LiquidAnalyzerPalette.compositionOrange)
+                        )
+                    }
+
                     if !duplicateBatchGroups.isEmpty {
                         ForEach(Array(duplicateBatchGroups.enumerated()), id: \.offset) { _, group in
                             let names = group.map { displayTitle(for: $0.targetID) }.joined(separator: " & ")
@@ -1305,9 +1336,113 @@ public struct ActiveLibraryBrowserView: View {
                         }
                         .padding(.vertical, 3)
                     } else if !activeProtos.isEmpty && pendingAgg != nil {
-                        Text("Method 2 (64-bin Bounded Shift NCC) requires standards paired on v0.7.0+. Tap Re-Pair on your 6 items after scanning to activate 64-bin Shift NCC; showing Method 1 below.")
+                        Text("Option 1 (64-bin Bounded Shift NCC) requires standards paired on v0.7.0+. Tap Re-Pair on your 6 items after scanning to activate 64-bin Shift NCC.")
                             .font(.caption2)
                             .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                    }
+
+                    if let tol = tolEval, !tol.rankedCandidates.isEmpty {
+                        let tolHeadline: String = {
+                            if let eval = searchEval, eval.isEmptyContainer {
+                                return "IDENTIFIED: EMPTY CUP / GLASS"
+                            }
+                            switch tol.status {
+                            case .match:
+                                return "IDENTIFIED: \(tol.matchedDisplayName ?? "MATCH")"
+                            case .ambiguous:
+                                return "AMBIGUOUS — NEAR-TIED CANDIDATES"
+                            case .unknown:
+                                return "UNKNOWN — SUBSTANCE NOT IN LIBRARY"
+                            case .invalid:
+                                return "INVALID SCAN"
+                            }
+                        }()
+                        let tolColor: Color = {
+                            if let eval = searchEval, eval.isEmptyContainer { return LiquidAnalyzerPalette.scanBlue }
+                            switch tol.status {
+                            case .match: return LiquidAnalyzerPalette.resultGreenStart
+                            case .ambiguous: return LiquidAnalyzerPalette.compositionOrange
+                            case .unknown, .invalid: return .secondary
+                            }
+                        }()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Divider()
+                            Text("OPTION 2 • 6-LEVEL PARAMETER TOLERANCE MATCHER")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.tunePurple)
+                            Text(tolHeadline)
+                                .font(.headline.weight(.heavy))
+                                .foregroundStyle(tolColor)
+
+                            if let top = tol.rankedCandidates.first {
+                                Text(
+                                    String(
+                                        format: "Best: %@ • %d/%d In-Tol • Penalty %.2f • Sep %.2f",
+                                        top.displayName,
+                                        top.matchedCount,
+                                        top.totalCount,
+                                        top.totalWeightedPenalty,
+                                        tol.penaltySeparation ?? 0.0
+                                    )
+                                )
+                                .font(.caption2.monospaced().weight(.semibold))
+                                .foregroundStyle(.secondary)
+
+                                Text(
+                                    "Levels: L1(Exact)=\(top.exactCount) L2(Strong)=\(top.strongCount) L3(Accept)=\(top.acceptableCount) | L4(Border)=\(top.borderlineCount) L5(Out)=\(top.outsideCount) L6(Incomp)=\(top.incompatibleCount)"
+                                )
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+
+                                if !top.criticalLevel6Failures.isEmpty {
+                                    Text("CRITICAL L6 FAIL: \(top.criticalLevel6Failures.joined(separator: ", "))")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.red)
+                                }
+
+                                if !top.failedParameters.isEmpty {
+                                    Text("Failed Parameters (Best Candidate):")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    ForEach(top.failedParameters.prefix(4)) { fp in
+                                        Text(
+                                            String(
+                                                format: "  • %@%@: %+.2f vs %+.2f (±%.2f) → L%d %@ (nm=%.2f, out=%.2f)",
+                                                fp.parameterName,
+                                                fp.isCritical ? " [CRIT]" : "",
+                                                fp.inputValue,
+                                                fp.referenceCenter,
+                                                fp.tolerance,
+                                                fp.level.rawValue,
+                                                fp.level.label,
+                                                fp.normalizedMiss,
+                                                fp.distanceOutsideTolerance
+                                            )
+                                        )
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(fp.level == .incompatible ? .red : LiquidAnalyzerPalette.compositionOrange)
+                                    }
+                                }
+                            }
+
+                            Text("All Ranked Classes (Option 2):")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                            ForEach(Array(tol.rankedCandidates.enumerated()), id: \.offset) { idx, cand in
+                                let isWin = (idx == 0 && tol.status == .match)
+                                HStack {
+                                    Text("#\(idx + 1) \(cand.displayName)")
+                                        .font(.caption.monospaced().weight(isWin ? .bold : .regular))
+                                        .foregroundStyle(isWin ? LiquidAnalyzerPalette.resultGreenStart : .primary)
+                                    Spacer()
+                                    Text(String(format: "%d/%d • pen %.2f", cand.matchedCount, cand.totalCount, cand.totalWeightedPenalty))
+                                        .font(.caption2.monospaced().weight(isWin ? .bold : .regular))
+                                        .foregroundStyle(isWin ? LiquidAnalyzerPalette.resultGreenStart : .secondary)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 3)
                     }
 
                     if let eval = searchEval {

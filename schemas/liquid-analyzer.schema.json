@@ -1,0 +1,627 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geraldclerge.com/schemas/liquid-analyzer.schema.json",
+  "title": "Liquid Analyzer Library and Scan Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "library",
+    "wholeLiquidClasses",
+    "constituentReferences",
+    "compositionKnowledge",
+    "scanRecords"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "library": {
+      "$ref": "#/$defs/libraryMetadata"
+    },
+    "wholeLiquidClasses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/wholeLiquidClass"
+      }
+    },
+    "constituentReferences": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/constituentReference"
+      }
+    },
+    "compositionKnowledge": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compositionKnowledge"
+      }
+    },
+    "scanRecords": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/scanRecord"
+      }
+    }
+  },
+  "$defs": {
+    "libraryMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "libraryId",
+        "name",
+        "version",
+        "createdAt",
+        "algorithmVersion",
+        "status"
+      ],
+      "properties": {
+        "libraryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "algorithmVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "DEVELOPMENT",
+            "FROZEN_FOR_TEST",
+            "VALIDATED",
+            "RETIRED"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "wholeLiquidClass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "classId",
+        "displayName",
+        "sampleType",
+        "referenceSignatureIds",
+        "matchThreshold",
+        "ambiguityMargin",
+        "validationStatus"
+      ],
+      "properties": {
+        "classId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sampleType": {
+          "enum": [
+            "EMPTY_REFERENCE",
+            "PURE_LIQUID",
+            "MIXTURE",
+            "FORMULATED_PRODUCT"
+          ]
+        },
+        "compositionKnowledgeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "referenceSignatureIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "matchThreshold": {
+          "type": "number"
+        },
+        "ambiguityMargin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maximumAlignmentOffset": {
+          "type": "number",
+          "minimum": 0
+        },
+        "validationStatus": {
+          "enum": [
+            "UNTRAINED",
+            "TRAINED",
+            "BLIND_TEST_PENDING",
+            "BLIND_TEST_PASSED",
+            "BLIND_TEST_FAILED"
+          ]
+        }
+      }
+    },
+    "signatureRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signatureId",
+        "scanId",
+        "classId",
+        "rawSignalUri",
+        "normalizedSignalUri",
+        "featureVector",
+        "acquisition"
+      ],
+      "properties": {
+        "signatureId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scanId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rawSignalUri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalizedSignalUri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "featureVector": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "acquisition": {
+          "$ref": "#/$defs/acquisitionMetadata"
+        }
+      }
+    },
+    "acquisitionMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timestamp",
+        "deviceId",
+        "appVersion",
+        "geometryId",
+        "referenceScanId"
+      ],
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "appVersion": {
+          "type": "string"
+        },
+        "geometryId": {
+          "type": "string"
+        },
+        "referenceScanId": {
+          "type": "string"
+        },
+        "temperatureC": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fillLevelMl": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "placementCondition": {
+          "enum": [
+            "STATIONARY",
+            "REPLACED",
+            "LATERALLY_SHIFTED",
+            "ROTATED",
+            "UNCONTROLLED"
+          ]
+        }
+      }
+    },
+    "classScore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "classId",
+        "preAlignmentScore",
+        "postAlignmentScore",
+        "alignmentOffset",
+        "passesThreshold"
+      ],
+      "properties": {
+        "classId": {
+          "type": "string"
+        },
+        "preAlignmentScore": {
+          "type": "number"
+        },
+        "postAlignmentScore": {
+          "type": "number"
+        },
+        "alignmentOffset": {
+          "type": "number"
+        },
+        "passesThreshold": {
+          "type": "boolean"
+        }
+      }
+    },
+    "scanRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scanId",
+        "purpose",
+        "acquisition",
+        "rawSignalUri",
+        "qualityStatus",
+        "classification",
+        "classScores"
+      ],
+      "properties": {
+        "scanId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "purpose": {
+          "enum": [
+            "TRAINING",
+            "BLIND_TEST",
+            "UNKNOWN_CONTROL",
+            "DEVELOPMENT"
+          ]
+        },
+        "actualClassId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Hidden from the classifier during blind evaluation."
+        },
+        "acquisition": {
+          "$ref": "#/$defs/acquisitionMetadata"
+        },
+        "rawSignalUri": {
+          "type": "string"
+        },
+        "normalizedSignalUri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "featureVector": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "qualityStatus": {
+          "enum": [
+            "VALID",
+            "INVALID",
+            "WARNING"
+          ]
+        },
+        "qualityReasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "classification": {
+          "$ref": "#/$defs/classificationResult"
+        },
+        "classScores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/classScore"
+          }
+        },
+        "constituentFindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constituentFinding"
+          }
+        },
+        "sonification": {
+          "$ref": "#/$defs/sonificationRecord"
+        }
+      }
+    },
+    "classificationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "bestClassId",
+        "bestScore",
+        "secondBestScore",
+        "separation",
+        "reason"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "MATCH",
+            "AMBIGUOUS",
+            "UNKNOWN",
+            "INVALID"
+          ]
+        },
+        "bestClassId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bestScore": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "secondBestScore": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "separation": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "constituentReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "constituentId",
+        "displayName",
+        "formula",
+        "featureDefinition",
+        "validationStatus",
+        "testedMatrices",
+        "testedConcentrationRange"
+      ],
+      "properties": {
+        "constituentId": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "formula": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "featureDefinition": {
+          "type": "string"
+        },
+        "positiveSignatureIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "negativeSignatureIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "testedMatrices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "testedConcentrationRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "unit"
+          ],
+          "properties": {
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "unit": {
+              "type": "string"
+            }
+          }
+        },
+        "detectionThreshold": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "knownInterferences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "validationStatus": {
+          "enum": [
+            "PROPOSED",
+            "EXPERIMENTAL",
+            "VALIDATED",
+            "FAILED",
+            "RETIRED"
+          ]
+        }
+      }
+    },
+    "constituentFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "constituentId",
+        "outcome",
+        "score",
+        "reason"
+      ],
+      "properties": {
+        "constituentId": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "DETECTED",
+            "POSSIBLE",
+            "NOT_DETECTED_WITHIN_VALIDATED_CAPABILITY",
+            "UNRESOLVED"
+          ]
+        },
+        "score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "compositionKnowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "knowledgeId",
+        "displayName",
+        "sourceType",
+        "components"
+      ],
+      "properties": {
+        "knowledgeId": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "sourceType": {
+          "enum": [
+            "REFERENCE_INFORMATION",
+            "FORMULATION_RECORD",
+            "MEASURED_ESTIMATE"
+          ]
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "formula": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "amount": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "sonificationRecord": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "mappingVersion",
+        "sourceFieldIds"
+      ],
+      "properties": {
+        "mappingVersion": {
+          "type": "string"
+        },
+        "sourceFieldIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "audioUri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}
