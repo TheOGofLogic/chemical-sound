@@ -333,6 +333,8 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
     public let preRollExcessHFDB: Double
     public let modalVector: ModalVector4?
     public let visionFeatures: VisionFeatureVector?
+    /// 64-bin uniform-resolution log-magnitude spectral envelope (1,200–7,600 Hz, 100 Hz/bin) for bounded shift-invariant NCC.
+    public let spectralEnvelopeDB: [Double]?
 
     public init(
         activeSNRDB: Double,
@@ -365,7 +367,8 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         latePreRollNoiseDBFS: Double = -82.0,
         preRollExcessHFDB: Double = 0.0,
         modalVector: ModalVector4? = nil,
-        visionFeatures: VisionFeatureVector? = nil
+        visionFeatures: VisionFeatureVector? = nil,
+        spectralEnvelopeDB: [Double]? = nil
     ) {
         self.activeSNRDB = activeSNRDB
         self.activeRMSDBFS = activeRMSDBFS
@@ -398,6 +401,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.preRollExcessHFDB = preRollExcessHFDB
         self.modalVector = modalVector
         self.visionFeatures = visionFeatures
+        self.spectralEnvelopeDB = spectralEnvelopeDB
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -432,6 +436,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         case preRollExcessHFDB
         case modalVector
         case visionFeatures
+        case spectralEnvelopeDB
     }
 
     public init(from decoder: Decoder) throws {
@@ -470,6 +475,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.preRollExcessHFDB = try c.decodeIfPresent(Double.self, forKey: .preRollExcessHFDB) ?? 0.0
         self.modalVector = try c.decodeIfPresent(ModalVector4.self, forKey: .modalVector)
         self.visionFeatures = try c.decodeIfPresent(VisionFeatureVector.self, forKey: .visionFeatures)
+        self.spectralEnvelopeDB = try c.decodeIfPresent([Double].self, forKey: .spectralEnvelopeDB)
     }
 }
 
@@ -2340,6 +2346,17 @@ public enum BatchSteadyStateFeatureAggregator {
             }
         }
 
+        let envLen = feats.compactMap(\.spectralEnvelopeDB).first?.count ?? 0
+        var medEnvelope: [Double]? = nil
+        if envLen >= 8 {
+            let envs = feats.compactMap(\.spectralEnvelopeDB).filter { $0.count == envLen }
+            if !envs.isEmpty {
+                medEnvelope = (0..<envLen).map { k in
+                    med(envs.map { $0[k] })
+                }
+            }
+        }
+
         let steadyMV = BatchModalVectorTracker.aggregateSteadyStateModalVector(
             items: steadyItems,
             purgeConditioningK2: false,
@@ -2381,7 +2398,8 @@ public enum BatchSteadyStateFeatureAggregator {
             latePreRollNoiseDBFS: med(feats.map(\.latePreRollNoiseDBFS), fallback: first.latePreRollNoiseDBFS),
             preRollExcessHFDB: med(feats.map(\.preRollExcessHFDB), fallback: first.preRollExcessHFDB),
             modalVector: steadyMV,
-            visionFeatures: first.visionFeatures
+            visionFeatures: first.visionFeatures,
+            spectralEnvelopeDB: medEnvelope
         )
 
         let steadyFeatureMaps = feats.map { LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: $0) }

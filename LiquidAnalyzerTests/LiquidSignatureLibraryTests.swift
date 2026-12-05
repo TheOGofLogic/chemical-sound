@@ -565,4 +565,93 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         )
         XCTAssertEqual(unknown7th.identityResult.status, .unknown)
     }
+
+    func testBoundedShiftNCCMatcherInvarianceOutOfRangeAndUnknownRejection() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let glassBase: [Double] = (0..<64).map { i in 4.0 * sin(Double(i) * 0.25) - 0.05 * Double(i) }
+
+        func synth(_ peaks: [(Double, Double, Double)], shift: Int = 0) -> [Double] {
+            (0..<64).map { i in
+                let pos = Double(i - shift)
+                var val = glassBase[i]
+                for (c, amp, w) in peaks {
+                    val += amp * exp(-0.5 * pow((pos - c) / w, 2.0))
+                }
+                return val
+            }
+        }
+
+        let waterPeaks: [(Double, Double, Double)] = [(14, 6.0, 2.2), (34, 4.5, 2.5), (50, -3.5, 3.0)]
+        let oilPeaks: [(Double, Double, Double)] = [(10, 7.5, 2.8), (26, -5.0, 2.5), (46, 3.2, 3.5)]
+        let unknownPeaks: [(Double, Double, Double)] = [(20, -7.0, 2.5), (36, -6.5, 2.5), (56, 8.0, 2.0)]
+
+        func feat(_ env: [Double]) -> ExtractedConsumerFeatures {
+            ExtractedConsumerFeatures(
+                activeSNRDB: 22.0,
+                peakDBFS: -42.0,
+                clippedSamples: 0,
+                dominantPeakHz: 2_580.0,
+                spectralCentroidHz: 3_300.0,
+                midToHighBandDB: 2.0,
+                decaySlopeDBPerSec: 800.0,
+                spectralEnvelopeDB: env
+            )
+        }
+
+        let emptyProto = CalibratedAcousticPrototype(
+            targetID: CalibratedAcousticPrototype.emptyContainerTargetID,
+            features: feat(glassBase),
+            geometryCondition: geom,
+            steadyStateSweepCount: 18
+        )
+        let waterProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: feat(synth(waterPeaks)),
+            geometryCondition: geom,
+            steadyStateSweepCount: 18
+        )
+        let oilProto = CalibratedAcousticPrototype(
+            targetID: "OIL_VEG_SOY",
+            features: feat(synth(oilPeaks)),
+            geometryCondition: geom,
+            steadyStateSweepCount: 18
+        )
+        let protos = [emptyProto, waterProto, oilProto]
+
+        // 1. Shifted same-liquid scan (+2 bins within [-3, +3]) -> MATCH & exact offset recorded & post > pre
+        let shiftedWater = LSLBoundedNCCMatcher.evaluate(
+            scanID: "NCC_SHIFT_2",
+            features: feat(synth(waterPeaks, shift: 2)),
+            geometryCondition: geom,
+            prototypes: protos
+        )
+        XCTAssertNotNil(shiftedWater)
+        XCTAssertEqual(shiftedWater?.status, .match)
+        XCTAssertEqual(shiftedWater?.matchedEntryID, "H2O_DIST")
+        XCTAssertEqual(shiftedWater?.selectedAlignmentOffset, 2)
+        XCTAssertTrue(shiftedWater?.emptyNormalized == true)
+        if let wCand = shiftedWater?.rankedCandidates.first(where: { $0.entryID == "H2O_DIST" }) {
+            XCTAssertGreaterThan(wCand.postAlignmentScore, wCand.preAlignmentScore)
+        }
+
+        // 2. Out-of-range shift (+9 bins outside [-3, +3]) -> UNKNOWN (rejected!)
+        let outOfRange = LSLBoundedNCCMatcher.evaluate(
+            scanID: "NCC_OUT_OF_RANGE",
+            features: feat(synth(waterPeaks, shift: 9)),
+            geometryCondition: geom,
+            prototypes: protos
+        )
+        XCTAssertEqual(outOfRange?.status, .unknown)
+        XCTAssertNil(outOfRange?.matchedEntryID)
+
+        // 3. Excluded 7th unknown liquid -> UNKNOWN (never forced to nearest class)
+        let unk = LSLBoundedNCCMatcher.evaluate(
+            scanID: "NCC_UNKNOWN_7TH",
+            features: feat(synth(unknownPeaks, shift: 1)),
+            geometryCondition: geom,
+            prototypes: protos
+        )
+        XCTAssertEqual(unk?.status, .unknown)
+        XCTAssertNil(unk?.matchedEntryID)
+    }
 }

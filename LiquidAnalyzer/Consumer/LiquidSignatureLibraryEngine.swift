@@ -1085,6 +1085,359 @@ public enum LSLCatalogBundleLoader {
     }
 }
 
+// MARK: - Two-Stage Bounded Shift-Invariant NCC Matcher & Constituent Data Model (v0.7.0)
+
+public struct LSLBoundedNCCCandidateScore: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { entryID }
+    public let entryID: String
+    public let displayName: String
+    public let preAlignmentScore: Double
+    public let postAlignmentScore: Double
+    public let selectedOffset: Int
+    public let outOfRangeOptimumDetected: Bool
+
+    public init(
+        entryID: String,
+        displayName: String,
+        preAlignmentScore: Double,
+        postAlignmentScore: Double,
+        selectedOffset: Int,
+        outOfRangeOptimumDetected: Bool
+    ) {
+        self.entryID = entryID
+        self.displayName = displayName
+        self.preAlignmentScore = preAlignmentScore
+        self.postAlignmentScore = postAlignmentScore
+        self.selectedOffset = selectedOffset
+        self.outOfRangeOptimumDetected = outOfRangeOptimumDetected
+    }
+}
+
+public struct LSLBoundedNCCAuditResult: Codable, Equatable, Sendable {
+    public let scanID: String
+    public let algorithmVersion: String
+    public let allowedShiftMin: Int
+    public let allowedShiftMax: Int
+    public let matchThreshold: Double
+    public let ambiguityThreshold: Double
+    public let minSeparation: Double
+    public let emptyNormalized: Bool
+    public let status: LSLClassificationStatus
+    public let matchedEntryID: String?
+    public let matchedDisplayName: String?
+    public let selectedAlignmentOffset: Int
+    public let bestScore: Double?
+    public let secondBestScore: Double?
+    public let separation: Double?
+    public let rejectionReason: String?
+    public let rankedCandidates: [LSLBoundedNCCCandidateScore]
+}
+
+public enum LSLConstituentDetectionStatus: String, Codable, Equatable, Sendable {
+    case detected = "DETECTED"
+    case possible = "POSSIBLE"
+    case notDetectedWithinCapability = "NOT DETECTED WITHIN VALIDATED CAPABILITY"
+    case unresolved = "UNRESOLVED"
+}
+
+/// Part III.B: Constituent-associated reference record (experimental until controlled mixture validation).
+public struct LSLConstituentReferenceRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { constituentID }
+    public let constituentID: String
+    public let displayName: String
+    public let preciseChemicalIdentity: String
+    public let molecularFormula: String?
+    public let targetFeatureDefinition: String
+    public let rawMixtureMeasurementIDs: [String]
+    public let negativeControlMeasurementIDs: [String]
+    public let testedConcentrationRange: String
+    public let containerAndGeometry: String
+    public let detectionThreshold: Double
+    public let ambiguityRangeMin: Double
+    public let ambiguityRangeMax: Double
+    public let validationStatus: LSLValidationStatus
+    public let bandStartIdx: Int
+    public let bandEndIdx: Int
+    public let subsignatureTemplate: [Double]
+
+    public var isValidatedForStage2: Bool {
+        validationStatus == .validatedDeployable
+            && !rawMixtureMeasurementIDs.isEmpty
+            && !negativeControlMeasurementIDs.isEmpty
+            && subsignatureTemplate.count >= 6
+    }
+}
+
+public enum LSLBoundedNCCMatcher {
+    public static let algorithmVersion = "LSL-SI-2.0.0"
+
+    /// Normalize a 64-bin spectral envelope against its paired Empty Glass reference and zero-mean center.
+    public static func normalizeEnvelope(
+        raw: [Double],
+        emptyReference: [Double]?
+    ) -> [Double] {
+        let delta: [Double]
+        if let emptyReference, emptyReference.count == raw.count {
+            delta = zip(raw, emptyReference).map { $0 - $1 }
+        } else {
+            delta = raw
+        }
+        guard !delta.isEmpty else { return [] }
+        let mean = delta.reduce(0.0, +) / Double(delta.count)
+        return delta.map { $0 - mean }
+    }
+
+    /// Exact Pearson normalized cross-correlation on overlapping bins at integer bin shift (zero stretching/warping).
+    public static func nccAtShift(
+        signal: [Double],
+        template: [Double],
+        shift: Int
+    ) -> Double {
+        let n = min(signal.count, template.count)
+        guard n >= 6 else { return -1.0 }
+        let startX = shift >= 0 ? shift : 0
+        let startT = shift >= 0 ? 0 : -shift
+        let len = n - abs(shift)
+        guard len >= 6 else { return -1.0 }
+
+        var sumX = 0.0
+        var sumT = 0.0
+        for i in 0..<len {
+            sumX += signal[startX + i]
+            sumT += template[startT + i]
+        }
+        let mx = sumX / Double(len)
+        let mt = sumT / Double(len)
+
+        var num = 0.0
+        var denX = 0.0
+        var denT = 0.0
+        for i in 0..<len {
+            let dx = signal[startX + i] - mx
+            let dt = template[startT + i] - mt
+            num += dx * dt
+            denX += dx * dx
+            denT += dt * dt
+        }
+        let denom = sqrt(denX * denT)
+        guard denom > 1e-12 else { return 0.0 }
+        return max(-1.0, min(1.0, num / denom))
+    }
+
+    /// Searches strictly within `[shiftMin, shiftMax]` and audits whether a stronger optimum lies outside bounds.
+    public static func boundedShiftNCC(
+        signal: [Double],
+        template: [Double],
+        shiftMin: Int = -3,
+        shiftMax: Int = 3,
+        unconstrainedCheckRadius: Int = 12
+    ) -> (pre: Double, post: Double, offset: Int, outOfRangeOptimum: Bool) {
+        let pre = nccAtShift(signal: signal, template: template, shift: 0)
+        var best = -2.0
+        var bestOffset = 0
+        for d in shiftMin...shiftMax {
+            let r = nccAtShift(signal: signal, template: template, shift: d)
+            if r > best + 1e-12 || (abs(r - best) <= 1e-12 && abs(d) < abs(bestOffset)) {
+                best = r
+                bestOffset = d
+            }
+        }
+        let maxProbe = min(unconstrainedCheckRadius, max(0, min(signal.count, template.count) - 8))
+        var bestOutside = -2.0
+        if maxProbe > 0 {
+            for d in (-maxProbe)...maxProbe where d < shiftMin || d > shiftMax {
+                let r = nccAtShift(signal: signal, template: template, shift: d)
+                if r > bestOutside { bestOutside = r }
+            }
+        }
+        let outOfRange = (bestOutside > best + 0.12) && (bestOutside >= 0.85)
+        return (pre, best, bestOffset, outOfRange)
+    }
+
+    /// Stage 1: Evaluates an incoming scan's 64-bin full spectral envelope against all enrolled 64-bin prototypes.
+    /// Returns `nil` only if either the incoming scan or all enrolled prototypes lack 64-bin full envelopes (legacy fallback).
+    public static func evaluate(
+        scanID: String,
+        features: ExtractedConsumerFeatures,
+        geometryCondition: String,
+        prototypes: [CalibratedAcousticPrototype],
+        shiftMin: Int = -3,
+        shiftMax: Int = 3,
+        matchThreshold: Double = 0.86,
+        ambiguityThreshold: Double = 0.78,
+        minSeparation: Double = 0.05
+    ) -> LSLBoundedNCCAuditResult? {
+        guard let rawEnv = features.spectralEnvelopeDB, rawEnv.count >= 16 else {
+            return nil
+        }
+
+        let emptyProto = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(
+            geometryCondition: geometryCondition,
+            prototypes: prototypes
+        )
+        let emptyEnv = (emptyProto?.features.spectralEnvelopeDB?.count == rawEnv.count)
+            ? emptyProto?.features.spectralEnvelopeDB
+            : nil
+
+        // Collect all paired liquid classes (and optionally Empty Container) that have full 64-bin envelopes
+        var grouped: [String: [[Double]]] = [:]
+        for p in prototypes {
+            if let pg = p.geometryCondition, !pg.isEmpty, pg != geometryCondition {
+                continue
+            }
+            if p.targetID == CalibratedAcousticPrototype.solidSurfaceTargetID { continue }
+            if p.targetID == CalibratedAcousticPrototype.emptyContainerTargetID { continue }
+            guard let pEnv = p.features.spectralEnvelopeDB, pEnv.count == rawEnv.count else { continue }
+            grouped[p.targetID, default: []].append(normalizeEnvelope(raw: pEnv, emptyReference: emptyEnv))
+        }
+        guard !grouped.isEmpty else { return nil }
+
+        let normQuery = normalizeEnvelope(raw: rawEnv, emptyReference: emptyEnv)
+        var scores: [LSLBoundedNCCCandidateScore] = []
+
+        for cid in grouped.keys.sorted() {
+            guard let envList = grouped[cid], !envList.isEmpty else { continue }
+            let nBins = rawEnv.count
+            var template = [Double](repeating: 0.0, count: nBins)
+            for k in 0..<nBins {
+                let col = envList.map { $0[k] }.sorted()
+                let m = col.count / 2
+                template[k] = (col.count % 2 != 0) ? col[m] : 0.5 * (col[m - 1] + col[m])
+            }
+            let res = boundedShiftNCC(
+                signal: normQuery,
+                template: template,
+                shiftMin: shiftMin,
+                shiftMax: shiftMax
+            )
+            let dispName = LSLCatalogBundleLoader.entry(forID: cid)?.displayName
+                ?? ReferenceLiquidProfile.fusionLibrary.first(where: { $0.id == cid })?.displayName
+                ?? (cid == "ETOH_PURE" ? "Ethanol (C₂H₅OH)" : cid)
+            scores.append(
+                LSLBoundedNCCCandidateScore(
+                    entryID: cid,
+                    displayName: dispName,
+                    preAlignmentScore: res.pre,
+                    postAlignmentScore: res.post,
+                    selectedOffset: res.offset,
+                    outOfRangeOptimumDetected: res.outOfRangeOptimum
+                )
+            )
+        }
+
+        // Order-independent deterministic sort: highest postAlignmentScore, tie-break by entryID
+        scores.sort { a, b in
+            let ra = (a.postAlignmentScore * 1e9).rounded()
+            let rb = (b.postAlignmentScore * 1e9).rounded()
+            if ra != rb { return ra > rb }
+            return a.entryID < b.entryID
+        }
+
+        guard let best = scores.first else { return nil }
+        let second = scores.count > 1 ? scores[1] : nil
+        let separation = second.map { best.postAlignmentScore - $0.postAlignmentScore }
+        let anyOutOfRange = scores.contains(where: \.outOfRangeOptimumDetected)
+
+        if anyOutOfRange && best.postAlignmentScore < matchThreshold {
+            return LSLBoundedNCCAuditResult(
+                scanID: scanID,
+                algorithmVersion: algorithmVersion,
+                allowedShiftMin: shiftMin,
+                allowedShiftMax: shiftMax,
+                matchThreshold: matchThreshold,
+                ambiguityThreshold: ambiguityThreshold,
+                minSeparation: minSeparation,
+                emptyNormalized: emptyEnv != nil,
+                status: .unknown,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                selectedAlignmentOffset: best.selectedOffset,
+                bestScore: best.postAlignmentScore,
+                secondBestScore: second?.postAlignmentScore,
+                separation: separation,
+                rejectionReason: String(
+                    format: "ALIGNMENT_OUT_OF_PERMITTED_RANGE: bounded_r=%.3f < %.2f (allowed [%d, %d])",
+                    best.postAlignmentScore, matchThreshold, shiftMin, shiftMax
+                ),
+                rankedCandidates: scores
+            )
+        }
+
+        if best.postAlignmentScore < ambiguityThreshold {
+            return LSLBoundedNCCAuditResult(
+                scanID: scanID,
+                algorithmVersion: algorithmVersion,
+                allowedShiftMin: shiftMin,
+                allowedShiftMax: shiftMax,
+                matchThreshold: matchThreshold,
+                ambiguityThreshold: ambiguityThreshold,
+                minSeparation: minSeparation,
+                emptyNormalized: emptyEnv != nil,
+                status: .unknown,
+                matchedEntryID: nil,
+                matchedDisplayName: nil,
+                selectedAlignmentOffset: best.selectedOffset,
+                bestScore: best.postAlignmentScore,
+                secondBestScore: second?.postAlignmentScore,
+                separation: separation,
+                rejectionReason: String(
+                    format: "BELOW_UNKNOWN_REJECTION_BOUNDARY: nearest=%@ (r=%.3f < %.2f)",
+                    best.entryID, best.postAlignmentScore, ambiguityThreshold
+                ),
+                rankedCandidates: scores
+            )
+        }
+
+        let passesMatch = best.postAlignmentScore >= matchThreshold
+        let passesSep = separation.map { $0 >= minSeparation } ?? true
+        if passesMatch && passesSep {
+            return LSLBoundedNCCAuditResult(
+                scanID: scanID,
+                algorithmVersion: algorithmVersion,
+                allowedShiftMin: shiftMin,
+                allowedShiftMax: shiftMax,
+                matchThreshold: matchThreshold,
+                ambiguityThreshold: ambiguityThreshold,
+                minSeparation: minSeparation,
+                emptyNormalized: emptyEnv != nil,
+                status: .match,
+                matchedEntryID: best.entryID,
+                matchedDisplayName: best.displayName,
+                selectedAlignmentOffset: best.selectedOffset,
+                bestScore: best.postAlignmentScore,
+                secondBestScore: second?.postAlignmentScore,
+                separation: separation,
+                rejectionReason: nil,
+                rankedCandidates: scores
+            )
+        }
+
+        let reason = !passesMatch
+            ? String(format: "BORDERLINE_NCC_SCORE: r=%.3f < %.2f", best.postAlignmentScore, matchThreshold)
+            : String(format: "INSUFFICIENT_SEPARATION: sep=%.3f < %.2f", separation ?? 0.0, minSeparation)
+
+        return LSLBoundedNCCAuditResult(
+            scanID: scanID,
+            algorithmVersion: algorithmVersion,
+            allowedShiftMin: shiftMin,
+            allowedShiftMax: shiftMax,
+            matchThreshold: matchThreshold,
+            ambiguityThreshold: ambiguityThreshold,
+            minSeparation: minSeparation,
+            emptyNormalized: emptyEnv != nil,
+            status: .ambiguous,
+            matchedEntryID: nil,
+            matchedDisplayName: nil,
+            selectedAlignmentOffset: best.selectedOffset,
+            bestScore: best.postAlignmentScore,
+            secondBestScore: second?.postAlignmentScore,
+            separation: separation,
+            rejectionReason: reason,
+            rankedCandidates: scores
+        )
+    }
+}
+
 /// Stage 3: Pure post-analysis musical sonifier driven strictly by preserved Stage 1 + Stage 2 outputs.
 public enum LSLPostAnalysisSonifier {
     public static func buildTuneProfile(from result: LSLAnalysisResult) -> ChemicalTuneProfile {

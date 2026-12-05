@@ -2278,6 +2278,12 @@ public struct OnDeviceAcousticClassifier: Sendable {
         ]
         var subBandSum = [Double](repeating: 1e-15, count: 6)
         var subBandCnt = [Double](repeating: 0.0, count: 6)
+        // 64-bin uniform-resolution log-magnitude spectral envelope (1,200–7,600 Hz, 100 Hz/bin) for bounded shift NCC
+        let envBinCount = 64
+        let envStartHz = 1_200.0
+        let envStepHz = 100.0
+        var envPowerSum = [Double](repeating: 1e-15, count: envBinCount)
+        var envPowerCnt = [Double](repeating: 0.0, count: envBinCount)
 
         var weightedFreqSum = 0.0
         var powerSum = 1e-15
@@ -2299,6 +2305,13 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 for (k, edge) in subBandEdges.enumerated() where f >= edge.0 && f < edge.1 {
                     subBandSum[k] += p
                     subBandCnt[k] += 1.0
+                }
+                if f >= envStartHz {
+                    let eIdx = Int((f - envStartHz) / envStepHz)
+                    if eIdx >= 0 && eIdx < envBinCount {
+                        envPowerSum[eIdx] += p
+                        envPowerCnt[eIdx] += 1.0
+                    }
                 }
 
                 if b <= maxPassBin {
@@ -2344,6 +2357,13 @@ public struct OnDeviceAcousticClassifier: Sendable {
         }
         let avgBandDB = rawBandDB.reduce(0.0, +) / 6.0
         let subBandShapeDB = rawBandDB.map { min(18.0, max(-18.0, $0 - avgBandDB)) }
+
+        let rawEnvDB: [Double] = (0..<envBinCount).map { k in
+            let meanP = envPowerCnt[k] > 0 ? (envPowerSum[k] / envPowerCnt[k]) : 1e-15
+            return 10.0 * log10(max(meanP, 1e-18))
+        }
+        let avgEnvDB = rawEnvDB.reduce(0.0, +) / Double(envBinCount)
+        let spectralEnvelopeDB = rawEnvDB.map { min(24.0, max(-24.0, $0 - avgEnvDB)) }
 
         let centroidHz = weightedFreqSum / powerSum
         let midToHighDB = min(14.0, max(-14.0, 10.0 * log10(midBandPower / highBandPower)))
@@ -2424,7 +2444,8 @@ public struct OnDeviceAcousticClassifier: Sendable {
             latePreRollNoiseDBFS: preDB,
             preRollExcessHFDB: preRollExcessHFDB,
             modalVector: modalVector,
-            visionFeatures: vision.hasCameraFrame ? vision : nil
+            visionFeatures: vision.hasCameraFrame ? vision : nil,
+            spectralEnvelopeDB: spectralEnvelopeDB
         )
     }
 

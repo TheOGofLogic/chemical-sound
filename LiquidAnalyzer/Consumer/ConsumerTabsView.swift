@@ -874,7 +874,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.6") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "29") • Library Search Engine)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.0") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "30") • Shift-Invariant NCC)"
                     )
                 }
             }
@@ -1188,6 +1188,15 @@ public struct ActiveLibraryBrowserView: View {
                 prototypes: activeProtos,
                 minSamplesPerClass: 1
             )
+        let nccEval: LSLBoundedNCCAuditResult? = {
+            guard let agg = pendingAgg else { return nil }
+            return LSLBoundedNCCMatcher.evaluate(
+                scanID: agg.batchRunID ?? "COHORT_NCC",
+                features: agg.features,
+                geometryCondition: pendingGeom,
+                prototypes: activeProtos
+            )
+        }()
         let pendingBatchID = pending.first?.batchRunID
         let alreadyPairedToProto: CalibratedAcousticPrototype? = {
             guard let bID = pendingBatchID, !bID.isEmpty else { return nil }
@@ -1218,7 +1227,7 @@ public struct ActiveLibraryBrowserView: View {
 
         NavigationStack {
             List {
-                Section("0. Library Search Engine (Input X vs. Paired List)") {
+                Section("0. Library Search Engine (Method 2 Shift NCC + Method 1 Fixed)") {
                     if !duplicateBatchGroups.isEmpty {
                         ForEach(Array(duplicateBatchGroups.enumerated()), id: \.offset) { _, group in
                             let names = group.map { displayTitle(for: $0.targetID) }.joined(separator: " & ")
@@ -1231,6 +1240,74 @@ public struct ActiveLibraryBrowserView: View {
                             }
                             .padding(.vertical, 3)
                         }
+                    }
+
+                    if let ncc = nccEval {
+                        let nccHeadline: String = {
+                            if let eval = searchEval, eval.isEmptyContainer {
+                                return "IDENTIFIED: EMPTY CUP / GLASS"
+                            }
+                            switch ncc.status {
+                            case .match:
+                                return "IDENTIFIED: \(ncc.matchedDisplayName ?? "MATCH")"
+                            case .ambiguous:
+                                return "AMBIGUOUS — INSUFFICIENT SEPARATION"
+                            case .unknown:
+                                return "UNKNOWN — SUBSTANCE NOT IN LIBRARY"
+                            case .invalid:
+                                return "INVALID SCAN"
+                            }
+                        }()
+                        let nccColor: Color = {
+                            if let eval = searchEval, eval.isEmptyContainer { return LiquidAnalyzerPalette.scanBlue }
+                            switch ncc.status {
+                            case .match: return LiquidAnalyzerPalette.resultGreenStart
+                            case .ambiguous: return LiquidAnalyzerPalette.compositionOrange
+                            case .unknown, .invalid: return .secondary
+                            }
+                        }()
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("STAGE 1 • BOUNDED SHIFT NCC (δ ∈ [\(ncc.allowedShiftMin), +\(ncc.allowedShiftMax)])")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                            Text(nccHeadline)
+                                .font(.headline.weight(.heavy))
+                                .foregroundStyle(nccColor)
+                            Text(
+                                String(
+                                    format: "Empty-Ref Normalized: %@ • Selected Offset: δ = %+d • Best r = %.3f • Sep = %.3f",
+                                    ncc.emptyNormalized ? "YES" : "NO",
+                                    ncc.selectedAlignmentOffset,
+                                    ncc.bestScore ?? 0.0,
+                                    ncc.separation ?? 0.0
+                                )
+                            )
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            ForEach(Array(ncc.rankedCandidates.enumerated()), id: \.offset) { idx, c in
+                                let isWin = (idx == 0 && ncc.status == .match)
+                                HStack {
+                                    Text("#\(idx + 1) \(c.displayName)")
+                                        .font(.caption.monospaced().weight(isWin ? .bold : .regular))
+                                        .foregroundStyle(isWin ? LiquidAnalyzerPalette.resultGreenStart : .primary)
+                                    Spacer()
+                                    Text(String(format: "pre %.2f → post %.2f (δ=%+d)", c.preAlignmentScore, c.postAlignmentScore, c.selectedOffset))
+                                        .font(.caption2.monospaced().weight(isWin ? .bold : .regular))
+                                        .foregroundStyle(isWin ? LiquidAnalyzerPalette.resultGreenStart : .secondary)
+                                }
+                            }
+                            if ncc.status == .unknown {
+                                Text("Stage 2 Constituent Search: No experimentally validated mixture models loaded yet (experimental only — no chemical claim invented).")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 2)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    } else if !activeProtos.isEmpty && pendingAgg != nil {
+                        Text("Method 2 (64-bin Bounded Shift NCC) requires standards paired on v0.7.0+. Tap Re-Pair on your 6 items after scanning to activate 64-bin Shift NCC; showing Method 1 below.")
+                            .font(.caption2)
+                            .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
                     }
 
                     if let eval = searchEval {
