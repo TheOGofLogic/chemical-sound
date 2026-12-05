@@ -871,13 +871,21 @@ public enum LSLSignatureLibraryEvaluator {
 
         var entries: [LSLLibraryEntry] = []
         for (targetID, list) in grouped {
+            let catalogEntry = LSLCatalogBundleLoader.entry(forID: targetID)
             let refProf = ReferenceLiquidProfile.fusionLibrary.first { $0.id == targetID }
-            let dispName = refProf?.displayName ?? (targetID == "ETOH_PURE" ? "Ethanol (C₂H₅OH)" : targetID)
-            let formula = refProf?.formulaDisplay ?? (targetID == "ETOH_PURE" ? "C₂H₅OH" : "Local Reference")
+            let dispName = catalogEntry?.displayName
+                ?? refProf?.displayName
+                ?? (targetID == "ETOH_PURE" ? "Ethanol (C₂H₅OH)" : targetID)
+            let formula = catalogEntry?.knownReferenceDescription?.typicalFormula
+                ?? refProf?.formulaDisplay
+                ?? (targetID == "ETOH_PURE" ? "C₂H₅OH" : "Local Reference")
+            let constituents = catalogEntry?.knownReferenceDescription?.typicalConstituents
+                ?? (refProf?.constituents ?? []).map { ["symbol": $0.symbol, "name": $0.name, "role": $0.roleDescription] }
             let refDesc = LSLKnownReferenceDescription(
                 typicalFormula: formula,
-                typicalConstituents: (refProf?.constituents ?? []).map { ["symbol": $0.symbol, "name": $0.name, "role": $0.roleDescription] },
-                nominalConcentrationNote: "User-enrolled local vessel standard under geometry '\(geometryCondition)'."
+                typicalConstituents: constituents,
+                nominalConcentrationNote: catalogEntry?.knownReferenceDescription?.nominalConcentrationNote
+                    ?? "User-paired local vessel standard under geometry '\(geometryCondition)'."
             )
 
             // Expand multi-sweep steady-state batch counts into traceable sample refs so 1x 20-sweep batch (18 steady sweeps) activates cleanly
@@ -969,7 +977,7 @@ public enum LSLSignatureLibraryEvaluator {
         items: [ConsumerScanItem],
         geometryCondition: String,
         prototypes: [CalibratedAcousticPrototype],
-        minSamplesPerClass: Int = 2
+        minSamplesPerClass: Int = 1
     ) -> (result: LSLAnalysisResult, isEmptyContainer: Bool, emptyDistance: Double?, usesEmptySubtraction: Bool)? {
         guard let agg = BatchSteadyStateFeatureAggregator.aggregate(items: items, targetID: "COHORT_QUERY") else {
             return nil
@@ -1043,7 +1051,7 @@ public struct LSLCatalogManifest: Codable, Equatable, Sendable {
 }
 
 public enum LSLCatalogBundleLoader {
-    public static func loadBundledCatalog() -> LSLCatalogManifest? {
+    private static let cachedManifest: LSLCatalogManifest? = {
         let candidateURLs: [URL?] = [
             Bundle.main.url(forResource: "catalog_v1_100plus", withExtension: "json", subdirectory: "Assets"),
             Bundle.main.url(forResource: "catalog_v1_100plus", withExtension: "json"),
@@ -1057,6 +1065,22 @@ public enum LSLCatalogBundleLoader {
             }
         }
         return nil
+    }()
+
+    private static let cachedByID: [String: LSLCatalogSummaryEntry] = {
+        var map: [String: LSLCatalogSummaryEntry] = [:]
+        for entry in cachedManifest?.entries ?? [] {
+            map[entry.entryID] = entry
+        }
+        return map
+    }()
+
+    public static func loadBundledCatalog() -> LSLCatalogManifest? {
+        cachedManifest
+    }
+
+    public static func entry(forID entryID: String) -> LSLCatalogSummaryEntry? {
+        cachedByID[entryID]
     }
 }
 

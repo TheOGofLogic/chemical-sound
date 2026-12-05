@@ -1361,7 +1361,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
         let library = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
             geometryCondition: geom,
             prototypes: prototypes,
-            minSamplesPerClass: 2
+            minSamplesPerClass: 1
         )
         let featureMap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(
             from: features,

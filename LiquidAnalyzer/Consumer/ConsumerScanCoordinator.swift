@@ -689,6 +689,26 @@ public final class ConsumerScanCoordinator: ObservableObject {
         return raw
     }
 
+    public func removeCalibratedStandard(id: UUID) {
+        prototypeStore.remove(id: id)
+        calibratedPrototypes = prototypeStore.loadAll()
+        reconcileHistoryWithCalibratedBaselines(forGeometry: nil)
+    }
+
+    /// Returns the most recent R1 20× batch (if any) or the most recent valid single scan ready to pair into the Active Library.
+    public func latestPairableScanItems() -> [ConsumerScanItem] {
+        guard let latest = history.first(where: { $0.measuredFeatures != nil && $0.status != .unclearScan }) else {
+            return []
+        }
+        if let bID = latest.batchRunID, !bID.isEmpty {
+            let members = history.filter { $0.batchRunID == bID && $0.measuredFeatures != nil && $0.status != .unclearScan }
+            if !members.isEmpty {
+                return members
+            }
+        }
+        return [latest]
+    }
+
     public func clearCalibratedStandards() {
         calibratedPrototypes = []
         prototypeStore.clearAll()

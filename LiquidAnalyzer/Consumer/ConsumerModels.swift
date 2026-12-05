@@ -635,6 +635,15 @@ public final class CalibratedPrototypeStore: @unchecked Sendable {
         }
     }
 
+    public func remove(id: UUID) {
+        var current = loadAll()
+        let before = current.count
+        current.removeAll { $0.id == id }
+        if current.count != before {
+            saveAll(current)
+        }
+    }
+
     public func clearAll() {
         saveAll([])
     }

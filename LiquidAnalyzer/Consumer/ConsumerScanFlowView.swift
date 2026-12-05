@@ -8,11 +8,13 @@ public struct ConsumerScanFlowView: View {
     @State private var activeCompositionItem: ConsumerScanItem?
     private enum ActiveScanSheet: Identifiable {
         case calibration(ConsumerScanItem)
+        case libraryPairing([ConsumerScanItem])
         case comparator
 
         var id: String {
             switch self {
             case .calibration(let item): return "calibration-\(item.id.uuidString)"
+            case .libraryPairing(let items): return "library-pair-\(items.first?.id.uuidString ?? "latest")"
             case .comparator: return "comparator"
             }
         }
@@ -101,6 +103,11 @@ public struct ConsumerScanFlowView: View {
                     onCancel: {
                         activeSheet = nil
                     }
+                )
+            case .libraryPairing(let pairItems):
+                ActiveLibraryBrowserView(
+                    consumer: coordinator,
+                    itemsToPair: pairItems
                 )
             case .comparator:
                 LiquidComparatorWizardView(coordinator: coordinator)
@@ -1457,60 +1464,33 @@ public struct ConsumerScanFlowView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                if let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 {
-                                    let batchMembers = coordinator.history.filter { $0.batchRunID == bID }
-                                    if batchMembers.count >= 2 {
-                                        Menu {
-                                            Button {
-                                                _ = coordinator.teachCalibratedBatchBaseline(
-                                                    items: batchMembers,
-                                                    targetID: CalibratedAcousticPrototype.emptyContainerTargetID
-                                                )
-                                            } label: {
-                                                Label("Empty Container Baseline (Sweeps 3–20)", systemImage: "cup.and.saucer")
-                                            }
-                                            Button {
-                                                _ = coordinator.teachCalibratedBatchBaseline(
-                                                    items: batchMembers,
-                                                    targetID: CalibratedAcousticPrototype.waterReferenceTargetID
-                                                )
-                                            } label: {
-                                                Label("Water Reference Baseline (Sweeps 3–20)", systemImage: "drop.fill")
-                                            }
-                                            Button {
-                                                _ = coordinator.teachCalibratedBatchBaseline(
-                                                    items: batchMembers,
-                                                    targetID: CalibratedAcousticPrototype.solidSurfaceTargetID
-                                                )
-                                            } label: {
-                                                Label("Solid Surface Baseline (Sweeps 3–20)", systemImage: "cube.fill")
-                                            }
-                                            Divider()
-                                            Menu("Known Liquid Standard (Sweeps 3–20)...") {
-                                                ForEach(ReferenceLiquidProfile.provisionalLibrary) { profile in
-                                                    Button {
-                                                        _ = coordinator.teachCalibratedBatchBaseline(
-                                                            items: batchMembers,
-                                                            targetID: profile.id
-                                                        )
-                                                    } label: {
-                                                        Text("\(profile.displayName) (\(profile.formulaDisplay))")
-                                                    }
-                                                }
-                                            }
-                                        } label: {
-                                            Label("Save 20× Steady-State (Sweeps 3–20) as Baseline", systemImage: "scope")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                                .padding(.horizontal, 16)
-                                                .padding(.vertical, 9)
-                                                .background(
-                                                    Capsule(style: .continuous)
-                                                        .fill(LiquidAnalyzerPalette.resultGreenStart)
-                                                )
+                                if item.measuredFeatures != nil && item.status != .unclearScan {
+                                    let pairPayload: [ConsumerScanItem] = {
+                                        if let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 {
+                                            let members = coordinator.history.filter { $0.batchRunID == bID }
+                                            if !members.isEmpty { return members }
                                         }
-                                        .buttonStyle(.plain)
+                                        return [item]
+                                    }()
+                                    Button(action: {
+                                        activeSheet = .libraryPairing(pairPayload)
+                                    }) {
+                                        Label(
+                                            pairPayload.count > 1
+                                                ? "Pair \(pairPayload.count)× Scan with Library (108 Liquids)"
+                                                : "Pair This Scan with Library (108 Liquids)",
+                                            systemImage: "link.badge.plus"
+                                        )
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(LiquidAnalyzerPalette.resultGreenStart)
+                                        )
                                     }
+                                    .buttonStyle(.plain)
                                 }
 
                                 if item.measuredFeatures != nil && item.status != .unclearScan {

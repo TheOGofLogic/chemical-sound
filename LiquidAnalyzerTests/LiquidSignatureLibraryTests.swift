@@ -448,9 +448,27 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(blipRes.identityResult.matchedEntryID, "H2O_DIST")
         XCTAssertLessThan(blipRes.identityResult.winningDistance ?? 99.0, 0.25)
 
-        // 5. Bundled 108-liquid catalog must parse cleanly
+        // 5. Bundled 108-liquid catalog must parse cleanly and resolve display names for catalog IDs like MILK_WHOLE & OIL_VEG_SOY
         if let manifest = LSLCatalogBundleLoader.loadBundledCatalog() {
             XCTAssertGreaterThanOrEqual(manifest.entries.count, 100)
+            XCTAssertEqual(LSLCatalogBundleLoader.entry(forID: "MILK_WHOLE")?.displayName, "Whole Milk (~3.25% Fat)")
+            XCTAssertEqual(LSLCatalogBundleLoader.entry(forID: "OIL_VEG_SOY")?.displayName, "Soybean / Vegetable Oil")
         }
+
+        // 6. Pairing a catalog ID (e.g. OIL_VEG_SOY) with 1+ sweep must activate in buildLocalVesselLibrary(minSamplesPerClass: 1)
+        let catalogPairedOil = CalibratedAcousticPrototype(
+            targetID: "OIL_VEG_SOY",
+            features: oilFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_CATALOG_OIL",
+            steadyStateSweepCount: 1
+        )
+        let catalogLib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [catalogPairedOil],
+            minSamplesPerClass: 1
+        )
+        XCTAssertEqual(catalogLib.activeDeployableEntries.count, 1)
+        XCTAssertEqual(catalogLib.activeDeployableEntries.first?.entryID, "OIL_VEG_SOY")
     }
 }
