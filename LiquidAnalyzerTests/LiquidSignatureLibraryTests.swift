@@ -171,4 +171,73 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(item.title, "Unknown / Not in Active Library")
         XCTAssertTrue(item.constituents.isEmpty)
     }
+
+    func testCounterFlatSteadyStateBatchEnrollsAndMatchesWithoutCameraBlocking() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let waterFeatures = ExtractedConsumerFeatures(
+            activeSNRDB: 24.0,
+            peakDBFS: -42.2,
+            clippedSamples: 0,
+            dominantPeakHz: 2_558.9,
+            spectralCentroidHz: 3_082.5,
+            midToHighBandDB: 3.1,
+            decaySlopeDBPerSec: 1_228.0,
+            highFreqBubbleScatterDB: -8.5,
+            cavityMultipathDB: -2.7,
+            subBandShapeDB: [2.17, 10.25, 4.74, -5.70, -3.64, -7.83],
+            echoReturnDB: -24.3,
+            tailSNRDB: 16.9
+        )
+        let savedBatch = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: waterFeatures,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_20X_20261205_074827",
+            steadyStateSweepCount: 18
+        )
+
+        let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [savedBatch],
+            minSamplesPerClass: 2
+        )
+        XCTAssertEqual(lib.activeDeployableEntries.count, 1)
+        XCTAssertEqual(lib.activeDeployableEntries.first?.entryID, "H2O_DIST")
+
+        // Matching scan in the same counter-flat setup -> MATCH
+        let matched = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_WATER_TEST",
+            scanConfig: lib.acquisitionConfig,
+            features: LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: waterFeatures),
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(matched.identityResult.status, .match)
+        XCTAssertEqual(matched.identityResult.matchedEntryID, "H2O_DIST")
+
+        // Substantially shifted un-enrolled liquid -> UNKNOWN (never forced to Water)
+        let oilFeatures = ExtractedConsumerFeatures(
+            activeSNRDB: 24.0,
+            peakDBFS: -42.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_210.0,
+            spectralCentroidHz: 2_610.0,
+            midToHighBandDB: 7.2,
+            decaySlopeDBPerSec: 420.0,
+            highFreqBubbleScatterDB: -12.4,
+            cavityMultipathDB: -7.5,
+            subBandShapeDB: [6.0, 5.0, 1.0, -9.0, -8.0, -12.0],
+            echoReturnDB: -29.0,
+            tailSNRDB: 15.2
+        )
+        let unknown = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_OIL_UNENROLLED",
+            scanConfig: lib.acquisitionConfig,
+            features: LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: oilFeatures),
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(unknown.identityResult.status, .unknown)
+        XCTAssertNil(unknown.identityResult.matchedEntryID)
+    }
 }

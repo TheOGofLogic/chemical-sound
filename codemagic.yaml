@@ -1,6 +1,6 @@
 workflows:
   liquid-analyzer-testflight:
-    name: Liquid Analyzer v0.6.0 — LSL-1.0 Liquid Signature Library (Build 23)
+    name: Liquid Analyzer v0.6.1 — Counter-Flat LSL-1.0 Active Library (Build 24)
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
@@ -18,7 +18,7 @@ workflows:
         script: |
           set -euo pipefail
           {
-            echo "=== LIQUID ANALYZER v0.6.0 (BUILD 23) TOOLCHAIN MANIFEST ==="
+            echo "=== LIQUID ANALYZER v0.6.1 (BUILD 24) TOOLCHAIN MANIFEST ==="
             sw_vers
             xcodebuild -version
             xcodebuild -showsdks | grep -E "iphoneos|macosx" || true
@@ -69,7 +69,7 @@ workflows:
         submit_to_testflight: true
 
   liquid-analyzer-m3b-macos:
-    name: Liquid Analyzer v0.6.0 — macOS XCTest & Unsigned iOS IPA (Build 23)
+    name: Liquid Analyzer v0.6.1 — macOS XCTest & Unsigned iOS IPA (Build 24)
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:

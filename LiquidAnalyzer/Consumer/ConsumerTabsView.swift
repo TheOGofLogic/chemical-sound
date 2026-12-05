@@ -501,7 +501,12 @@ private struct RepeatabilityGateSummaryCard: View {
                         Label("Solid Surface Baseline (Sweeps 3–20)", systemImage: "cube.fill")
                     }
                     Divider()
-                    Menu("Known Liquid Standard (Sweeps 3–20)...") {
+                    Menu("Enroll Liquid into Active Library (Sweeps 3–20)...") {
+                        Button {
+                            onSaveBatchBaseline("ETOH_PURE", "Ethanol (C₂H₅OH)")
+                        } label: {
+                            Text("Ethanol (C₂H₅OH)")
+                        }
                         ForEach(ReferenceLiquidProfile.provisionalLibrary) { profile in
                             Button {
                                 onSaveBatchBaseline(profile.id, profile.displayName)
@@ -511,7 +516,7 @@ private struct RepeatabilityGateSummaryCard: View {
                         }
                     }
                 } label: {
-                    Label("Save Steady-State (Sweeps 3–20) as Baseline", systemImage: "scope")
+                    Label("Enroll Steady-State (Sweeps 3–20) in Active Library", systemImage: "scope")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)

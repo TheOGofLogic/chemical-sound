@@ -143,8 +143,10 @@ public struct OnDeviceAcousticClassifier: Sendable {
             CandidateScoreEntry(profileID: $0.profile.id, displayName: $0.profile.displayName, distance: $0.distance)
         }
 
-        // 1. Visual Positive-Container Gate — Rejects Walls, Furniture, Floors, & Non-Liquid Objects
-        if visual.hint == .solidOrNonLiquid {
+        // 1. Visual Positive-Container Gate — Rejects Walls/Non-Liquid Objects ONLY in legacy optical/heuristic modes.
+        // In LSL-1.0 Strict Acoustic Mode, the phone may lie flat on a counter with its bottom speaker/mic facing the vessel
+        // (dark rear camera), so optical heuristics must NEVER discard valid deconvolved acoustic measurements!
+        if activeMode != .signatureLibraryStrict && visual.hint == .solidOrNonLiquid {
             return buildSolidNonLiquidItem(
                 features: features,
                 scanSequenceNumber: scanSequenceNumber,
