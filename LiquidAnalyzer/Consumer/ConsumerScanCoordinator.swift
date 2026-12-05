@@ -695,13 +695,20 @@ public final class ConsumerScanCoordinator: ObservableObject {
         reconcileHistoryWithCalibratedBaselines(forGeometry: nil)
     }
 
-    /// Returns the most recent R1 20× batch (if any) or the most recent valid single scan ready to pair into the Active Library.
+    /// Returns the most recent R1 20× batch (if any) or the most recent measured scan ready to pair into the Active Library.
+    /// Accepts any scan with extracted finite acoustic features (including dry Empty Cup scans that may have low tail SNR).
     public func latestPairableScanItems() -> [ConsumerScanItem] {
-        guard let latest = history.first(where: { $0.measuredFeatures != nil && $0.status != .unclearScan }) else {
+        guard let latest = history.first(where: { item in
+            guard let f = item.measuredFeatures else { return false }
+            return f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0
+        }) else {
             return []
         }
         if let bID = latest.batchRunID, !bID.isEmpty {
-            let members = history.filter { $0.batchRunID == bID && $0.measuredFeatures != nil && $0.status != .unclearScan }
+            let members = history.filter { item in
+                guard item.batchRunID == bID, let f = item.measuredFeatures else { return false }
+                return f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0
+            }
             if !members.isEmpty {
                 return members
             }

@@ -48,6 +48,12 @@ public struct ConsumerRootView: View {
                 }
                 .tag(ConsumerTab.history)
 
+            ActiveLibraryBrowserView(consumer: consumer, itemsToPair: nil, isPresentedAsSheet: false)
+                .tabItem {
+                    Label("Library", systemImage: "books.vertical.fill")
+                }
+                .tag(ConsumerTab.library)
+
             ConsumerLearnView()
                 .tabItem {
                     Label("Learn", systemImage: "book.pages")
@@ -239,6 +245,23 @@ public struct ConsumerHistoryView: View {
                                 }
                             }
                         } else if !coordinator.history.isEmpty {
+                            Section("Pair Scan with Library") {
+                                Button {
+                                    showLibraryBrowser = true
+                                } label: {
+                                    Label("Pair Latest Scan with Library (Empty / Water / Oil...)", systemImage: "link.badge.plus")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .fill(LiquidAnalyzerPalette.resultGreenStart)
+                                        )
+                                }
+                                .buttonStyle(.borderless)
+                            }
+
                             Section("Export Repeatability Gate R1 CSV") {
                                 Button {
                                     _ = coordinator.exportRepeatabilityCSVURL(items: nil, filenameSuffix: "single_scan")
@@ -385,7 +408,8 @@ public struct ConsumerHistoryView: View {
             .sheet(isPresented: $showLibraryBrowser) {
                 ActiveLibraryBrowserView(
                     consumer: coordinator,
-                    itemsToPair: activeCohort?.items
+                    itemsToPair: activeCohort?.items,
+                    isPresentedAsSheet: true
                 )
             }
             .fileExporter(
@@ -850,7 +874,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.4") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "27") • Input-Paired LSL-1.0)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.5") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "28") • 2-Column Paired Library)"
                     )
                 }
             }
@@ -859,7 +883,7 @@ public struct ConsumerMoreView: View {
                 ModeBAScanSimulatorView()
             }
             .sheet(isPresented: $showLibraryBrowser) {
-                ActiveLibraryBrowserView(consumer: consumer)
+                ActiveLibraryBrowserView(consumer: consumer, itemsToPair: nil, isPresentedAsSheet: true)
             }
             .confirmationDialog(
                 "Open Research & Developer Mode?",
@@ -1060,22 +1084,48 @@ private struct BurstLibraryComparisonCard: View {
 }
 
 public struct ActiveLibraryBrowserView: View {
+    private struct CoreBenchItem: Identifiable {
+        let id: String
+        let number: Int
+        let displayName: String
+        let subtitle: String
+    }
+
+    private static let coreBenchItems: [CoreBenchItem] = [
+        CoreBenchItem(id: CalibratedAcousticPrototype.emptyContainerTargetID, number: 1, displayName: "Empty Cup / Glass", subtitle: "Dry vessel ΔH baseline"),
+        CoreBenchItem(id: "H2O_DIST", number: 2, displayName: "Water", subtitle: "Plain / distilled / tap water"),
+        CoreBenchItem(id: "MILK_WHOLE", number: 3, displayName: "Milk", subtitle: "Dairy milk (~3.25% fat)"),
+        CoreBenchItem(id: "OIL_VEG_SOY", number: 4, displayName: "Cooking / Vegetable Oil", subtitle: "Vegetable / canola / olive oil"),
+        CoreBenchItem(id: "VIN_WHITE_5PCT", number: 5, displayName: "Vinegar", subtitle: "Distilled white vinegar (5%)"),
+        CoreBenchItem(id: "NACL_AQ_BRINE_MED", number: 6, displayName: "Salt Water", subtitle: "Dissolved NaCl brine"),
+        CoreBenchItem(id: "ETOH_PURE", number: 7, displayName: "Ethanol / Rubbing Alcohol", subtitle: "Alcohol standard")
+    ]
+
     @ObservedObject var consumer: ConsumerScanCoordinator
     public let itemsToPair: [ConsumerScanItem]?
+    public let isPresentedAsSheet: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var searchText: String = ""
     @State private var pairConfirmationMessage: String?
     @State private var pairErrorMessage: String?
 
-    public init(consumer: ConsumerScanCoordinator, itemsToPair: [ConsumerScanItem]? = nil) {
+    public init(
+        consumer: ConsumerScanCoordinator,
+        itemsToPair: [ConsumerScanItem]? = nil,
+        isPresentedAsSheet: Bool = true
+    ) {
         self.consumer = consumer
         self.itemsToPair = itemsToPair
+        self.isPresentedAsSheet = isPresentedAsSheet
     }
 
     private var resolvedPairItems: [ConsumerScanItem] {
         if let explicit = itemsToPair {
-            let valid = explicit.filter { $0.measuredFeatures != nil && $0.status != .unclearScan }
-            if !valid.isEmpty { return valid }
+            let measured = explicit.filter { item in
+                guard let f = item.measuredFeatures else { return false }
+                return f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0
+            }
+            if !measured.isEmpty { return measured }
         }
         return consumer.latestPairableScanItems()
     }
@@ -1084,21 +1134,24 @@ public struct ActiveLibraryBrowserView: View {
         let items = resolvedPairItems
         guard !items.isEmpty else {
             pairConfirmationMessage = nil
-            pairErrorMessage = "No valid scan in memory yet. Run a 20× scan first, then tap Pair."
+            pairErrorMessage = "No scan in memory yet. Go to Scan, run a 20× (or 1×) scan, then tap Pair."
             return
         }
         do {
             let saved = try consumer.teachCalibratedBatchBaselineVerified(items: items, targetID: targetID)
             let sweeps = saved.steadyStateSweepCount ?? items.count
             let sub0 = saved.features.subBandShapeDB.first ?? 0.0
+            let sub2 = saved.features.subBandShapeDB.count > 2 ? saved.features.subBandShapeDB[2] : 0.0
             let slope = saved.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
             pairErrorMessage = nil
             pairConfirmationMessage = String(
-                format: "PAIRED & STORED ✓ %@ (%d sweep%@, sub0 %+.2f dB, slope %+.2f dB/kHz)",
+                format: "PAIRED & STORED ✓ %@ (%d sweep%@ • Pk %.0f Hz • sub0 %+.2f • sub2 %+.2f • slope %+.2f)",
                 displayName,
                 sweeps,
                 sweeps == 1 ? "" : "s",
+                saved.features.dominantPeakHz,
                 sub0,
+                sub2,
                 slope
             )
         } catch {
@@ -1116,6 +1169,7 @@ public struct ActiveLibraryBrowserView: View {
         )
         let pending = resolvedPairItems
         let pendingAgg = pending.isEmpty ? nil : BatchSteadyStateFeatureAggregator.aggregate(items: pending, targetID: "PREVIEW")
+        let corePairedCount = Self.coreBenchItems.filter { protoByID[$0.id] != nil }.count
         let allEntries = catalog?.entries ?? []
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filteredEntries = trimmedQuery.isEmpty
@@ -1130,7 +1184,7 @@ public struct ActiveLibraryBrowserView: View {
 
         NavigationStack {
             List {
-                Section("1. Input Scan Ready to Pair") {
+                Section("1. Latest Scan Input Ready to Pair") {
                     if let conf = pairConfirmationMessage {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "checkmark.seal.fill")
@@ -1157,11 +1211,13 @@ public struct ActiveLibraryBrowserView: View {
                         let sub2 = agg.features.subBandShapeDB.count > 2 ? agg.features.subBandShapeDB[2] : 0.0
                         let slope = agg.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Ready: \(agg.steadyStateSweepCount) steady sweep(s) from \(pending.count)-scan capture")
+                            Text("INPUT READY: \(agg.steadyStateSweepCount) sweep(s) from latest \(pending.count)-scan capture")
                                 .font(.subheadline.weight(.bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
                             Text(
                                 String(
-                                    format: "Centroid %.0f Hz • sub0 %+.2f dB • sub2 %+.2f dB • slope %+.2f dB/kHz",
+                                    format: "Peak %.0f Hz • Centroid %.0f Hz • sub0 %+.2f • sub2 %+.2f • slope %+.2f",
+                                    agg.features.dominantPeakHz,
                                     agg.features.spectralCentroidHz,
                                     sub0,
                                     sub2,
@@ -1170,39 +1226,98 @@ public struct ActiveLibraryBrowserView: View {
                             )
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                            Text("Tap 'Pair' on any liquid below to link this input scan to that compound and store it in memory.")
+                            Text("Tap 'Pair' on any row below to save these exact parameters under that item in your library.")
                                 .font(.caption2)
-                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
-
-                        Button {
-                            pairCurrentInput(
-                                to: CalibratedAcousticPrototype.emptyContainerTargetID,
-                                displayName: "Empty Container (ΔH Baseline)"
-                            )
-                        } label: {
-                            HStack {
-                                Label("Pair as Empty Container (ΔH Baseline)", systemImage: "cup.and.saucer.fill")
-                                    .font(.caption.weight(.bold))
-                                Spacer()
-                                if protoByID[CalibratedAcousticPrototype.emptyContainerTargetID] != nil {
-                                    Text("PAIRED ✓")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
-                                }
-                            }
-                        }
                     } else {
-                        Text("No valid scan recorded yet. Go to the Scan tab, tap 20× on your liquid, then return here to pair it.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("No scan recorded yet.")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Tap the Scan tab below, scan Empty Cup (or your liquid), then tap Library and tap Pair on the matching row.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
                     }
                 }
 
-                Section("2. Paired Standards Stored in Memory (\(activeProtos.count))") {
+                Section("2. 2-Column Bench Training Table (\(corePairedCount) / \(Self.coreBenchItems.count) Paired)") {
+                    HStack {
+                        Text("MATERIAL")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("STORED PARAMETERS & ACTION")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(Self.coreBenchItems) { item in
+                        let paired = protoByID[item.id]
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(item.number). \(item.displayName)")
+                                    .font(.subheadline.weight(.semibold))
+                                if let p = paired {
+                                    let sub0 = p.features.subBandShapeDB.first ?? 0.0
+                                    let sub2 = p.features.subBandShapeDB.count > 2 ? p.features.subBandShapeDB[2] : 0.0
+                                    let slope = p.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
+                                    Text(
+                                        String(
+                                            format: "PAIRED ✓ %d sw • s0 %+.1f • s2 %+.1f • slp %+.2f",
+                                            p.steadyStateSweepCount ?? 1,
+                                            sub0,
+                                            sub2,
+                                            slope
+                                        )
+                                    )
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
+                                } else {
+                                    Text("\(item.subtitle) • Not paired")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if let p = paired {
+                                Button("Unpair", role: .destructive) {
+                                    consumer.removeCalibratedStandard(id: p.id)
+                                    pairConfirmationMessage = "Unpaired \(item.displayName)."
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.borderless)
+                            }
+                            Button {
+                                pairCurrentInput(to: item.id, displayName: item.displayName)
+                            } label: {
+                                Text(paired != nil ? "Re-Pair" : "Pair")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule().fill(
+                                            pending.isEmpty
+                                                ? Color.secondary.opacity(0.35)
+                                                : (paired != nil
+                                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                                    : LiquidAnalyzerPalette.scanBlue)
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(pending.isEmpty)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+
+                Section("3. All Paired Items Stored in Memory (\(activeProtos.count))") {
                     if activeProtos.isEmpty {
-                        Text("0 liquids paired yet. Tap 'Pair' on any liquid in Section 3 below.")
+                        Text("0 items stored in memory yet. Scan item #1 and tap 'Pair' above.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -1230,7 +1345,7 @@ public struct ActiveLibraryBrowserView: View {
                                         )
                                     Button("Unpair", role: .destructive) {
                                         consumer.removeCalibratedStandard(id: proto.id)
-                                        pairConfirmationMessage = "Removed \(displayTitle(for: proto.targetID)) from Active Library."
+                                        pairConfirmationMessage = "Removed \(displayTitle(for: proto.targetID)) from library."
                                     }
                                     .font(.caption2.weight(.semibold))
                                     .buttonStyle(.borderless)
@@ -1240,10 +1355,10 @@ public struct ActiveLibraryBrowserView: View {
                                 let slope = proto.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
                                 Text(
                                     String(
-                                        format: "ID: %@ • %d sweeps • Centroid %.0f Hz • sub0 %+.2f • sub2 %+.2f • slope %+.2f",
+                                        format: "ID: %@ • %d sw • Pk %.0f Hz • s0 %+.2f • s2 %+.2f • slp %+.2f",
                                         proto.targetID,
                                         proto.steadyStateSweepCount ?? 1,
-                                        proto.features.spectralCentroidHz,
+                                        proto.features.dominantPeakHz,
                                         sub0,
                                         sub2,
                                         slope
@@ -1251,19 +1366,14 @@ public struct ActiveLibraryBrowserView: View {
                                 )
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
-                                if let geom = proto.geometryCondition, !geom.isEmpty {
-                                    Text("Geometry: \(geom)")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                }
                             }
                             .padding(.vertical, 2)
                         }
                     }
                 }
 
-                Section("3. Pair Input to 108-Liquid Library (\(allEntries.count) Entries)") {
-                    TextField("Search liquid (Water, Milk, Oil, Vinegar, Salt, Ethanol...)", text: $searchText)
+                Section("4. Full 108-Liquid Catalog (\(allEntries.count) Entries)") {
+                    TextField("Search all 108 liquids...", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .font(.subheadline)
 
@@ -1306,7 +1416,7 @@ public struct ActiveLibraryBrowserView: View {
                                         .background(
                                             Capsule().fill(
                                                 pending.isEmpty
-                                                    ? Color.secondary.opacity(0.4)
+                                                    ? Color.secondary.opacity(0.35)
                                                     : (pairedProto != nil
                                                         ? LiquidAnalyzerPalette.resultGreenStart
                                                         : LiquidAnalyzerPalette.scanBlue)
@@ -1321,17 +1431,19 @@ public struct ActiveLibraryBrowserView: View {
                     }
                 }
             }
-            .navigationTitle("Pair & Manage Library")
+            .navigationTitle("Acoustic Library")
             .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Done") { dismiss() }
+                if isPresentedAsSheet {
+                    ToolbarItem(placement: .automatic) {
+                        Button("Done") { dismiss() }
+                    }
                 }
             }
         }
     }
 
     private func displayTitle(for targetID: String) -> String {
-        if targetID == CalibratedAcousticPrototype.emptyContainerTargetID { return "Empty Container" }
+        if targetID == CalibratedAcousticPrototype.emptyContainerTargetID { return "Empty Cup / Glass" }
         if targetID == CalibratedAcousticPrototype.solidSurfaceTargetID { return "Solid Surface" }
         if let entry = LSLCatalogBundleLoader.entry(forID: targetID) {
             return entry.displayName

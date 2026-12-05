@@ -470,5 +470,28 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         )
         XCTAssertEqual(catalogLib.activeDeployableEntries.count, 1)
         XCTAssertEqual(catalogLib.activeDeployableEntries.first?.entryID, "OIL_VEG_SOY")
+
+        // 7. Dry Empty Cup scan flagged .unclearScan (low tail SNR) with valid measuredFeatures MUST still aggregate & pair!
+        let lowSNREmptyScan = ConsumerScanItem(
+            geometryCondition: geom,
+            status: .unclearScan,
+            title: "Scan Unclear",
+            formulaDisplay: "Signal Check",
+            statusBadgeText: "Rescan Needed",
+            confidencePercent: nil,
+            scientificNote: "Low tail SNR on dry glass",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: emptyFeat.dominantPeakHz,
+            measuredCentroidHz: emptyFeat.spectralCentroidHz,
+            measuredDecayDBPerSec: emptyFeat.decaySlopeDBPerSec,
+            measuredFeatures: emptyFeat
+        )
+        let emptyAgg = BatchSteadyStateFeatureAggregator.aggregate(
+            items: [lowSNREmptyScan],
+            targetID: CalibratedAcousticPrototype.emptyContainerTargetID
+        )
+        XCTAssertNotNil(emptyAgg)
+        XCTAssertEqual(emptyAgg?.steadyStateSweepCount, 1)
     }
 }

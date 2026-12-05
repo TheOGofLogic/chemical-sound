@@ -1,9 +1,10 @@
 import Foundation
 
-/// Primary consumer navigation tabs (`Scan | History | Learn | More`).
+/// Primary consumer navigation tabs (`Scan | History | Library | Learn | More`).
 public enum ConsumerTab: String, CaseIterable, Hashable, Sendable {
     case scan
     case history
+    case library
     case learn
     case more
 }
@@ -2303,11 +2304,19 @@ public enum BatchSteadyStateFeatureAggregator {
         let allowsNonLiquidOptics = (targetID == CalibratedAcousticPrototype.solidSurfaceTargetID)
             || (targetID == CalibratedAcousticPrototype.emptyContainerTargetID)
         let ordered = items.sorted { ($0.batchScanIndex ?? 0) < ($1.batchScanIndex ?? 0) }
-        let validAll = ordered.filter { item in
+        let strictValid = ordered.filter { item in
             guard item.measuredFeatures != nil, item.status != .unclearScan else { return false }
             if !allowsNonLiquidOptics && item.status == .nonLiquidMaterial { return false }
             return true
         }
+        // Fallback: if all sweeps were flagged low-SNR (common on a dry Empty Cup at 3 inches)
+        // yet valid finite acoustic features were extracted, still allow explicit user pairing!
+        // Truly dropped frames (measuredFeatures == nil or peak <= 0) remain rejected.
+        let fallbackMeasured = ordered.filter { item in
+            guard let f = item.measuredFeatures else { return false }
+            return f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0
+        }
+        let validAll = strictValid.isEmpty ? fallbackMeasured : strictValid
         guard !validAll.isEmpty else { return nil }
 
         let purged = validAll.filter { !$0.isConditioningCycle }

@@ -7,7 +7,7 @@ import XCTest
 
 final class ConsumerExperienceTests: XCTestCase {
     func testConsumerPrimaryNavigationContainsOnlyFourSimpleTabs() {
-        XCTAssertEqual(ConsumerTab.allCases, [.scan, .history, .learn, .more])
+        XCTAssertEqual(ConsumerTab.allCases, [.scan, .history, .library, .learn, .more])
     }
 
     func testCleanWaterResonanceProducesExperimentalReferenceMatchWithoutFakePurity() {

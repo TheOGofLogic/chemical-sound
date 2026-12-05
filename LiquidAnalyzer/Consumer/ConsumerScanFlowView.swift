@@ -107,7 +107,8 @@ public struct ConsumerScanFlowView: View {
             case .libraryPairing(let pairItems):
                 ActiveLibraryBrowserView(
                     consumer: coordinator,
-                    itemsToPair: pairItems
+                    itemsToPair: pairItems,
+                    isPresentedAsSheet: true
                 )
             case .comparator:
                 LiquidComparatorWizardView(coordinator: coordinator)
@@ -1464,7 +1465,7 @@ public struct ConsumerScanFlowView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                if item.measuredFeatures != nil && item.status != .unclearScan {
+                                if let f = item.measuredFeatures, f.dominantPeakHz.isFinite, f.dominantPeakHz > 0.0 {
                                     let pairPayload: [ConsumerScanItem] = {
                                         if let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 {
                                             let members = coordinator.history.filter { $0.batchRunID == bID }
@@ -1477,8 +1478,8 @@ public struct ConsumerScanFlowView: View {
                                     }) {
                                         Label(
                                             pairPayload.count > 1
-                                                ? "Pair \(pairPayload.count)× Scan with Library (108 Liquids)"
-                                                : "Pair This Scan with Library (108 Liquids)",
+                                                ? "Pair \(pairPayload.count)× Scan with Library (Empty / Water / Oil...)"
+                                                : "Pair This Scan with Library (Empty / Water / Oil...)",
                                             systemImage: "link.badge.plus"
                                         )
                                         .font(.caption.weight(.bold))
