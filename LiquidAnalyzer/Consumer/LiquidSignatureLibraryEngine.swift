@@ -1615,6 +1615,7 @@ public enum LSLParameterToleranceMatcher {
 
         for cid in grouped.keys.sorted() {
             guard let list = grouped[cid], !list.isEmpty else { continue }
+            let placementReport = list.first(where: { $0.placementTrainingReport?.ready == true })?.placementTrainingReport
             let protoMaps = list.map {
                 LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: $0.features, emptyBaseline: emptyProto?.features)
             }
@@ -1631,17 +1632,28 @@ public enum LSLParameterToleranceMatcher {
             var sumNM = 0.0
 
             for (idx, pname) in paramNames.enumerated() {
-                let vals = protoMaps.compactMap { $0[pname] }.filter(\.isFinite).sorted()
-                guard !vals.isEmpty else { continue }
-                let m = vals.count / 2
-                let center = (vals.count % 2 != 0) ? vals[m] : 0.5 * (vals[m - 1] + vals[m])
-                let empVar = vals.count > 1
-                    ? vals.reduce(0.0) { $0 + ($1 - center) * ($1 - center) } / Double(vals.count - 1)
-                    : 0.0
-                let batchSD = list.compactMap { $0.featureStdDevs?[pname] }.filter { $0.isFinite && $0 > 0.0 }.max() ?? 0.0
-                let tol = max(defaultFloors[idx], max(2.0 * sqrt(max(0.0, empVar)), 2.0 * batchSD))
-                let w = weight(for: pname)
-                let isCrit = criticalParameterNames.contains(pname)
+                let center: Double
+                let tol: Double
+                let w: Double
+                let isCrit: Bool
+                if let pStat = placementReport?.parameterStats[pname] {
+                    center = pStat.classCenter
+                    tol = pStat.finalTolerance
+                    w = pStat.weight
+                    isCrit = pStat.isCritical
+                } else {
+                    let vals = protoMaps.compactMap { $0[pname] }.filter(\.isFinite).sorted()
+                    guard !vals.isEmpty else { continue }
+                    let m = vals.count / 2
+                    center = (vals.count % 2 != 0) ? vals[m] : 0.5 * (vals[m - 1] + vals[m])
+                    let empVar = vals.count > 1
+                        ? vals.reduce(0.0) { $0 + ($1 - center) * ($1 - center) } / Double(vals.count - 1)
+                        : 0.0
+                    let batchSD = list.compactMap { $0.featureStdDevs?[pname] }.filter { $0.isFinite && $0 > 0.0 }.max() ?? 0.0
+                    tol = max(defaultFloors[idx], max(2.0 * sqrt(max(0.0, empVar)), 2.0 * batchSD))
+                    w = weight(for: pname)
+                    isCrit = criticalParameterNames.contains(pname)
+                }
 
                 let inputVal = queryMap[pname] ?? Double.nan
                 let absDiff: Double
@@ -1822,6 +1834,288 @@ public enum LSLParameterToleranceMatcher {
             ),
             rankedCandidates: evaluations
         )
+    }
+}
+
+// MARK: - 5-Placement x 4-Scan Robust MAD Statistical Pairing Engine (v0.7.2 Build 32)
+
+public struct LSLPlacementScanSnapshot: Codable, Equatable, Sendable {
+    public let scanIndex: Int
+    public let placementID: String
+    public let placementCondition: String
+    public let replicateInPlacement: Int
+    public let timestampISO: String
+    public let geometryCondition: String
+    public let emptyReferenceID: String?
+    public let checksum: String
+    public let parameters: [String: Double]
+    public let envelope64DB: [Double]
+    public let qualityStatus: String
+
+    public init(
+        scanIndex: Int,
+        placementID: String,
+        placementCondition: String,
+        replicateInPlacement: Int,
+        timestampISO: String,
+        geometryCondition: String,
+        emptyReferenceID: String?,
+        checksum: String,
+        parameters: [String: Double],
+        envelope64DB: [Double],
+        qualityStatus: String
+    ) {
+        self.scanIndex = scanIndex
+        self.placementID = placementID
+        self.placementCondition = placementCondition
+        self.replicateInPlacement = replicateInPlacement
+        self.timestampISO = timestampISO
+        self.geometryCondition = geometryCondition
+        self.emptyReferenceID = emptyReferenceID
+        self.checksum = checksum
+        self.parameters = parameters
+        self.envelope64DB = envelope64DB
+        self.qualityStatus = qualityStatus
+    }
+}
+
+public struct LSLParameterPlacementStats: Codable, Equatable, Sendable {
+    public let parameterName: String
+    public let rawValues: [Double]
+    public let placementCenters: [String: Double]
+    public let classCenter: Double
+    public let withinPlacementScale: Double
+    public let betweenPlacementScale: Double
+    public let operatingScale: Double
+    public let toleranceMultiplier: Double
+    public let resolutionFloor: Double
+    public let finalTolerance: Double
+    public let weight: Double
+    public let isCritical: Bool
+}
+
+public struct LSLPlacementPairReport: Codable, Equatable, Sendable {
+    public let sampleID: String
+    public let knownIdentity: String
+    public let pairSessionID: String
+    public let validScanCount: Int
+    public let totalScanCount: Int
+    public let validPlacementCount: Int
+    public let ready: Bool
+    public let statusLabel: String
+    public let failureReasons: [String]
+    public let emptyReferenceID: String?
+    public let geometryCondition: String
+    public let parameterStats: [String: LSLParameterPlacementStats]
+    public let placementEnvelopes64: [String: [Double]]
+    public let finalReferenceEnvelope64: [Double]
+    public let allScans: [LSLPlacementScanSnapshot]
+    public let centerMethod: String
+    public let toleranceMethod: String
+}
+
+public enum LSLPlacementPairingEngine {
+    public static let nistMADScale: Double = 1.4826
+    public static let requiredPlacements: [String] = ["P1", "P2", "P3", "P4", "P5"]
+    public static let placementConditions: [String: String] = [
+        "P1": "INITIAL_NOMINAL",
+        "P2": "REMOVE_AND_REPLACE_1",
+        "P3": "REMOVE_AND_REPLACE_2",
+        "P4": "PRESCRIBED_SHIFT_ROTATION_1",
+        "P5": "PRESCRIBED_SHIFT_ROTATION_2"
+    ]
+    public static let resolutionFloors: [String: Double] = [
+        "spectral_centroid_hz": 25.0,
+        "log_decay_db_per_s": 0.10,
+        "attenuation_slope_db_khz": 0.15,
+        "intra_scan_persistence": 0.05,
+        "peak_dbfs": 0.15,
+        "hf_scatter_db": 0.20,
+        "subband_0_db": 0.25,
+        "subband_1_db": 0.25,
+        "subband_2_db": 0.25,
+        "subband_4_db": 0.25,
+        "cepstral_1": 0.30,
+        "cepstral_2": 0.30,
+        "cepstral_3": 0.30
+    ]
+
+    private static func median(_ values: [Double]) -> Double {
+        let s = values.sorted()
+        guard !s.isEmpty else { return 0.0 }
+        let m = s.count / 2
+        return (s.count % 2 != 0) ? s[m] : 0.5 * (s[m - 1] + s[m])
+    }
+
+    private static func mad(_ values: [Double], center: Double) -> Double {
+        median(values.map { abs($0 - center) })
+    }
+
+    /// Computes Steps 1–8 of the 5x4 placement-aware robust MAD Pair protocol.
+    public static func evaluate(
+        sampleID: String,
+        knownIdentity: String,
+        pairSessionID: String,
+        scans: [LSLPlacementScanSnapshot],
+        emptyEnvelope64DB: [Double]? = nil,
+        requireEmptyReference: Bool = true,
+        toleranceMultiplier: Double = 2.0
+    ) -> LSLPlacementPairReport {
+        var failures: [String] = []
+        let validScans = scans.filter { $0.qualityStatus == "VALID" }
+        if validScans.count < 20 {
+            failures.append("INSUFFICIENT_VALID_SCANS:\(validScans.count)<20")
+        }
+
+        var byPlacement: [String: [LSLPlacementScanSnapshot]] = [:]
+        for s in validScans {
+            byPlacement[s.placementID, default: []].append(s)
+        }
+        let validPlacements = byPlacement.keys.sorted().filter { (byPlacement[$0]?.count ?? 0) >= 4 }
+        if validPlacements.count < 5 {
+            failures.append("INSUFFICIENT_VALID_PLACEMENTS:\(validPlacements.count)<5")
+        }
+        for pid in byPlacement.keys.sorted() {
+            let cnt = byPlacement[pid]?.count ?? 0
+            if cnt < 4 {
+                failures.append("PLACEMENT_\(pid)_TOO_FEW_SCANS:\(cnt)<4")
+            }
+        }
+
+        let geoms = Set(validScans.map(\.geometryCondition).filter { !$0.isEmpty })
+        if geoms.count > 1 {
+            failures.append("GEOMETRY_CHANGED_DURING_PAIR:\(geoms.sorted().joined(separator: ","))")
+        }
+        let geom = geoms.first ?? GeometryTestCondition.stationary15InBaseline.rawValue
+
+        let emptyID = validScans.compactMap(\.emptyReferenceID).first(where: { !$0.isEmpty })
+        if requireEmptyReference && emptyID == nil {
+            failures.append("MISSING_EMPTY_CUP_REFERENCE")
+        }
+
+        let paramNames = LSLSignatureLibraryEvaluator.localVesselFeatureNames
+        var missingParam = false
+        for pname in paramNames {
+            for s in validScans {
+                guard let v = s.parameters[pname], v.isFinite else {
+                    failures.append("MISSING_OR_NONFINITE_PARAM:\(pname)_scan\(s.scanIndex)")
+                    missingParam = true
+                    break
+                }
+            }
+        }
+
+        var statsMap: [String: LSLParameterPlacementStats] = [:]
+        if !validPlacements.isEmpty && !missingParam {
+            for pname in paramNames {
+                let rawVals = validScans.compactMap { $0.parameters[pname] }
+                var pCenters: [String: Double] = [:]
+                var withinMADs: [Double] = []
+                for pid in byPlacement.keys.sorted() {
+                    let pVals = (byPlacement[pid] ?? []).compactMap { $0.parameters[pname] }
+                    guard !pVals.isEmpty else { continue }
+                    let pc = median(pVals)
+                    pCenters[pid] = pc
+                    withinMADs.append(mad(pVals, center: pc))
+                }
+                let centerVals = Array(pCenters.values)
+                let classCenter = median(centerVals)
+                let withinScale = nistMADScale * median(withinMADs)
+                let betweenScale = nistMADScale * mad(centerVals, center: classCenter)
+                let operatingScale = max(withinScale, betweenScale)
+                let floorVal = resolutionFloors[pname] ?? 0.25
+                let finalTol = max(toleranceMultiplier * operatingScale, floorVal)
+                let isCrit = LSLParameterToleranceMatcher.criticalParameterNames.contains(pname)
+                let w = LSLParameterToleranceMatcher.weight(for: pname)
+
+                statsMap[pname] = LSLParameterPlacementStats(
+                    parameterName: pname,
+                    rawValues: rawVals,
+                    placementCenters: pCenters,
+                    classCenter: classCenter,
+                    withinPlacementScale: withinScale,
+                    betweenPlacementScale: betweenScale,
+                    operatingScale: operatingScale,
+                    toleranceMultiplier: toleranceMultiplier,
+                    resolutionFloor: floorVal,
+                    finalTolerance: finalTol,
+                    weight: w,
+                    isCritical: isCrit
+                )
+            }
+        }
+
+        var placementEnvs: [String: [Double]] = [:]
+        var finalEnv: [Double] = []
+        let envLen = validScans.first?.envelope64DB.count ?? 0
+        if envLen >= 8 && validScans.allSatisfy({ $0.envelope64DB.count == envLen }) {
+            for pid in byPlacement.keys.sorted() {
+                let normList = (byPlacement[pid] ?? []).map {
+                    LSLBoundedNCCMatcher.normalizeEnvelope(raw: $0.envelope64DB, emptyReference: emptyEnvelope64DB)
+                }
+                placementEnvs[pid] = (0..<envLen).map { k in median(normList.map { $0[k] }) }
+            }
+            let pEnvList = Array(placementEnvs.values)
+            if !pEnvList.isEmpty {
+                finalEnv = (0..<envLen).map { k in median(pEnvList.map { $0[k] }) }
+            }
+        }
+
+        let ready = failures.isEmpty
+        return LSLPlacementPairReport(
+            sampleID: sampleID,
+            knownIdentity: knownIdentity,
+            pairSessionID: pairSessionID,
+            validScanCount: validScans.count,
+            totalScanCount: scans.count,
+            validPlacementCount: validPlacements.count,
+            ready: ready,
+            statusLabel: ready ? "READY" : "NOT READY",
+            failureReasons: failures,
+            emptyReferenceID: emptyID,
+            geometryCondition: geom,
+            parameterStats: statsMap,
+            placementEnvelopes64: placementEnvs,
+            finalReferenceEnvelope64: finalEnv,
+            allScans: scans,
+            centerMethod: "MEDIAN_OF_5_PLACEMENT_MEDIANS",
+            toleranceMethod: "MAX_WITHIN_BETWEEN_SCALED_MAD_X_MULT_WITH_FLOOR"
+        )
+    }
+
+    /// Exports all 20 preserved scans + derived metadata in the canonical 20-scan CSV schema.
+    public static func exportCSVText(
+        report: LSLPlacementPairReport,
+        appVersion: String = "0.7.2",
+        buildNumber: String = "32"
+    ) -> String {
+        let params = LSLSignatureLibraryEvaluator.localVesselFeatureNames
+        let header = [
+            "schema_version", "app_version", "build_number", "library_version", "pair_session_id",
+            "sample_id", "known_identity", "scan_index", "placement_id", "placement_condition",
+            "replicate_in_placement", "timestamp_utc", "geometry_id", "empty_reference_scan_id",
+            "raw_signal_checksum", "quality_status"
+        ] + params + ["center_method", "tolerance_method", "paired_flag", "notes"]
+        var lines: [String] = [header.joined(separator: ",")]
+        let notes = report.ready ? "" : report.failureReasons.joined(separator: "; ")
+        for s in report.allScans {
+            var cols: [String] = [
+                "1.0.0", appVersion, buildNumber, "2.1.0", report.pairSessionID,
+                report.sampleID, "\"\(report.knownIdentity)\"", "\(s.scanIndex)", s.placementID, s.placementCondition,
+                "\(s.replicateInPlacement)", s.timestampISO, s.geometryCondition, s.emptyReferenceID ?? "",
+                s.checksum, s.qualityStatus
+            ]
+            for p in params {
+                if let v = s.parameters[p], v.isFinite {
+                    cols.append(String(format: "%.6f", v))
+                } else {
+                    cols.append("")
+                }
+            }
+            cols.append(contentsOf: [report.centerMethod, report.toleranceMethod, report.ready ? "TRUE" : "FALSE", "\"\(notes)\""])
+            lines.append(cols.joined(separator: ","))
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

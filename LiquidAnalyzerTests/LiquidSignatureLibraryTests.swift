@@ -779,4 +779,203 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(resInv.status, .invalid)
         XCTAssertNil(resInv.matchedEntryID)
     }
+
+    /// v0.7.2 (Build 32): Verifies 5-Placement x 4-Scan NIST scaled-MAD (1.4826) pairing math,
+    /// Step 7 READY/NOT READY gates, 20-row CSV export, and Option 2 integration while leaving Option 1 untouched.
+    func testFiveByFourPlacementAwareMADPairingAndGates() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let emptyEnv = (0..<64).map { -40.0 + 0.05 * Double($0) }
+
+        // Build 5 placements x 4 scans = 20 scans where subband_0_db shifts substantially between placements
+        // (simulating real 3-inch glass repositioning: P1=+2.0, P2=+2.8, P3=+3.5, P4=+4.2, P5=+5.0; median=3.5, MAD=0.7)
+        // while within-placement spread is tiny (+/- 0.05 dB -> within MAD = 0.05).
+        let placementBaseSub0: [String: Double] = [
+            "P1": 2.0,
+            "P2": 2.8,
+            "P3": 3.5,
+            "P4": 4.2,
+            "P5": 5.0
+        ]
+        let repJitter: [Double] = [-0.05, -0.05, 0.05, 0.05]
+
+        var scans: [LSLPlacementScanSnapshot] = []
+        var idx = 0
+        for pid in LSLPlacementPairingEngine.requiredPlacements {
+            let baseS0 = placementBaseSub0[pid] ?? 3.5
+            let cond = LSLPlacementPairingEngine.placementConditions[pid] ?? pid
+            for (rIdx, jit) in repJitter.enumerated() {
+                idx += 1
+                let params: [String: Double] = [
+                    "spectral_centroid_hz": 3_480.0 + jit * 20.0,
+                    "log_decay_db_per_s": 3.20 + jit * 0.05,
+                    "attenuation_slope_db_khz": -0.60 + jit * 0.04,
+                    "intra_scan_persistence": 0.58 + jit * 0.02,
+                    "peak_dbfs": -43.0 + jit * 0.5,
+                    "hf_scatter_db": -6.20 + jit * 0.2,
+                    "subband_0_db": baseS0 + jit,
+                    "subband_1_db": 8.10 + jit * 0.4,
+                    "subband_2_db": 2.98 + jit * 0.3,
+                    "subband_4_db": -2.05 + jit * 0.2,
+                    "cepstral_1": 0.40 + jit * 0.1,
+                    "cepstral_2": -0.15 + jit * 0.1,
+                    "cepstral_3": 0.10 + jit * 0.1
+                ]
+                let env = (0..<64).map { k in
+                    emptyEnv[k] + 5.0 * sin(Double(k) * 0.25) + jit
+                }
+                scans.append(
+                    LSLPlacementScanSnapshot(
+                        scanIndex: idx,
+                        placementID: pid,
+                        placementCondition: cond,
+                        replicateInPlacement: rIdx + 1,
+                        timestampISO: "2026-12-05T14:40:00Z",
+                        geometryCondition: geom,
+                        emptyReferenceID: "EMPTY_REF_1",
+                        checksum: "CHK_\(idx)",
+                        parameters: params,
+                        envelope64DB: env,
+                        qualityStatus: "VALID"
+                    )
+                )
+            }
+        }
+
+        let report = LSLPlacementPairingEngine.evaluate(
+            sampleID: "H2O_DIST",
+            knownIdentity: "Distilled / Deionized Water",
+            pairSessionID: "PAIR5X4_TEST",
+            scans: scans,
+            emptyEnvelope64DB: emptyEnv,
+            requireEmptyReference: true
+        )
+
+        XCTAssertTrue(report.ready)
+        XCTAssertEqual(report.statusLabel, "READY")
+        XCTAssertEqual(report.validScanCount, 20)
+        XCTAssertEqual(report.validPlacementCount, 5)
+        XCTAssertEqual(report.allScans.count, 20)
+        XCTAssertEqual(report.finalReferenceEnvelope64.count, 64)
+
+        // Exact NIST scaled-MAD check on subband_0_db:
+        // placementCenters = [2.0, 2.8, 3.5, 4.2, 5.0] -> classCenter = 3.5
+        // withinMAD = 0.05 -> withinScale = 1.4826 * 0.05 = 0.07413
+        // betweenMAD = median([1.5, 0.7, 0.0, 0.7, 1.5]) = 0.7 -> betweenScale = 1.4826 * 0.7 = 1.03782
+        // operatingScale = max(0.07413, 1.03782) = 1.03782
+        // finalTolerance = max(2.0 * 1.03782, 0.25) = 2.07564
+        let s0 = try! XCTUnwrap(report.parameterStats["subband_0_db"])
+        XCTAssertEqual(s0.rawValues.count, 20)
+        XCTAssertEqual(s0.classCenter, 3.5, accuracy: 1e-6)
+        XCTAssertEqual(s0.withinPlacementScale, 1.4826 * 0.05, accuracy: 1e-6)
+        XCTAssertEqual(s0.betweenPlacementScale, 1.4826 * 0.7, accuracy: 1e-6)
+        XCTAssertEqual(s0.operatingScale, 1.4826 * 0.7, accuracy: 1e-6)
+        XCTAssertEqual(s0.finalTolerance, 2.0 * 1.4826 * 0.7, accuracy: 1e-6)
+
+        // Step 7 Gate 1: Refuse NOT READY when <20 scans
+        let shortReport = LSLPlacementPairingEngine.evaluate(
+            sampleID: "H2O_DIST",
+            knownIdentity: "Water",
+            pairSessionID: "PAIR_SHORT",
+            scans: Array(scans.prefix(19)),
+            emptyEnvelope64DB: emptyEnv,
+            requireEmptyReference: true
+        )
+        XCTAssertFalse(shortReport.ready)
+        XCTAssertEqual(shortReport.statusLabel, "NOT READY")
+        XCTAssertTrue(shortReport.failureReasons.contains(where: { $0.contains("INSUFFICIENT_VALID_SCANS") }))
+
+        // Step 7 Gate 2: Refuse NOT READY when Empty Cup reference is missing
+        let noEmptyScans = scans.map { s in
+            LSLPlacementScanSnapshot(
+                scanIndex: s.scanIndex,
+                placementID: s.placementID,
+                placementCondition: s.placementCondition,
+                replicateInPlacement: s.replicateInPlacement,
+                timestampISO: s.timestampISO,
+                geometryCondition: s.geometryCondition,
+                emptyReferenceID: nil,
+                checksum: s.checksum,
+                parameters: s.parameters,
+                envelope64DB: s.envelope64DB,
+                qualityStatus: s.qualityStatus
+            )
+        }
+        let noEmptyReport = LSLPlacementPairingEngine.evaluate(
+            sampleID: "H2O_DIST",
+            knownIdentity: "Water",
+            pairSessionID: "PAIR_NOEMPTY",
+            scans: noEmptyScans,
+            emptyEnvelope64DB: nil,
+            requireEmptyReference: true
+        )
+        XCTAssertFalse(noEmptyReport.ready)
+        XCTAssertTrue(noEmptyReport.failureReasons.contains("MISSING_EMPTY_CUP_REFERENCE"))
+
+        // Step 8: 20-scan Pair CSV export outputs 1 header + 20 rows = 21 lines
+        let csv = LSLPlacementPairingEngine.exportCSVText(report: report)
+        let csvLines = csv.split(separator: "\n")
+        XCTAssertEqual(csvLines.count, 21)
+        XCTAssertTrue(csvLines[0].contains("placement_id"))
+        XCTAssertTrue(csvLines[0].contains("tolerance_method"))
+
+        // Option 2 integration: LSLParameterToleranceMatcher directly uses placementTrainingReport tolerances
+        let waterCenterFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: -43.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_580.0,
+            spectralCentroidHz: 3_480.0,
+            midToHighBandDB: 4.0,
+            decaySlopeDBPerSec: pow(10.0, 3.20),
+            highFreqBubbleScatterDB: -6.20,
+            subBandShapeDB: [3.5, 8.10, 2.98, -4.0, -2.05, -7.0],
+            echoReturnDB: -24.5,
+            tailSNRDB: 16.0,
+            intraScanPersistenceRatio: 0.58,
+            modalVector: ModalVector4(
+                frequenciesHz: [2_580.0, nil, nil, nil],
+                validityMask: [1, 0, 0, 0],
+                qualityFactorsQ: [nil, nil, nil, nil],
+                qValidityMask: [0, 0, 0, 0],
+                decayAlphaPerSec: [nil, nil, nil, nil],
+                decayDBPerSec: [nil, nil, nil, nil],
+                decayRSquared: [nil, nil, nil, nil],
+                decayValidityMask: [0, 0, 0, 0],
+                spectralAttenuationSlopeDBPerKHz: -0.60
+            )
+        )
+        let proto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: waterCenterFeat,
+            geometryCondition: geom,
+            steadyStateSweepCount: 20,
+            placementTrainingReport: report
+        )
+        // A repositioned Water scan at sub0 = +4.8 dB (+1.3 dB from center 3.5) is INSIDE the 2.08 dB between-placement tolerance!
+        let shiftedWater = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: -43.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_580.0,
+            spectralCentroidHz: 3_480.0,
+            midToHighBandDB: 4.0,
+            decaySlopeDBPerSec: pow(10.0, 3.20),
+            highFreqBubbleScatterDB: -6.20,
+            subBandShapeDB: [4.8, 8.10, 2.98, -4.0, -2.05, -7.0],
+            echoReturnDB: -24.5,
+            tailSNRDB: 16.0,
+            intraScanPersistenceRatio: 0.58,
+            modalVector: waterCenterFeat.modalVector
+        )
+        let tolRes = LSLParameterToleranceMatcher.evaluate(
+            scanID: "SHIFTED_W",
+            features: shiftedWater,
+            geometryCondition: geom,
+            prototypes: [proto]
+        )
+        let sub0Comp = tolRes.rankedCandidates.first?.allParameters.first(where: { $0.parameterName == "subband_0_db" })
+        XCTAssertNotNil(sub0Comp)
+        XCTAssertEqual(sub0Comp?.tolerance ?? 0.0, 2.0 * 1.4826 * 0.7, accuracy: 1e-6)
+        XCTAssertTrue(sub0Comp?.inTolerance == true)
+    }
 }

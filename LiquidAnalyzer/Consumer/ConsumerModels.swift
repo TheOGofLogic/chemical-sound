@@ -493,6 +493,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
     public let sourceBatchRunID: String?
     public let steadyStateSweepCount: Int?
     public let featureStdDevs: [String: Double]?
+    public let placementTrainingReport: LSLPlacementPairReport?
 
     public init(
         id: UUID = UUID(),
@@ -502,7 +503,8 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         geometryCondition: String? = nil,
         sourceBatchRunID: String? = nil,
         steadyStateSweepCount: Int? = nil,
-        featureStdDevs: [String: Double]? = nil
+        featureStdDevs: [String: Double]? = nil,
+        placementTrainingReport: LSLPlacementPairReport? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -512,10 +514,11 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.sourceBatchRunID = sourceBatchRunID
         self.steadyStateSweepCount = steadyStateSweepCount
         self.featureStdDevs = featureStdDevs
+        self.placementTrainingReport = placementTrainingReport
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, createdAt, targetID, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs
+        case id, createdAt, targetID, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs, placementTrainingReport
     }
 
     public init(from decoder: Decoder) throws {
@@ -528,6 +531,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.sourceBatchRunID = try c.decodeIfPresent(String.self, forKey: .sourceBatchRunID)
         self.steadyStateSweepCount = try c.decodeIfPresent(Int.self, forKey: .steadyStateSweepCount)
         self.featureStdDevs = try c.decodeIfPresent([String: Double].self, forKey: .featureStdDevs)
+        self.placementTrainingReport = try c.decodeIfPresent(LSLPlacementPairReport.self, forKey: .placementTrainingReport)
     }
 }
 

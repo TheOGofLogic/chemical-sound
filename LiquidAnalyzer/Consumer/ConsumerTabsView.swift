@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
 
 /// Unlocked in-memory UTF-8 CSV document for native `fileExporter` ("Save to Files / Downloads") without sandbox tmp locks.
 public struct CSVTextDocument: FileDocument {
@@ -874,7 +877,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.1") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "31") • Dual NCC + Tolerance)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.2") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "32") • 5×4 MAD Placement Pair)"
                     )
                 }
             }
@@ -1108,6 +1111,9 @@ public struct ActiveLibraryBrowserView: View {
     @State private var searchText: String = ""
     @State private var pairConfirmationMessage: String?
     @State private var pairErrorMessage: String?
+    @State private var placementTargetID: String = "H2O_DIST"
+    @State private var stagedPlacements: [String: [ConsumerScanItem]] = [:]
+    @State private var lastCommittedPlacementReport: LSLPlacementPairReport?
 
     public init(
         consumer: ConsumerScanCoordinator,
@@ -1587,6 +1593,190 @@ public struct ActiveLibraryBrowserView: View {
                     }
                 }
 
+                Section("1B. 5-Placement Trainer (5 × 4 = 20 Scans • Within + Between MAD)") {
+                    let liquidChoices = Self.coreBenchItems.filter { $0.id != CalibratedAcousticPrototype.emptyContainerTargetID }
+                    let targetLabel = liquidChoices.first(where: { $0.id == placementTargetID })?.displayName ?? placementTargetID
+                    Picker("Liquid Being Trained", selection: $placementTargetID) {
+                        ForEach(liquidChoices) { choice in
+                            Text(choice.displayName).tag(choice.id)
+                        }
+                    }
+                    .font(.subheadline)
+
+                    Text("Capture 4 scans at each placement (P1 nominal, P2–P3 replace, P4–P5 small shift/rot). Tap Add P1..P5 after each scan; all 20 raw scans are preserved.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(LSLPlacementPairingEngine.requiredPlacements, id: \.self) { pid in
+                        let stored = stagedPlacements[pid] ?? []
+                        let cond = LSLPlacementPairingEngine.placementConditions[pid] ?? pid
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(pid) • \(cond)")
+                                    .font(.caption.weight(.semibold))
+                                Text(stored.count >= 4 ? "CAPTURED ✓ (\(stored.count)/4 scans)" : "Pending (\(stored.count)/4 scans)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(stored.count >= 4 ? LiquidAnalyzerPalette.resultGreenStart : .secondary)
+                            }
+                            Spacer()
+                            Button {
+                                // Take 4 clean steady scans from latest capture (skipping sweeps 1-2 if a 20x batch)
+                                let steady = pending.filter { !$0.isConditioningCycle }
+                                let src = steady.count >= 4 ? steady : pending
+                                let four = Array(src.prefix(4))
+                                if four.count < 4 {
+                                    pairErrorMessage = "\(pid) needs at least 4 scans (found \(four.count)). Run a 20× scan first!"
+                                    pairConfirmationMessage = nil
+                                } else if let newBatchID = four.first?.batchRunID,
+                                          !newBatchID.isEmpty,
+                                          let dupPid = stagedPlacements.first(where: { $0.key != pid && $0.value.first?.batchRunID == newBatchID })?.key {
+                                    pairErrorMessage = "DUPLICATE SCAN BLOCKED: That batch is already assigned to \(dupPid). Lift/reposition the glass and run a NEW scan for \(pid)!"
+                                    pairConfirmationMessage = nil
+                                } else {
+                                    stagedPlacements[pid] = four
+                                    pairErrorMessage = nil
+                                    pairConfirmationMessage = "Captured \(pid) (4 scans) for \(targetLabel). Now reposition glass for next placement!"
+                                }
+                            } label: {
+                                Text(stored.count >= 4 ? "Replace \(pid)" : "Add \(pid)")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        Capsule().fill(
+                                            pending.isEmpty
+                                                ? Color.secondary.opacity(0.35)
+                                                : (stored.count >= 4 ? LiquidAnalyzerPalette.resultGreenStart : LiquidAnalyzerPalette.scanBlue)
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(pending.isEmpty)
+                        }
+                    }
+
+                    let previewReport: LSLPlacementPairReport = {
+                        let geom = pendingGeom
+                        let emptyProto = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(geometryCondition: geom, prototypes: activeProtos)
+                        let iso = ISO8601DateFormatter()
+                        var snaps: [LSLPlacementScanSnapshot] = []
+                        var idx = 0
+                        for pid in LSLPlacementPairingEngine.requiredPlacements {
+                            let cond = LSLPlacementPairingEngine.placementConditions[pid] ?? pid
+                            for (rep, item) in (stagedPlacements[pid] ?? []).enumerated() {
+                                idx += 1
+                                guard let f = item.measuredFeatures else { continue }
+                                snaps.append(
+                                    LSLPlacementScanSnapshot(
+                                        scanIndex: idx,
+                                        placementID: pid,
+                                        placementCondition: cond,
+                                        replicateInPlacement: rep + 1,
+                                        timestampISO: iso.string(from: item.scannedAt),
+                                        geometryCondition: item.geometryCondition ?? geom,
+                                        emptyReferenceID: emptyProto?.sourceBatchRunID ?? emptyProto?.id.uuidString,
+                                        checksum: f.featureVectorChecksum,
+                                        parameters: LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: f, emptyBaseline: emptyProto?.features),
+                                        envelope64DB: f.spectralEnvelopeDB ?? [],
+                                        qualityStatus: (f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0) ? "VALID" : "INVALID"
+                                    )
+                                )
+                            }
+                        }
+                        return LSLPlacementPairingEngine.evaluate(
+                            sampleID: placementTargetID,
+                            knownIdentity: targetLabel,
+                            pairSessionID: "PREVIEW_\(placementTargetID)",
+                            scans: snaps,
+                            emptyEnvelope64DB: emptyProto?.features.spectralEnvelopeDB,
+                            requireEmptyReference: true
+                        )
+                    }()
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Pair Status: \(previewReport.statusLabel)")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(previewReport.ready ? LiquidAnalyzerPalette.resultGreenStart : LiquidAnalyzerPalette.compositionOrange)
+                            Spacer()
+                            Text("\(previewReport.validScanCount)/20 scans • \(previewReport.validPlacementCount)/5 placements")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        if !previewReport.failureReasons.isEmpty {
+                            Text(previewReport.failureReasons.joined(separator: " • "))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                        }
+                        ForEach(["subband_0_db", "subband_2_db", "attenuation_slope_db_khz", "hf_scatter_db"], id: \.self) { pname in
+                            if let st = previewReport.parameterStats[pname] {
+                                Text(
+                                    String(
+                                        format: "%@: C=%+.2f | In=%.2f | Betw=%.2f | Tol=±%.2f",
+                                        pname, st.classCenter, st.withinPlacementScale, st.betweenPlacementScale, st.finalTolerance
+                                    )
+                                )
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 3)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            do {
+                                let (_, rep) = try consumer.commitPlacementAwarePairVerified(
+                                    targetID: placementTargetID,
+                                    displayName: targetLabel,
+                                    placementItems: stagedPlacements
+                                )
+                                lastCommittedPlacementReport = rep
+                                stagedPlacements = [:]
+                                pairErrorMessage = nil
+                                pairConfirmationMessage = "5×4 PLACEMENT PAIR COMMITTED ✓ \(targetLabel) (20/20 scans, 5/5 placements stored!)"
+                            } catch {
+                                pairConfirmationMessage = nil
+                                pairErrorMessage = "COMMIT FAILED: \(error.localizedDescription)"
+                            }
+                        } label: {
+                            Label("Commit 5×4 Pair", systemImage: "checkmark.seal.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(previewReport.ready ? LiquidAnalyzerPalette.resultGreenStart : Color.secondary.opacity(0.35))
+                                )
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!previewReport.ready)
+
+                        Button("Clear P1–P5", role: .destructive) {
+                            stagedPlacements = [:]
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.borderless)
+                    }
+
+                    if let committed = lastCommittedPlacementReport {
+                        Button {
+                            let csv = LSLPlacementPairingEngine.exportCSVText(report: committed)
+                            #if os(iOS)
+                            UIPasteboard.general.string = csv
+                            #endif
+                            pairConfirmationMessage = "Copied 20-scan Placement Pair CSV for \(committed.knownIdentity) to clipboard ✓"
+                        } label: {
+                            Label("Copy 20-Scan Pair Training CSV (\(committed.knownIdentity))", systemImage: "doc.on.doc.fill")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+
                 Section("2. 2-Column Bench Training Table (\(corePairedCount) / \(Self.coreBenchItems.count) Paired)") {
                     HStack {
                         Text("MATERIAL")
@@ -1608,9 +1798,11 @@ public struct ActiveLibraryBrowserView: View {
                                     let sub0 = p.features.subBandShapeDB.first ?? 0.0
                                     let sub2 = p.features.subBandShapeDB.count > 2 ? p.features.subBandShapeDB[2] : 0.0
                                     let slope = p.features.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
+                                    let tag = (p.placementTrainingReport?.ready == true) ? "5×4 MAD ✓" : "PAIRED ✓"
                                     Text(
                                         String(
-                                            format: "PAIRED ✓ %d sw • s0 %+.1f • s2 %+.1f • slp %+.2f",
+                                            format: "%@ %d sw • s0 %+.1f • s2 %+.1f • slp %+.2f",
+                                            tag,
                                             p.steadyStateSweepCount ?? 1,
                                             sub0,
                                             sub2,

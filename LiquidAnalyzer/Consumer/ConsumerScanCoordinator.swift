@@ -716,6 +716,94 @@ public final class ConsumerScanCoordinator: ObservableObject {
         return [latest]
     }
 
+    /// Commits a verified 5-Placement x 4-Scan (20-Scan) robust MAD placement-aware Pair into persistent storage.
+    @discardableResult
+    public func commitPlacementAwarePairVerified(
+        targetID: String,
+        displayName: String,
+        placementItems: [String: [ConsumerScanItem]]
+    ) throws -> (prototype: CalibratedAcousticPrototype, report: LSLPlacementPairReport) {
+        let allItems = LSLPlacementPairingEngine.requiredPlacements.flatMap { placementItems[$0] ?? [] }
+        guard let agg = BatchSteadyStateFeatureAggregator.aggregate(items: allItems, targetID: targetID) else {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: targetID,
+                reason: "No valid measured acoustic features in the 5-placement capture."
+            )
+        }
+        let geom = agg.geometryCondition ?? GeometryTestCondition.stationary15InBaseline.rawValue
+        let emptyProto = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(
+            geometryCondition: geom,
+            prototypes: calibratedPrototypes
+        )
+        let iso = ISO8601DateFormatter()
+        var snapshots: [LSLPlacementScanSnapshot] = []
+        var globalIdx = 0
+        for pid in LSLPlacementPairingEngine.requiredPlacements {
+            let cond = LSLPlacementPairingEngine.placementConditions[pid] ?? pid
+            let list = placementItems[pid] ?? []
+            for (repIdx, item) in list.enumerated() {
+                globalIdx += 1
+                guard let f = item.measuredFeatures else { continue }
+                let fmap = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: f, emptyBaseline: emptyProto?.features)
+                snapshots.append(
+                    LSLPlacementScanSnapshot(
+                        scanIndex: globalIdx,
+                        placementID: pid,
+                        placementCondition: cond,
+                        replicateInPlacement: repIdx + 1,
+                        timestampISO: iso.string(from: item.scannedAt),
+                        geometryCondition: item.geometryCondition ?? geom,
+                        emptyReferenceID: emptyProto?.sourceBatchRunID ?? emptyProto?.id.uuidString,
+                        checksum: f.featureVectorChecksum,
+                        parameters: fmap,
+                        envelope64DB: f.spectralEnvelopeDB ?? [],
+                        qualityStatus: (f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0) ? "VALID" : "INVALID"
+                    )
+                )
+            }
+        }
+        let sessionID = "PAIR5X4_\(targetID)_\(Int(Date().timeIntervalSince1970))"
+        let report = LSLPlacementPairingEngine.evaluate(
+            sampleID: targetID,
+            knownIdentity: displayName,
+            pairSessionID: sessionID,
+            scans: snapshots,
+            emptyEnvelope64DB: emptyProto?.features.spectralEnvelopeDB,
+            requireEmptyReference: targetID != CalibratedAcousticPrototype.emptyContainerTargetID
+        )
+        guard report.ready else {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: targetID,
+                reason: "Pair NOT READY: \(report.failureReasons.joined(separator: "; "))"
+            )
+        }
+        var operatingScales: [String: Double] = [:]
+        for (k, st) in report.parameterStats {
+            operatingScales[k] = st.operatingScale
+        }
+        let proto = CalibratedAcousticPrototype(
+            targetID: targetID,
+            features: agg.features,
+            geometryCondition: geom,
+            sourceBatchRunID: sessionID,
+            steadyStateSweepCount: report.validScanCount,
+            featureStdDevs: operatingScales,
+            placementTrainingReport: report
+        )
+        try prototypeStore.upsertBaselineVerified(proto)
+        let verifiedList = prototypeStore.loadAll()
+        guard verifiedList.contains(where: { $0.id == proto.id }) else {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: targetID,
+                reason: "Placement-aware pair did not persist to local storage."
+            )
+        }
+        calibratedPrototypes = verifiedList
+        triggerLightHaptic()
+        reconcileHistoryWithCalibratedBaselines(forGeometry: geom)
+        return (proto, report)
+    }
+
     public func clearCalibratedStandards() {
         calibratedPrototypes = []
         prototypeStore.clearAll()
