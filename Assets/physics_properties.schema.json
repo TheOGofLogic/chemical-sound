@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Layer 1 Canonical Scientific Fluid Property Library (Acoustic Compiler Modules A & B)",
+  "type": "object",
+  "required": ["schema_version", "library_id", "unit_system", "reference_temperature_c", "substances"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "library_id": {"type": "string"},
+    "unit_system": {"const": "SI_CANONICAL"},
+    "reference_temperature_c": {"type": "number"},
+    "description": {"type": "string"},
+    "substances": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "substance_id",
+          "display_name",
+          "material_kind",
+          "formula",
+          "formula_status",
+          "phase",
+          "temperature_c",
+          "temperature_k",
+          "pressure_kpa",
+          "density_kg_m3",
+          "sound_speed_m_s",
+          "dynamic_viscosity_pa_s",
+          "acoustic_impedance_rayl",
+          "source_citation",
+          "measurement_method"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "substance_id": {"type": "string"},
+          "display_name": {"type": "string"},
+          "material_kind": {
+            "enum": [
+              "PURE_COMPOUND",
+              "KNOWN_MIXTURE",
+              "COMMERCIAL_FORMULATION",
+              "VARIABLE_SOURCE_MATERIAL",
+              "UNKNOWN_FORMULATION"
+            ]
+          },
+          "formula": {"type": "string"},
+          "formula_status": {"enum": ["PURE_COMPOUND", "MIXTURE_DESCRIPTION", "FORMULATION_UNKNOWN"]},
+          "composition_note": {"type": ["string", "null"]},
+          "phase": {"enum": ["LIQUID", "GAS"]},
+          "temperature_c": {"type": "number"},
+          "temperature_k": {"type": "number", "exclusiveMinimum": 0},
+          "pressure_kpa": {"type": "number", "exclusiveMinimum": 0},
+          "density_kg_m3": {"type": "number", "exclusiveMinimum": 0},
+          "sound_speed_m_s": {"type": "number", "exclusiveMinimum": 0},
+          "dynamic_viscosity_pa_s": {"type": "number", "exclusiveMinimum": 0},
+          "acoustic_impedance_rayl": {"type": "number", "exclusiveMinimum": 0},
+          "attenuation_db_per_m_at_1mhz": {"type": ["number", "null"]},
+          "uncertainty_note": {"type": ["string", "null"]},
+          "poc_role": {
+            "enum": [
+              "SAFE_POC_CALIBRATION",
+              "SAFE_POC_HELD_OUT",
+              "SAFE_WIDE_SPAN_ANCHOR",
+              "LITERATURE_REFERENCE_ONLY"
+            ]
+          },
+          "source_citation": {"type": "string"},
+          "measurement_method": {"type": "string"},
+          "notes": {"type": "string"}
+        }
+      }
+    }
+  }
+}

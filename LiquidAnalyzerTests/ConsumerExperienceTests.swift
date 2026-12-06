@@ -2619,5 +2619,18 @@ final class ConsumerExperienceTests: XCTestCase {
         )
         XCTAssertEqual(liveWaterResult.outcome, .match)
         XCTAssertEqual(liveWaterResult.entryID, "H2O_DIST")
+        XCTAssertEqual(liveWaterResult.provenance, .empiricallyTrained)
+
+        // 4. Decode Layer 1 Canonical SI Physics Library (Assets/physics_properties_v1.json)
+        let physURL = repoRoot
+            .appendingPathComponent("Assets", isDirectory: true)
+            .appendingPathComponent("physics_properties_v1.json")
+        let physLib = try JSONDecoder().decode(PhysicsPropertyLibraryFile.self, from: Data(contentsOf: physURL))
+        XCTAssertEqual(physLib.schemaVersion, "1.0")
+        XCTAssertEqual(physLib.unitSystem, "SI_CANONICAL")
+        XCTAssertGreaterThanOrEqual(physLib.substances.count, 10)
+        XCTAssertTrue(physLib.substances.contains(where: { $0.substanceID == "WATER_DISTILLED" && $0.formulaStatus == .pureCompound }))
+        XCTAssertTrue(physLib.substances.contains(where: { $0.substanceID == "OIL_SOY_GREAT_VALUE" && $0.formulaStatus == .mixtureDescription }))
+        XCTAssertTrue(templateLib.entries.allSatisfy { $0.provenance == .researchOnly })
     }
 }

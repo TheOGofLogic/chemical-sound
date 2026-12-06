@@ -8,6 +8,82 @@ public enum LiquidLibraryFormulaStatus: String, Codable, Equatable, Sendable {
     case formulationUnknown = "FORMULATION_UNKNOWN"
 }
 
+/// Mandatory Acoustic Compiler provenance status for every recognition entry.
+/// A `physicsSeeded` entry must never silently appear as `validatedForTestScope`.
+public enum LiquidLibraryProvenance: String, Codable, Equatable, Sendable {
+    case empiricallyTrained = "EMPIRICALLY_TRAINED"
+    case physicsSeeded = "PHYSICS_SEEDED"
+    case calibrated = "CALIBRATED"
+    case validatedForTestScope = "VALIDATED_FOR_TEST_SCOPE"
+    case researchOnly = "RESEARCH_ONLY"
+}
+
+/// Layer 1 Canonical SI Fluid Property Record matching `Assets/physics_properties_v1.json`.
+public struct PhysicsPropertyRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { substanceID }
+    public let substanceID: String
+    public let displayName: String
+    public let materialKind: String
+    public let formula: String
+    public let formulaStatus: LiquidLibraryFormulaStatus
+    public let compositionNote: String?
+    public let phase: String
+    public let temperatureC: Double
+    public let temperatureK: Double
+    public let pressureKPa: Double
+    public let densityKgM3: Double
+    public let soundSpeedMS: Double
+    public let dynamicViscosityPaS: Double
+    public let acousticImpedanceRayl: Double
+    public let attenuationDBPerMAt1MHz: Double?
+    public let uncertaintyNote: String?
+    public let pocRole: String?
+    public let sourceCitation: String
+    public let measurementMethod: String
+    public let notes: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case substanceID = "substance_id"
+        case displayName = "display_name"
+        case materialKind = "material_kind"
+        case formula
+        case formulaStatus = "formula_status"
+        case compositionNote = "composition_note"
+        case phase
+        case temperatureC = "temperature_c"
+        case temperatureK = "temperature_k"
+        case pressureKPa = "pressure_kpa"
+        case densityKgM3 = "density_kg_m3"
+        case soundSpeedMS = "sound_speed_m_s"
+        case dynamicViscosityPaS = "dynamic_viscosity_pa_s"
+        case acousticImpedanceRayl = "acoustic_impedance_rayl"
+        case attenuationDBPerMAt1MHz = "attenuation_db_per_m_at_1mhz"
+        case uncertaintyNote = "uncertainty_note"
+        case pocRole = "poc_role"
+        case sourceCitation = "source_citation"
+        case measurementMethod = "measurement_method"
+        case notes
+    }
+}
+
+public struct PhysicsPropertyLibraryFile: Codable, Equatable, Sendable {
+    public let schemaVersion: String
+    public let libraryID: String
+    public let unitSystem: String
+    public let referenceTemperatureC: Double
+    public let description: String?
+    public let substances: [PhysicsPropertyRecord]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case libraryID = "library_id"
+        case unitSystem = "unit_system"
+        case referenceTemperatureC = "reference_temperature_c"
+        case description
+        case substances
+    }
+}
+
 public enum LiquidLibraryMVPOutcome: String, Codable, Equatable, Sendable {
     case match = "MATCH"
     case ambiguous = "AMBIGUOUS"
@@ -62,6 +138,9 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
     public let displayName: String
     public let formula: String
     public let formulaStatus: LiquidLibraryFormulaStatus
+    public let provenance: LiquidLibraryProvenance
+    public let physicsRefID: String?
+    public let temperatureCRange: [Double]?
     public let recitation: String
     public let parameters: [LiquidLibraryMVPParameter]
 
@@ -70,6 +149,9 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
         case displayName = "display_name"
         case formula
         case formulaStatus = "formula_status"
+        case provenance
+        case physicsRefID = "physics_ref_id"
+        case temperatureCRange = "temperature_c_range"
         case recitation
         case parameters
     }
@@ -79,6 +161,9 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
         displayName: String,
         formula: String,
         formulaStatus: LiquidLibraryFormulaStatus,
+        provenance: LiquidLibraryProvenance = .researchOnly,
+        physicsRefID: String? = nil,
+        temperatureCRange: [Double]? = nil,
         recitation: String,
         parameters: [LiquidLibraryMVPParameter]
     ) {
@@ -86,6 +171,9 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
         self.displayName = displayName
         self.formula = formula
         self.formulaStatus = formulaStatus
+        self.provenance = provenance
+        self.physicsRefID = physicsRefID
+        self.temperatureCRange = temperatureCRange
         self.recitation = recitation
         self.parameters = parameters
     }
@@ -97,6 +185,10 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
         self.formula = try c.decode(String.self, forKey: .formula)
         self.formulaStatus = try c.decodeIfPresent(LiquidLibraryFormulaStatus.self, forKey: .formulaStatus)
             ?? .formulationUnknown
+        self.provenance = try c.decodeIfPresent(LiquidLibraryProvenance.self, forKey: .provenance)
+            ?? .researchOnly
+        self.physicsRefID = try c.decodeIfPresent(String.self, forKey: .physicsRefID)
+        self.temperatureCRange = try c.decodeIfPresent([Double].self, forKey: .temperatureCRange)
         self.recitation = try c.decode(String.self, forKey: .recitation)
         self.parameters = try c.decode([LiquidLibraryMVPParameter].self, forKey: .parameters)
     }
@@ -105,12 +197,16 @@ public struct LiquidLibraryMVPEntry: Codable, Equatable, Identifiable, Sendable 
 public struct LiquidLibraryMVPFile: Codable, Equatable, Sendable {
     public let schemaVersion: String
     public let libraryVersion: String
+    public let hardwareTarget: String?
+    public let apparatusProfileID: String?
     public let decision: LiquidLibraryMVPDecisionConfig
     public let entries: [LiquidLibraryMVPEntry]
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case libraryVersion = "library_version"
+        case hardwareTarget = "hardware_target"
+        case apparatusProfileID = "apparatus_profile_id"
         case decision
         case entries
     }
@@ -118,11 +214,15 @@ public struct LiquidLibraryMVPFile: Codable, Equatable, Sendable {
     public init(
         schemaVersion: String = "1.0",
         libraryVersion: String = "LA-LIB-1.0",
+        hardwareTarget: String? = nil,
+        apparatusProfileID: String? = nil,
         decision: LiquidLibraryMVPDecisionConfig = LiquidLibraryMVPDecisionConfig(),
         entries: [LiquidLibraryMVPEntry]
     ) {
         self.schemaVersion = schemaVersion
         self.libraryVersion = libraryVersion
+        self.hardwareTarget = hardwareTarget
+        self.apparatusProfileID = apparatusProfileID
         self.decision = decision
         self.entries = entries
     }
@@ -140,6 +240,7 @@ public struct LiquidLibraryMVPRankedCandidate: Equatable, Sendable {
     public let displayName: String
     public let formula: String
     public let formulaStatus: LiquidLibraryFormulaStatus
+    public let provenance: LiquidLibraryProvenance
     public let recitation: String
     public let distance: Double
     public let details: [LiquidLibraryMVPParameterMiss]
@@ -151,6 +252,7 @@ public struct LiquidLibraryMVPResult: Equatable, Sendable {
     public let displayName: String?
     public let formula: String?
     public let formulaStatus: LiquidLibraryFormulaStatus?
+    public let provenance: LiquidLibraryProvenance?
     public let recitation: String?
     public let distance: Double?
     public let reason: String?
@@ -450,6 +552,7 @@ public enum LiquidLibraryMVPMatcher {
                     displayName: meta.displayName,
                     formula: meta.formula,
                     formulaStatus: meta.formulaStatus,
+                    provenance: .empiricallyTrained,
                     recitation: meta.recitation,
                     parameters: params
                 )
@@ -460,6 +563,8 @@ public enum LiquidLibraryMVPMatcher {
         return LiquidLibraryMVPFile(
             schemaVersion: "1.0",
             libraryVersion: "LA-LIB-1.0-TRAINED",
+            hardwareTarget: "IPHONE_AUDIBLE_CONTACT",
+            apparatusProfileID: "LA-APP-IPHONE14PM-PLASTIC-DRY-01",
             decision: decision,
             entries: entries
         )
@@ -489,6 +594,7 @@ public enum LiquidLibraryMVPMatcher {
                 displayName: nil,
                 formula: nil,
                 formulaStatus: nil,
+                provenance: nil,
                 recitation: nil,
                 distance: nil,
                 reason: "Missing feature vector or library entries",
@@ -510,6 +616,7 @@ public enum LiquidLibraryMVPMatcher {
                     displayName: entry.displayName,
                     formula: entry.formula,
                     formulaStatus: entry.formulaStatus,
+                    provenance: entry.provenance,
                     recitation: entry.recitation,
                     distance: dist,
                     details: details
@@ -536,6 +643,7 @@ public enum LiquidLibraryMVPMatcher {
                 displayName: nil,
                 formula: nil,
                 formulaStatus: nil,
+                provenance: nil,
                 recitation: nil,
                 distance: best.distance.isFinite ? best.distance : nil,
                 reason: "No library entry passed the frozen acceptance distance",
@@ -553,6 +661,7 @@ public enum LiquidLibraryMVPMatcher {
                 displayName: nil,
                 formula: nil,
                 formulaStatus: nil,
+                provenance: nil,
                 recitation: nil,
                 distance: best.distance,
                 reason: "Best and second-best entries are too close",
@@ -569,6 +678,7 @@ public enum LiquidLibraryMVPMatcher {
             displayName: best.displayName,
             formula: best.formula,
             formulaStatus: best.formulaStatus,
+            provenance: best.provenance,
             recitation: best.recitation,
             distance: best.distance,
             reason: nil,

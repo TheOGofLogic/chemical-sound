@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "apparatus_profile_id": "LA-APP-IPHONE14PM-PLASTIC-DRY-01",
+  "hardware_target": "IPHONE_AUDIBLE_CONTACT",
+  "device_model": "Apple iPhone 14 Pro Max",
+  "app_version": "0.8.2",
+  "build_number": 35,
+  "preprocessing_version": "PREP-1.0.0",
+  "feature_extractor_version": "FEAT-1.0.0",
+  "excitation_waveform_id": "SIG_ESS_v1",
+  "excitation_band_hz": [800.0, 8000.0],
+  "reference_analysis_frequency_hz": 2500.0,
+  "sample_rate_hz": 48000,
+  "vessel": {
+    "material": "clear_plastic",
+    "nominal_wall_impedance_rayl": 2900000.0,
+    "nominal_diameter_mm": 75.0,
+    "nominal_wall_thickness_mm": null,
+    "fill_line_note": "Fixed exterior fill-line mark; tape moved off phone contact face"
+  },
+  "coupling": {
+    "mode": "RIGID_DRY_CONTACT",
+    "contact_location": "bottom_center_lightning_port_against_bare_wall",
+    "coupling_layer": "NONE_DRY_EXTERIOR_CONTACT",
+    "support_geometry": "Blue-tape indexed two-book riser and black hardcover vessel base"
+  },
+  "environment": {
+    "room_temperature_f": 67.0,
+    "room_temperature_c": 19.44,
+    "liquid_temperature_c": 19.44
+  },
+  "notes": "Frozen Module C apparatus profile matching LA-COUPLE-01 Geometry B."
+}

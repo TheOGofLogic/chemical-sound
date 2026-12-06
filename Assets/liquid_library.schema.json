@@ -1,12 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Liquid Analyzer Recognition Library",
+  "title": "Liquid Analyzer Recognition Library (LA-LIB-1.0 with Compiler Provenance)",
   "type": "object",
   "required": ["schema_version", "library_version", "decision", "entries"],
   "additionalProperties": false,
   "properties": {
     "schema_version": {"const": "1.0"},
     "library_version": {"type": "string"},
+    "hardware_target": {
+      "type": "string",
+      "description": "Target sensing backend (e.g. IPHONE_AUDIBLE_CONTACT, ULTRASONIC_MHZ_TRANSDUCER, ELEMENTARY_SONAR_ECHO)."
+    },
+    "apparatus_profile_id": {
+      "type": "string",
+      "description": "Frozen Module C apparatus profile identifier."
+    },
     "decision": {
       "type": "object",
       "required": ["accept_distance", "minimum_margin"],
@@ -25,6 +33,26 @@
           "display_name": {"type": "string"},
           "formula": {"type": "string"},
           "formula_status": {"enum": ["PURE_COMPOUND", "MIXTURE_DESCRIPTION", "FORMULATION_UNKNOWN"]},
+          "provenance": {
+            "enum": [
+              "EMPIRICALLY_TRAINED",
+              "PHYSICS_SEEDED",
+              "CALIBRATED",
+              "VALIDATED_FOR_TEST_SCOPE",
+              "RESEARCH_ONLY"
+            ],
+            "description": "Mandatory compiler/training provenance label. A PHYSICS_SEEDED entry must never silently appear as VALIDATED_FOR_TEST_SCOPE."
+          },
+          "physics_ref_id": {
+            "type": "string",
+            "description": "Optional Layer 1 substance_id in Assets/physics_properties_v1.json."
+          },
+          "temperature_c_range": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "number"}
+          },
           "recitation": {"type": "string"},
           "parameters": {
             "type": "array", "minItems": 1,

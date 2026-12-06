@@ -8,6 +8,13 @@ VALID_FORMULA_STATUSES = {
     "MIXTURE_DESCRIPTION",
     "FORMULATION_UNKNOWN",
 }
+VALID_PROVENANCES = {
+    "EMPIRICALLY_TRAINED",
+    "PHYSICS_SEEDED",
+    "CALIBRATED",
+    "VALIDATED_FOR_TEST_SCOPE",
+    "RESEARCH_ONLY",
+}
 
 
 def validate_library(library):
@@ -34,6 +41,8 @@ def validate_library(library):
                 raise ValueError(f"Entry missing required field '{req}'")
         if "formula_status" in entry and entry["formula_status"] not in VALID_FORMULA_STATUSES:
             raise ValueError(f"Invalid formula_status: {entry['formula_status']}")
+        if "provenance" in entry and entry["provenance"] not in VALID_PROVENANCES:
+            raise ValueError(f"Invalid provenance: {entry['provenance']}")
         params = entry["parameters"]
         if not isinstance(params, list) or not params:
             raise ValueError(f"Entry '{entry['entry_id']}' must define at least one parameter")
@@ -79,6 +88,8 @@ def identify(features, library):
                 "details": details,
                 "formula": entry["formula"],
                 "formula_status": entry.get("formula_status", "FORMULATION_UNKNOWN"),
+                "provenance": entry.get("provenance", "RESEARCH_ONLY"),
+                "physics_ref_id": entry.get("physics_ref_id"),
                 "recitation": entry["recitation"],
             }
         )
@@ -108,6 +119,8 @@ def identify(features, library):
         "display_name": best["display_name"],
         "formula": best["formula"],
         "formula_status": best["formula_status"],
+        "provenance": best["provenance"],
+        "physics_ref_id": best["physics_ref_id"],
         "recitation": best["recitation"],
         "distance": best["distance"],
         "parameter_breakdown": best["details"],

@@ -1,6 +1,6 @@
 workflows:
   liquid-analyzer-testflight:
-    name: Liquid Analyzer v0.8.1 — LA-LIB-1.0 Matcher, Pure/Mixture Recitation & Musical Note (Build 34)
+    name: Liquid Analyzer v0.8.2 — Acoustic Compiler Layer 1 & Provenance Schema (Build 35)
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
@@ -18,7 +18,7 @@ workflows:
         script: |
           set -euo pipefail
           {
-            echo "=== LIQUID ANALYZER v0.8.1 (BUILD 34) TOOLCHAIN MANIFEST ==="
+            echo "=== LIQUID ANALYZER v0.8.2 (BUILD 35) TOOLCHAIN MANIFEST ==="
             sw_vers
             xcodebuild -version
             xcodebuild -showsdks | grep -E "iphoneos|macosx" || true
