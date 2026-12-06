@@ -332,13 +332,6 @@ public enum LiquidLibraryMVPMatcher {
             return metadata(forTargetID: CalibratedAcousticPrototype.emptyContainerTargetID)
         }
         guard item.status == .referenceMatch else { return nil }
-        if let profile = ReferenceLiquidProfile.matchingProfile(for: item) {
-            return metadata(
-                forTargetID: profile.id,
-                fallbackDisplayName: profile.displayName,
-                fallbackFormula: profile.formulaDisplay
-            )
-        }
         let lower = item.title.lowercased()
         if lower.contains("distilled water") {
             return metadata(forTargetID: "WATER_DISTILLED")
@@ -346,14 +339,27 @@ public enum LiquidLibraryMVPMatcher {
         if lower.contains("tap water") {
             return metadata(forTargetID: "WATER_TAP_LOCAL")
         }
+        if lower == "ethanol" || lower.contains("pure ethanol") {
+            return metadata(forTargetID: "ETHANOL_PURE")
+        }
+        if lower == "acetic acid" || lower.contains("pure acetic acid") {
+            return metadata(forTargetID: "ACETIC_ACID_PURE")
+        }
+        if lower == "hydrogen peroxide" || lower.contains("pure hydrogen peroxide") {
+            return metadata(forTargetID: "HYDROGEN_PEROXIDE_PURE")
+        }
+        if let profile = ReferenceLiquidProfile.matchingProfile(for: item) {
+            return metadata(
+                forTargetID: profile.id,
+                fallbackDisplayName: profile.displayName,
+                fallbackFormula: profile.formulaDisplay
+            )
+        }
         if lower == "water" {
             return metadata(forTargetID: "H2O_DIST")
         }
         if lower.contains("oil") {
             return metadata(forTargetID: "OIL_VEG")
-        }
-        if lower.contains("ethanol") {
-            return metadata(forTargetID: "ETHANOL_PURE")
         }
         return metadata(
             forTargetID: item.title,
