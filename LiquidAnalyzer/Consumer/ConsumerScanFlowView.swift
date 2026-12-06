@@ -1372,13 +1372,18 @@ public struct ConsumerScanFlowView: View {
                                             )
 
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("Voice Readout & Formula")
+                                            Text("Voice Readout & Library Metadata")
                                                 .font(.caption.weight(.bold))
                                                 .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.24))
                                             Text(LibraryVoiceRecitationFormatter.recitationCardCaption(for: item))
                                                 .font(.caption2)
                                                 .foregroundStyle(Color(red: 0.34, green: 0.40, blue: 0.50))
-                                                .lineLimit(2)
+                                                .lineLimit(3)
+                                            if let statusBadge = LibraryVoiceRecitationFormatter.formulaStatusBadge(for: item) {
+                                                Text(statusBadge)
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                            }
                                         }
 
                                         Spacer()
@@ -1397,6 +1402,36 @@ public struct ConsumerScanFlowView: View {
                                                 )
                                         }
                                         .buttonStyle(.plain)
+                                    }
+
+                                    if let features = item.measuredFeatures,
+                                       let mvpLib = LiquidLibraryMVPMatcher.buildLibrary(
+                                           from: coordinator.calibratedPrototypes,
+                                           geometryCondition: item.geometryCondition
+                                       ) {
+                                        let mvpResult = LiquidLibraryMVPMatcher.identify(
+                                            features: LiquidLibraryMVPMatcher.featureDictionary(from: features),
+                                            library: mvpLib
+                                        )
+                                        HStack(spacing: 6) {
+                                            Text("LA-LIB-1.0:")
+                                                .font(.caption2.weight(.bold).monospaced())
+                                                .foregroundStyle(Color(red: 0.24, green: 0.30, blue: 0.42))
+                                            Text(mvpResult.outcome.rawValue)
+                                                .font(.caption2.weight(.bold).monospaced())
+                                                .foregroundStyle(
+                                                    mvpResult.outcome == .match
+                                                        ? LiquidAnalyzerPalette.resultGreenStart
+                                                        : LiquidAnalyzerPalette.compositionOrange
+                                                )
+                                            if let best = mvpResult.bestCandidate, best.distance.isFinite {
+                                                Text(String(format: "• %@ (d=%.2f)", best.displayName, best.distance))
+                                                    .font(.caption2.monospaced())
+                                                    .foregroundStyle(Color(red: 0.36, green: 0.42, blue: 0.52))
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                        }
                                     }
 
                                     HStack {

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Liquid Analyzer Recognition Library",
+  "type": "object",
+  "required": ["schema_version", "library_version", "decision", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "library_version": {"type": "string"},
+    "decision": {
+      "type": "object",
+      "required": ["accept_distance", "minimum_margin"],
+      "properties": {
+        "accept_distance": {"type": "number", "exclusiveMinimum": 0},
+        "minimum_margin": {"type": "number", "minimum": 0}
+      }
+    },
+    "entries": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["entry_id", "display_name", "formula", "recitation", "parameters"],
+        "properties": {
+          "entry_id": {"type": "string"},
+          "display_name": {"type": "string"},
+          "formula": {"type": "string"},
+          "formula_status": {"enum": ["PURE_COMPOUND", "MIXTURE_DESCRIPTION", "FORMULATION_UNKNOWN"]},
+          "recitation": {"type": "string"},
+          "parameters": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "center", "tolerance"],
+              "properties": {
+                "id": {"type": "string"},
+                "center": {"type": "number"},
+                "tolerance": {"type": "number", "exclusiveMinimum": 0},
+                "weight": {"type": "number", "minimum": 0}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

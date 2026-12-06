@@ -2427,9 +2427,34 @@ final class ConsumerExperienceTests: XCTestCase {
             measuredDecayDBPerSec: 120.0
         )
         let waterSpeech = LibraryVoiceRecitationFormatter.recitationText(for: waterMatch)
-        XCTAssertTrue(waterSpeech.contains("Library match: Water"))
-        XCTAssertTrue(waterSpeech.contains("Reference formula: H 2 O"))
+        XCTAssertTrue(waterSpeech.contains("Closest library match: Water"))
+        XCTAssertTrue(waterSpeech.contains("predominantly H 2 O"))
         XCTAssertTrue(waterSpeech.contains("Hear Musical Note"))
+
+        let distilledWaterMatch = ConsumerScanItem(
+            gateDecision: "LSL_MATCH",
+            status: .referenceMatch,
+            title: "Distilled Water",
+            formulaDisplay: "H₂O",
+            statusBadgeText: "LSL-1.0 Match",
+            confidencePercent: 95,
+            scientificNote: "Matched Distilled Water",
+            constituents: [],
+            tuneProfile: tune,
+            measuredPeakHz: 2_503.0,
+            measuredCentroidHz: 2_794.0,
+            measuredDecayDBPerSec: 120.0
+        )
+        let distilledSpeech = LibraryVoiceRecitationFormatter.recitationText(for: distilledWaterMatch)
+        XCTAssertTrue(distilledSpeech.contains("Stored molecular formula: H 2 O"))
+        XCTAssertEqual(
+            LibraryVoiceRecitationFormatter.formulaStatusBadge(for: distilledWaterMatch),
+            "Pure Compound Formula (Library Metadata)"
+        )
+        XCTAssertEqual(
+            LibraryVoiceRecitationFormatter.formulaStatusBadge(for: waterMatch),
+            "Mixture Description (Library Metadata)"
+        )
 
         // 4. Empty Cup match -> speaks dry container + Hear Musical Note option
         let emptyMatch = ConsumerScanItem(
@@ -2447,7 +2472,7 @@ final class ConsumerExperienceTests: XCTestCase {
             measuredDecayDBPerSec: 110.0
         )
         let emptySpeech = LibraryVoiceRecitationFormatter.recitationText(for: emptyMatch)
-        XCTAssertTrue(emptySpeech.contains("Empty cup"))
+        XCTAssertTrue(emptySpeech.contains("Empty Container"))
         XCTAssertTrue(emptySpeech.contains("Hear Musical Note"))
 
         // 5. Ambiguous overlap -> names both library candidates honestly and NEVER invents a chemical formula
@@ -2470,9 +2495,9 @@ final class ConsumerExperienceTests: XCTestCase {
         let ambiguousSpeech = LibraryVoiceRecitationFormatter.recitationText(for: ambiguousItem)
         XCTAssertTrue(ambiguousSpeech.contains("Ambiguous library match between Water and Cooking or Vegetable Oil"))
         XCTAssertTrue(ambiguousSpeech.contains("No single formula confirmed"))
-        XCTAssertFalse(ambiguousSpeech.contains("Reference formula:"))
+        XCTAssertFalse(ambiguousSpeech.contains("Stored molecular formula:"))
 
-        // 6. Unknown -> honest unknown status, NEVER invents a formula
+        // 6. Unknown -> honest unknown status, preserved in History without auto-naming
         let unknownItem = ConsumerScanItem(
             gateDecision: "LSL_UNKNOWN",
             status: .unmatchedSignature,
@@ -2489,7 +2514,110 @@ final class ConsumerExperienceTests: XCTestCase {
         )
         let unknownSpeech = LibraryVoiceRecitationFormatter.recitationText(for: unknownItem)
         XCTAssertTrue(unknownSpeech.contains("Material unknown"))
-        XCTAssertTrue(unknownSpeech.contains("Not matched in active library"))
-        XCTAssertFalse(unknownSpeech.contains("Reference formula:"))
+        XCTAssertTrue(unknownSpeech.contains("unlabeled observation"))
+        XCTAssertFalse(unknownSpeech.contains("Stored molecular formula:"))
+    }
+
+    func testV081_Build34_LiquidLibraryMVPMatcherParityAndSchemaRoundTrip() throws {
+        // 1. Decode bundled Assets/liquid_library.template.json directly
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let templateURL = repoRoot
+            .appendingPathComponent("Assets", isDirectory: true)
+            .appendingPathComponent("liquid_library.template.json")
+        let templateData = try Data(contentsOf: templateURL)
+        let templateLib = try JSONDecoder().decode(LiquidLibraryMVPFile.self, from: templateData)
+
+        XCTAssertEqual(templateLib.schemaVersion, "1.0")
+        XCTAssertEqual(templateLib.decision.acceptDistance, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(templateLib.decision.minimumMargin, 0.25, accuracy: 1e-9)
+        XCTAssertTrue(templateLib.entries.contains(where: { $0.entryID == "WATER_TAP_LOCAL" && $0.formulaStatus == .mixtureDescription }))
+        XCTAssertTrue(templateLib.entries.contains(where: { $0.entryID == "OIL_SOY_GREAT_VALUE" && $0.formulaStatus == .mixtureDescription }))
+        XCTAssertTrue(templateLib.entries.contains(where: { $0.entryID == "WATER_DISTILLED" && $0.formulaStatus == .pureCompound }))
+
+        // 2. Verify weighted RMS MATCH / AMBIGUOUS / UNKNOWN / INVALID parity with liquid_library_matcher.py
+        let trainedLib = LiquidLibraryMVPFile(
+            schemaVersion: "1.0",
+            libraryVersion: "LA-LIB-1.0-TEST",
+            decision: LiquidLibraryMVPDecisionConfig(acceptDistance: 1.0, minimumMargin: 0.25),
+            entries: [
+                LiquidLibraryMVPEntry(
+                    entryID: "EMPTY_CONTAINER",
+                    displayName: "Empty Container",
+                    formula: "Dry air-filled vessel; no liquid present",
+                    formulaStatus: .mixtureDescription,
+                    recitation: "Closest library match: Empty Container. Dry vessel baseline.",
+                    parameters: [
+                        LiquidLibraryMVPParameter(id: "dominant_peak_hz", center: 1_282.4, tolerance: 50.0),
+                        LiquidLibraryMVPParameter(id: "sub1_db", center: 7.59, tolerance: 0.80)
+                    ]
+                ),
+                LiquidLibraryMVPEntry(
+                    entryID: "WATER_TAP_LOCAL",
+                    displayName: "Tap Water",
+                    formula: "Predominantly H2O; dissolved constituents vary by source",
+                    formulaStatus: .mixtureDescription,
+                    recitation: "Closest library match: Tap Water.",
+                    parameters: [
+                        LiquidLibraryMVPParameter(id: "dominant_peak_hz", center: 2_503.0, tolerance: 50.0),
+                        LiquidLibraryMVPParameter(id: "sub1_db", center: 9.37, tolerance: 0.80)
+                    ]
+                ),
+                LiquidLibraryMVPEntry(
+                    entryID: "OIL_SOY_GREAT_VALUE",
+                    displayName: "Great Value Soybean Vegetable Oil",
+                    formula: "Mixture of triglycerides; not a single chemical formula",
+                    formulaStatus: .mixtureDescription,
+                    recitation: "Closest library match: Great Value Soybean Vegetable Oil.",
+                    parameters: [
+                        LiquidLibraryMVPParameter(id: "dominant_peak_hz", center: 2_504.0, tolerance: 50.0),
+                        LiquidLibraryMVPParameter(id: "sub1_db", center: 9.75, tolerance: 0.80)
+                    ]
+                )
+            ]
+        )
+
+        XCTAssertEqual(LiquidLibraryMVPMatcher.identify(features: [:], library: trainedLib).outcome, .invalid)
+
+        let emptyRes = LiquidLibraryMVPMatcher.identify(
+            features: ["dominant_peak_hz": 1_285.0, "sub1_db": 7.62],
+            library: trainedLib
+        )
+        XCTAssertEqual(emptyRes.outcome, .match)
+        XCTAssertEqual(emptyRes.entryID, "EMPTY_CONTAINER")
+        XCTAssertLessThan(emptyRes.distance ?? 99.0, 0.1)
+
+        let ambigRes = LiquidLibraryMVPMatcher.identify(
+            features: ["dominant_peak_hz": 2_503.5, "sub1_db": 9.55],
+            library: trainedLib
+        )
+        XCTAssertEqual(ambigRes.outcome, .ambiguous)
+
+        let unknownRes = LiquidLibraryMVPMatcher.identify(
+            features: ["dominant_peak_hz": 3_800.0, "sub1_db": 1.50],
+            library: trainedLib
+        )
+        XCTAssertEqual(unknownRes.outcome, .unknown)
+
+        // 3. Build & export LA-LIB-1.0 JSON directly from trained CalibratedAcousticPrototypes
+        let classifier = OnDeviceAcousticClassifier()
+        let waterFeats = classifier.extractFeatures(samples: Self.makeWaterResonanceSamples(), inverseFilter: nil)
+        let saltFeats = classifier.extractFeatures(samples: Self.makeSaltWaterResonanceSamples(), inverseFilter: nil)
+        let protos = [
+            CalibratedAcousticPrototype(targetID: "H2O_DIST", features: waterFeats),
+            CalibratedAcousticPrototype(targetID: "NACL_AQ", features: saltFeats)
+        ]
+        let exportedJSON = try XCTUnwrap(LiquidLibraryMVPMatcher.exportLibraryJSON(from: protos))
+        let roundTripped = try JSONDecoder().decode(LiquidLibraryMVPFile.self, from: Data(exportedJSON.utf8))
+        XCTAssertEqual(roundTripped.schemaVersion, "1.0")
+        XCTAssertEqual(roundTripped.entries.count, 2)
+
+        let liveWaterResult = LiquidLibraryMVPMatcher.identify(
+            features: LiquidLibraryMVPMatcher.featureDictionary(from: waterFeats),
+            library: roundTripped
+        )
+        XCTAssertEqual(liveWaterResult.outcome, .match)
+        XCTAssertEqual(liveWaterResult.entryID, "H2O_DIST")
     }
 }

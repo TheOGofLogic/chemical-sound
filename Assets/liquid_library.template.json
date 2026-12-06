@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "library_version": "LA-LIB-1.0-DRAFT",
+  "decision": {
+    "accept_distance": 1.0,
+    "minimum_margin": 0.25
+  },
+  "entries": [
+    {
+      "entry_id": "EMPTY_CONTAINER",
+      "display_name": "Empty Container",
+      "formula": "Dry air-filled vessel; no liquid present",
+      "formula_status": "MIXTURE_DESCRIPTION",
+      "recitation": "Closest library match: Empty Container. Dry vessel baseline with no liquid detected.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "WATER_TAP_LOCAL",
+      "display_name": "Tap Water",
+      "formula": "Predominantly H2O; dissolved constituents vary by source",
+      "formula_status": "MIXTURE_DESCRIPTION",
+      "recitation": "Closest library match: Tap Water. Library description: predominantly H2O with source-dependent dissolved constituents.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "OIL_SOY_GREAT_VALUE",
+      "display_name": "Great Value Soybean Vegetable Oil",
+      "formula": "Mixture of triglycerides; not a single chemical formula",
+      "formula_status": "MIXTURE_DESCRIPTION",
+      "recitation": "Closest library match: Great Value Soybean Vegetable Oil. Library description: a mixture of soybean-oil triglycerides.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "WATER_DISTILLED",
+      "display_name": "Distilled Water",
+      "formula": "H2O",
+      "formula_status": "PURE_COMPOUND",
+      "recitation": "Closest library match: Distilled Water. Stored molecular formula: H2O.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "ETHANOL_PURE",
+      "display_name": "Ethanol",
+      "formula": "C2H6O",
+      "formula_status": "PURE_COMPOUND",
+      "recitation": "Closest library match: Ethanol. Stored molecular formula: C2H6O.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "ACETIC_ACID_PURE",
+      "display_name": "Acetic Acid",
+      "formula": "C2H4O2",
+      "formula_status": "PURE_COMPOUND",
+      "recitation": "Closest library match: Acetic Acid. Stored molecular formula: C2H4O2.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    },
+    {
+      "entry_id": "HYDROGEN_PEROXIDE_PURE",
+      "display_name": "Hydrogen Peroxide",
+      "formula": "H2O2",
+      "formula_status": "PURE_COMPOUND",
+      "recitation": "Closest library match: Hydrogen Peroxide. Stored molecular formula: H2O2.",
+      "parameters": [
+        {"id": "modal_f1_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "centroid_hz", "center": 0.0, "tolerance": 1.0, "weight": 1.0},
+        {"id": "sub0_db", "center": 0.0, "tolerance": 1.0, "weight": 1.0}
+      ]
+    }
+  ]
+}

@@ -877,7 +877,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.0") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "33") • Voice Formula & Musical Note)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.1") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "34") • LA-LIB-1.0 Matcher & Voice)"
                     )
                 }
             }

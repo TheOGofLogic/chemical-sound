@@ -142,18 +142,24 @@ public enum LibraryVoiceRecitationFormatter {
         let note = SignalMusicalNote.from(item: item)
         switch item.status {
         case .referenceMatch:
+            if let meta = LiquidLibraryMVPMatcher.metadata(for: item) {
+                return "\(meta.recitation) Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+            }
             let spokenName = cleanDisplayName(item.title)
             let spokenFormula = spokenChemicalFormula(from: item.formulaDisplay)
             let ignoredPlaceholders: Set<String> = [
                 "", "library reference", "unknown", "ambiguous", "invalid", "empty_vessel"
             ]
             if !ignoredPlaceholders.contains(spokenFormula.lowercased()) {
-                return "Library match: \(spokenName). Reference formula: \(spokenFormula). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+                return "Closest library match: \(spokenName). Library description: \(spokenFormula). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
             }
-            return "Library match: \(spokenName). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+            return "Closest library match: \(spokenName). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
 
         case .emptyContainer:
-            return "Library match: Empty cup. Dry container, no liquid detected. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+            let emptyMeta = LiquidLibraryMVPMatcher.metadata(
+                forTargetID: CalibratedAcousticPrototype.emptyContainerTargetID
+            )
+            return "\(emptyMeta.recitation) Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
 
         case .nonLiquidMaterial:
             return "Non-liquid surface detected."
@@ -185,12 +191,31 @@ public enum LibraryVoiceRecitationFormatter {
             case .rejectedSignalQuality:
                 return "Scan unclear. Please hold steady and try again."
             case .emptyContainer:
-                return "Library match: Empty cup. Dry container, no liquid detected. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+                let emptyMeta = LiquidLibraryMVPMatcher.metadata(
+                    forTargetID: CalibratedAcousticPrototype.emptyContainerTargetID
+                )
+                return "\(emptyMeta.recitation) Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
             case .nonstandardSurfaceResponse:
                 return "Non-liquid surface detected."
             case .calibratedClassCandidate, .noValidatedMatch, .none:
-                return "Material unknown. Not matched in active library. Pair this scan into your library to teach it, or tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+                return "Material unknown. Preserved in History as an unlabeled observation. Pair this scan into your library to teach it, or tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
             }
+        }
+    }
+
+    /// Distinguishes stored pure-compound molecular formulas from mixture composition descriptions.
+    public static func formulaStatusBadge(for item: ConsumerScanItem) -> String? {
+        guard let meta = LiquidLibraryMVPMatcher.metadata(for: item) else { return nil }
+        if item.status == .emptyContainer {
+            return "Dry Vessel Baseline"
+        }
+        switch meta.formulaStatus {
+        case .pureCompound:
+            return "Pure Compound Formula (Library Metadata)"
+        case .mixtureDescription:
+            return "Mixture Description (Library Metadata)"
+        case .formulationUnknown:
+            return "Library Reference Metadata"
         }
     }
 
@@ -198,19 +223,22 @@ public enum LibraryVoiceRecitationFormatter {
     public static func recitationCardCaption(for item: ConsumerScanItem) -> String {
         switch item.status {
         case .referenceMatch:
+            if let meta = LiquidLibraryMVPMatcher.metadata(for: item) {
+                return "\(meta.displayName) — \(meta.formula)"
+            }
             let spokenFormula = spokenChemicalFormula(from: item.formulaDisplay)
             return spokenFormula.isEmpty
-                ? "Library Match: \(item.title)"
-                : "Library Match: \(item.title) • Spoken Formula: \(spokenFormula)"
+                ? "Closest Library Match: \(item.title)"
+                : "Closest Library Match: \(item.title) • \(spokenFormula)"
         case .emptyContainer:
-            return "Library Match: Empty Cup (Dry Container)"
+            return "Empty Container — Dry vessel baseline (no liquid present)"
         case .unmatchedSignature:
             let isAmbiguous = (item.gateDecision == "LSL_AMBIGUOUS")
                 || item.title.localizedCaseInsensitiveContains("ambiguous")
             if isAmbiguous, let first = item.topCandidateName, let second = item.runnerUpTitle {
                 return "Ambiguous Library Overlap: \(first) vs. \(second)"
             }
-            return "Not Matched in Active Library — Pair Scan to Teach"
+            return "Unknown — Saved as unlabeled observation in History (pair to name)"
         case .nonLiquidMaterial:
             return "Non-Liquid Surface"
         case .unclearScan:
