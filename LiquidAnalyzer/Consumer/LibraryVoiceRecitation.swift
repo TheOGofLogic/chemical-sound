@@ -161,33 +161,26 @@ public enum LibraryVoiceRecitationFormatter {
             return "Non-liquid surface detected."
 
         case .unclearScan:
-            return "Scan unclear. Please hold steady and try again."
+            return "Invalid measurement. Please run a new scan."
 
         case .unmatchedSignature:
             let isAmbiguous = (item.gateDecision == "LSL_AMBIGUOUS")
                 || item.title.localizedCaseInsensitiveContains("ambiguous")
             if isAmbiguous {
-                if let first = item.topCandidateName?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !first.isEmpty,
-                   let second = item.runnerUpTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !second.isEmpty,
-                   first.caseInsensitiveCompare(second) != .orderedSame {
-                    return "Material unknown. Signal overlaps between \(cleanDisplayName(first)) and \(cleanDisplayName(second)) in your library."
-                }
-                return "Material unknown. Signal overlaps multiple entries in your library."
+                return "Ambiguous result. No validated library composition is available."
             }
 
             switch item.modeAScreeningState {
             case .rejectedBaselineMismatch:
                 return "Container shifted. Please recalibrate empty cup."
             case .rejectedSignalQuality:
-                return "Scan unclear. Please hold steady and try again."
+                return "Invalid measurement. Please run a new scan."
             case .emptyContainer:
                 return "Empty cup. Dry container, no liquid detected."
             case .nonstandardSurfaceResponse:
                 return "Non-liquid surface detected."
             case .liquidLoaded, .bubbleScatterDetected, .calibratedClassCandidate, .noValidatedMatch, .none:
-                return "Material unknown."
+                return "Material unknown. No validated library composition is available."
             }
         }
     }
@@ -224,10 +217,10 @@ public enum LibraryVoiceRecitationFormatter {
         case .unmatchedSignature:
             let isAmbiguous = (item.gateDecision == "LSL_AMBIGUOUS")
                 || item.title.localizedCaseInsensitiveContains("ambiguous")
-            if isAmbiguous, let first = item.topCandidateName, let second = item.runnerUpTitle {
-                return "Material Unknown — Overlaps \(first) and \(second) (No composition claimed)"
+            if isAmbiguous {
+                return "Ambiguous Result — No validated chemical composition available (candidates in Technical Details)"
             }
-            return "Material Unknown — Not matched in active library (No composition or musical note)"
+            return "Material Unknown — No validated library composition available"
         case .nonLiquidMaterial:
             return "Non-Liquid Surface"
         case .unclearScan:

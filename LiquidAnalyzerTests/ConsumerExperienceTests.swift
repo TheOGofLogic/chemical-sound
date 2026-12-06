@@ -2475,7 +2475,7 @@ final class ConsumerExperienceTests: XCTestCase {
         XCTAssertEqual(emptySpeech, "Empty cup. Dry container, no liquid detected.")
         XCTAssertFalse(emptySpeech.contains("Hear Musical Note"))
 
-        // 5. Ambiguous overlap -> Material unknown + names overlapping candidates, NO formula, NO musical note
+        // 5. Ambiguous overlap -> Ambiguous result, NO formula, NO candidate names spoken as identity, NO musical note
         let ambiguousItem = ConsumerScanItem(
             gateDecision: "LSL_AMBIGUOUS",
             status: .unmatchedSignature,
@@ -2493,12 +2493,11 @@ final class ConsumerExperienceTests: XCTestCase {
             runnerUpTitle: "Cooking / Vegetable Oil"
         )
         let ambiguousSpeech = LibraryVoiceRecitationFormatter.recitationText(for: ambiguousItem)
-        XCTAssertTrue(ambiguousSpeech.contains("Material unknown"))
-        XCTAssertTrue(ambiguousSpeech.contains("Water and Cooking or Vegetable Oil"))
+        XCTAssertEqual(ambiguousSpeech, "Ambiguous result. No validated library composition is available.")
         XCTAssertFalse(ambiguousSpeech.contains("Stored molecular formula:"))
         XCTAssertFalse(ambiguousSpeech.contains("Hear Musical Note"))
 
-        // 6. Unknown -> ONLY "Material unknown." (no formula, no acoustic composition, no musical note)
+        // 6. Unknown -> "Material unknown. No validated library composition is available." (no formula, no musical note)
         let unknownItem = ConsumerScanItem(
             gateDecision: "LSL_UNKNOWN",
             status: .unmatchedSignature,
@@ -2514,7 +2513,7 @@ final class ConsumerExperienceTests: XCTestCase {
             measuredDecayDBPerSec: 100.0
         )
         let unknownSpeech = LibraryVoiceRecitationFormatter.recitationText(for: unknownItem)
-        XCTAssertEqual(unknownSpeech, "Material unknown.")
+        XCTAssertEqual(unknownSpeech, "Material unknown. No validated library composition is available.")
         XCTAssertFalse(unknownSpeech.contains("Hear Musical Note"))
         XCTAssertFalse(unknownSpeech.contains("Stored molecular formula:"))
     }
@@ -2633,5 +2632,62 @@ final class ConsumerExperienceTests: XCTestCase {
         XCTAssertTrue(physLib.substances.contains(where: { $0.substanceID == "WATER_DISTILLED" && $0.formulaStatus == .pureCompound }))
         XCTAssertTrue(physLib.substances.contains(where: { $0.substanceID == "OIL_SOY_GREAT_VALUE" && $0.formulaStatus == .mixtureDescription }))
         XCTAssertTrue(templateLib.entries.allSatisfy { $0.provenance == .researchOnly })
+    }
+
+    func testV084_Build37_SaveUnknownToLibraryMakesNextScanKnownWithoutLoweringThresholds() throws {
+        // End-to-end verification of the 8-link learning/recognition integration chain:
+        // Unknown scan -> persisted into CalibratedPrototypeStore -> active index refreshed -> next scan returns LSL_MATCH
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LA_V084_ChainTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = CalibratedPrototypeStore(fileURL: tempDir.appendingPathComponent("protos.json"))
+        let classifier = OnDeviceAcousticClassifier()
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+
+        // 1. Before storing in library, scanning Water under strict LSL-1.0 returns LSL_UNKNOWN (no composition, no musical note)
+        let waterSamples = Self.makeWaterResonanceSamples()
+        let firstScan = classifier.classifySamples(
+            samples: waterSamples,
+            inverseFilter: nil,
+            geometryCondition: geom,
+            calibratedPrototypes: store.loadAll(),
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(firstScan.gateDecision, "LSL_UNKNOWN")
+        XCTAssertEqual(firstScan.status, .unmatchedSignature)
+        XCTAssertEqual(
+            LibraryVoiceRecitationFormatter.recitationText(for: firstScan),
+            "Material unknown. No validated library composition is available."
+        )
+
+        // 2. User labels & persists the scan into the library (replacing any stale baseline for this geometry)
+        let agg = try XCTUnwrap(BatchSteadyStateFeatureAggregator.aggregate(items: [firstScan], targetID: "H2O_DIST"))
+        let savedProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: agg.features,
+            geometryCondition: geom,
+            sourceBatchRunID: "TRAIN_WATER_01",
+            steadyStateSweepCount: agg.steadyStateSweepCount,
+            featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs
+        )
+        try store.upsertBaselineVerified(savedProto)
+        let activeProtos = store.loadAll()
+        XCTAssertEqual(activeProtos.count, 1)
+
+        // 3. Redoing the test against the refreshed active index under the EXACT same frozen thresholds now returns LSL_MATCH
+        let secondScan = classifier.classifySamples(
+            samples: waterSamples,
+            inverseFilter: nil,
+            geometryCondition: geom,
+            calibratedPrototypes: activeProtos,
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(secondScan.gateDecision, "LSL_MATCH")
+        XCTAssertEqual(secondScan.status, .referenceMatch)
+        let matchedSpeech = LibraryVoiceRecitationFormatter.recitationText(for: secondScan)
+        XCTAssertTrue(matchedSpeech.contains("Closest library match:"))
+        XCTAssertTrue(matchedSpeech.contains("Hear Musical Note"))
     }
 }

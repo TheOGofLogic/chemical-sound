@@ -1169,7 +1169,7 @@ public struct ConsumerScanFlowView: View {
                         )
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Chemical Profile Unavailable — Scan Inconclusive")
+                        Text(item.status == .emptyContainer ? "Dry Vessel Baseline" : "Measured Acoustic Signature")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.24))
                         Text(inconclusiveCompositionSubtitle(for: item))
@@ -1275,9 +1275,35 @@ public struct ConsumerScanFlowView: View {
                         .background(resultBannerGradient(for: item.status))
 
                         VStack(spacing: 14) {
+                            let isAmbiguousResult = (item.gateDecision == "LSL_AMBIGUOUS")
+                                || item.title.localizedCaseInsensitiveContains("ambiguous")
+                            let headlineTitle: String = {
+                                switch item.status {
+                                case .referenceMatch, .emptyContainer, .nonLiquidMaterial:
+                                    return item.title
+                                case .unclearScan:
+                                    return "Invalid Measurement"
+                                case .unmatchedSignature:
+                                    return isAmbiguousResult ? "Ambiguous Result" : "Material Unknown"
+                                }
+                            }()
+                            let headlineSubtitle: String = {
+                                switch item.status {
+                                case .referenceMatch:
+                                    return item.formulaDisplay
+                                case .emptyContainer:
+                                    return "Dry vessel baseline • No liquid detected"
+                                case .nonLiquidMaterial:
+                                    return "No liquid container detected"
+                                case .unclearScan:
+                                    return "Please run a new scan"
+                                case .unmatchedSignature:
+                                    return "No validated chemical composition available"
+                                }
+                            }()
                             VStack(spacing: 4) {
                                 HStack(spacing: 8) {
-                                    Text(item.title)
+                                    Text(headlineTitle)
                                         .font(.system(size: 28, weight: .bold, design: .rounded))
                                         .foregroundStyle(Color(red: 0.06, green: 0.10, blue: 0.18))
                                         .multilineTextAlignment(.center)
@@ -1296,14 +1322,19 @@ public struct ConsumerScanFlowView: View {
                                             .contentShape(Circle())
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel("Speak Library Name and Formula")
+                                    .accessibilityLabel("Speak Library Result")
                                 }
 
-                                Text(item.formulaDisplay)
+                                Text(headlineSubtitle)
                                     .font(.title3.weight(.semibold))
                                     .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.45))
+                                    .multilineTextAlignment(.center)
 
-                                Text(item.statusBadgeText)
+                                Text(
+                                    isAmbiguousResult
+                                        ? "Ambiguous • Candidates in Technical Details"
+                                        : (item.status == .unmatchedSignature ? "Material Unknown • Not in Active Library" : item.statusBadgeText)
+                                )
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(
                                         item.status == .referenceMatch
@@ -1404,35 +1435,36 @@ public struct ConsumerScanFlowView: View {
                                         .buttonStyle(.plain)
                                     }
 
-                                    if let features = item.measuredFeatures,
-                                       let mvpLib = LiquidLibraryMVPMatcher.buildLibrary(
-                                           from: coordinator.calibratedPrototypes,
-                                           geometryCondition: item.geometryCondition
-                                       ) {
-                                        let mvpResult = LiquidLibraryMVPMatcher.identify(
-                                            features: LiquidLibraryMVPMatcher.featureDictionary(from: features),
-                                            library: mvpLib
-                                        )
-                                        HStack(spacing: 6) {
-                                            Text("LA-LIB-1.0:")
-                                                .font(.caption2.weight(.bold).monospaced())
-                                                .foregroundStyle(Color(red: 0.24, green: 0.30, blue: 0.42))
-                                            Text(mvpResult.outcome.rawValue)
-                                                .font(.caption2.weight(.bold).monospaced())
-                                                .foregroundStyle(
-                                                    mvpResult.outcome == .match
-                                                        ? LiquidAnalyzerPalette.resultGreenStart
-                                                        : LiquidAnalyzerPalette.compositionOrange
-                                                )
-                                            if let best = mvpResult.bestCandidate, best.distance.isFinite {
-                                                Text(String(format: "• %@ (d=%.2f)", best.displayName, best.distance))
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundStyle(Color(red: 0.36, green: 0.42, blue: 0.52))
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
+                                if let features = item.measuredFeatures,
+                                   item.status == .referenceMatch,
+                                   let mvpLib = LiquidLibraryMVPMatcher.buildLibrary(
+                                       from: coordinator.calibratedPrototypes,
+                                       geometryCondition: item.geometryCondition
+                                   ) {
+                                    let mvpResult = LiquidLibraryMVPMatcher.identify(
+                                        features: LiquidLibraryMVPMatcher.featureDictionary(from: features),
+                                        library: mvpLib
+                                    )
+                                    HStack(spacing: 6) {
+                                        Text("LA-LIB-1.0:")
+                                            .font(.caption2.weight(.bold).monospaced())
+                                            .foregroundStyle(Color(red: 0.24, green: 0.30, blue: 0.42))
+                                        Text(mvpResult.outcome.rawValue)
+                                            .font(.caption2.weight(.bold).monospaced())
+                                            .foregroundStyle(
+                                                mvpResult.outcome == .match
+                                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                                    : LiquidAnalyzerPalette.compositionOrange
+                                            )
+                                        if let best = mvpResult.bestCandidate, best.distance.isFinite {
+                                            Text(String(format: "• %@ (d=%.2f)", best.displayName, best.distance))
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(Color(red: 0.36, green: 0.42, blue: 0.52))
+                                                .lineLimit(1)
                                         }
+                                        Spacer()
                                     }
+                                }
 
                                     HStack {
                                         Toggle(isOn: $coordinator.voiceAnnouncementsEnabled) {
@@ -1766,10 +1798,17 @@ public struct ConsumerScanFlowView: View {
                     r1Row("Hold / Reject Why", reason)
                 }
                 if let top = item.topCandidateName, let td = item.topCandidateDistance {
-                    r1Row("Top Candidate", String(format: "%@ (d=%.3f)", top, td))
+                    if item.status == .referenceMatch {
+                        r1Row("Matched Candidate", String(format: "%@ (d=%.3f)", top, td))
+                    } else {
+                        r1Row("Nearest Rejected Candidate", String(format: "%@ (Distance %.3f; boundary 1.950)", top, td))
+                    }
                 }
                 if let sec = item.runnerUpTitle, let sd = item.secondCandidateDistance {
-                    r1Row("Second Candidate", String(format: "%@ (d=%.3f)", sec, sd))
+                    r1Row(
+                        item.status == .referenceMatch ? "Second Candidate" : "Second Rejected Candidate",
+                        String(format: "%@ (d=%.3f)", sec, sd)
+                    )
                 }
                 if let margin = item.winningMargin {
                     r1Row("Winning Margin", String(format: "+%.3f", margin))

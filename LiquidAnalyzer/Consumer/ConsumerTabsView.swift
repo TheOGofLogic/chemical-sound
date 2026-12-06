@@ -323,33 +323,75 @@ public struct ConsumerHistoryView: View {
                                         }
 
                                         VStack(alignment: .leading, spacing: 3) {
+                                            let isValidatedMatch = (item.status == .referenceMatch)
+                                            let isEmptyMatch = (item.status == .emptyContainer)
+                                            let isAmbiguous = (item.gateDecision == "LSL_AMBIGUOUS")
+                                                || item.title.localizedCaseInsensitiveContains("ambiguous")
+                                            let displayTitle: String = {
+                                                if isValidatedMatch || isEmptyMatch { return item.title }
+                                                if item.status == .unclearScan { return "Invalid Measurement" }
+                                                if isAmbiguous { return "Ambiguous Result" }
+                                                return "Material Unknown"
+                                            }()
+
                                             HStack(spacing: 6) {
                                                 if let seq = item.scanSequenceNumber {
                                                     Text("#\(seq)")
                                                         .font(.caption.weight(.bold).monospaced())
                                                         .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
                                                 }
-                                                Text(item.title)
+                                                Text(displayTitle)
                                                     .font(.headline)
                                                     .foregroundStyle(.primary)
                                             }
-                                            Text(
-                                                String(
-                                                    format: "%.1f Hz pk • %.0f Hz cent%@ • %@",
-                                                    item.measuredPeakHz,
-                                                    item.measuredCentroidHz,
-                                                    item.topCandidateName.map { " • #1 \($0)" } ?? "",
-                                                    item.scannedAt.formatted(date: .omitted, time: .standard)
-                                                )
-                                            )
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
 
-                                            if let reason = item.rejectionReason, !reason.isEmpty {
-                                                Text(reason)
-                                                    .font(.system(size: 9.5, design: .monospaced))
+                                            if isValidatedMatch {
+                                                Text(
+                                                    String(
+                                                        format: "%@ • %.1f Hz pk • %.0f Hz cent • %@",
+                                                        item.formulaDisplay,
+                                                        item.measuredPeakHz,
+                                                        item.measuredCentroidHz,
+                                                        item.scannedAt.formatted(date: .omitted, time: .standard)
+                                                    )
+                                                )
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                            } else if isEmptyMatch {
+                                                Text(
+                                                    String(
+                                                        format: "Dry vessel baseline • %.1f Hz pk • %.0f Hz cent • %@",
+                                                        item.measuredPeakHz,
+                                                        item.measuredCentroidHz,
+                                                        item.scannedAt.formatted(date: .omitted, time: .standard)
+                                                    )
+                                                )
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                            } else if item.status == .unclearScan {
+                                                Text("Please run a new scan • \(item.scannedAt.formatted(date: .omitted, time: .standard))")
+                                                    .font(.caption2.monospaced())
                                                     .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
+                                            } else {
+                                                Text(isAmbiguous ? "No validated chemical composition" : "No validated library match")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                                                Text(
+                                                    String(
+                                                        format: "%.1f Hz pk • %.0f Hz cent • %@",
+                                                        item.measuredPeakHz,
+                                                        item.measuredCentroidHz,
+                                                        item.scannedAt.formatted(date: .omitted, time: .standard)
+                                                    )
+                                                )
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                                if item.topCandidateName != nil {
+                                                    Text("Technical details: nearest rejected candidate available")
+                                                        .font(.system(size: 9.5, design: .monospaced))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
                                             }
                                         }
 
@@ -879,7 +921,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.3") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "36") • Known-Only Voice & Library Reset)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.4") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "37") • Outcome-First Recognition)"
                     )
                 }
             }
