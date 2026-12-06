@@ -1,1 +1,1 @@
-16a0de22f682004ba15e159fe9059a13bc63299174c33d9988db76945f3e6332  release/google-play/LiquidAnalyzer-v0.6.0-vc9-signed.aab
+f8d6fe692796e547261d0a5bc976305e1ce4218ac9ef40513c450e3e84ddef06  release/google-play/LiquidAnalyzer-v0.6.0-vc9-signed.aab
