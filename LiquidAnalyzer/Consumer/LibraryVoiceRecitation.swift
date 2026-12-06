@@ -139,11 +139,10 @@ public enum LibraryVoiceRecitationFormatter {
             return "Plain water saved. Ready for your test liquid."
         }
 
-        let note = SignalMusicalNote.from(item: item)
         switch item.status {
         case .referenceMatch:
             if let meta = LiquidLibraryMVPMatcher.metadata(for: item) {
-                return "\(meta.recitation) Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+                return "\(meta.recitation) Tap Hear Musical Note if you would like to hear its musical note."
             }
             let spokenName = cleanDisplayName(item.title)
             let spokenFormula = spokenChemicalFormula(from: item.formulaDisplay)
@@ -151,15 +150,12 @@ public enum LibraryVoiceRecitationFormatter {
                 "", "library reference", "unknown", "ambiguous", "invalid", "empty_vessel"
             ]
             if !ignoredPlaceholders.contains(spokenFormula.lowercased()) {
-                return "Closest library match: \(spokenName). Library description: \(spokenFormula). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+                return "Closest library match: \(spokenName). Library description: \(spokenFormula). Tap Hear Musical Note if you would like to hear its musical note."
             }
-            return "Closest library match: \(spokenName). Tap Hear Musical Note to play its \(note.spokenNoteName) tone."
+            return "Closest library match: \(spokenName). Tap Hear Musical Note if you would like to hear its musical note."
 
         case .emptyContainer:
-            let emptyMeta = LiquidLibraryMVPMatcher.metadata(
-                forTargetID: CalibratedAcousticPrototype.emptyContainerTargetID
-            )
-            return "\(emptyMeta.recitation) Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+            return "Empty cup. Dry container, no liquid detected."
 
         case .nonLiquidMaterial:
             return "Non-liquid surface detected."
@@ -176,29 +172,22 @@ public enum LibraryVoiceRecitationFormatter {
                    let second = item.runnerUpTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !second.isEmpty,
                    first.caseInsensitiveCompare(second) != .orderedSame {
-                    return "Ambiguous library match between \(cleanDisplayName(first)) and \(cleanDisplayName(second)). No single formula confirmed. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+                    return "Material unknown. Signal overlaps between \(cleanDisplayName(first)) and \(cleanDisplayName(second)) in your library."
                 }
-                return "Ambiguous library match across multiple entries. No single formula confirmed. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+                return "Material unknown. Signal overlaps multiple entries in your library."
             }
 
             switch item.modeAScreeningState {
-            case .liquidLoaded:
-                return "Liquid detected, not matched in active library. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
-            case .bubbleScatterDetected:
-                return "Carbonated liquid detected, not matched in active library. Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
             case .rejectedBaselineMismatch:
                 return "Container shifted. Please recalibrate empty cup."
             case .rejectedSignalQuality:
                 return "Scan unclear. Please hold steady and try again."
             case .emptyContainer:
-                let emptyMeta = LiquidLibraryMVPMatcher.metadata(
-                    forTargetID: CalibratedAcousticPrototype.emptyContainerTargetID
-                )
-                return "\(emptyMeta.recitation) Tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+                return "Empty cup. Dry container, no liquid detected."
             case .nonstandardSurfaceResponse:
                 return "Non-liquid surface detected."
-            case .calibratedClassCandidate, .noValidatedMatch, .none:
-                return "Material unknown. Preserved in History as an unlabeled observation. Pair this scan into your library to teach it, or tap Hear Musical Note to hear its \(note.spokenNoteName) tone."
+            case .liquidLoaded, .bubbleScatterDetected, .calibratedClassCandidate, .noValidatedMatch, .none:
+                return "Material unknown."
             }
         }
     }
@@ -236,9 +225,9 @@ public enum LibraryVoiceRecitationFormatter {
             let isAmbiguous = (item.gateDecision == "LSL_AMBIGUOUS")
                 || item.title.localizedCaseInsensitiveContains("ambiguous")
             if isAmbiguous, let first = item.topCandidateName, let second = item.runnerUpTitle {
-                return "Ambiguous Library Overlap: \(first) vs. \(second)"
+                return "Material Unknown — Overlaps \(first) and \(second) (No composition claimed)"
             }
-            return "Unknown — Saved as unlabeled observation in History (pair to name)"
+            return "Material Unknown — Not matched in active library (No composition or musical note)"
         case .nonLiquidMaterial:
             return "Non-Liquid Surface"
         case .unclearScan:

@@ -2086,7 +2086,7 @@ public enum LSLPlacementPairingEngine {
     /// Exports all 20 preserved scans + derived metadata in the canonical 20-scan CSV schema.
     public static func exportCSVText(
         report: LSLPlacementPairReport,
-        appVersion: String = "0.8.2",
+        appVersion: String = "0.8.3",
         buildNumber: String = "32"
     ) -> String {
         let params = LSLSignatureLibraryEvaluator.localVesselFeatureNames

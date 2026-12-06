@@ -301,7 +301,7 @@ public enum LiquidLibraryMVPMatcher {
                 formulaStatus: .mixtureDescription,
                 recitation: "Closest library match: \(key == "WATER_TAP_LOCAL" ? "Tap Water" : "Water"). Library description: predominantly H 2 O with source-dependent dissolved constituents."
             )
-        case "OIL_VEG", "OIL_SOY_GREAT_VALUE":
+        case "OIL_VEG", "OIL_VEG_SOY", "OIL_SOY_GREAT_VALUE":
             let name = key == "OIL_SOY_GREAT_VALUE" ? "Great Value Soybean Vegetable Oil" : "Cooking or Vegetable Oil"
             return LiquidLibraryRecitationMetadata(
                 entryID: key,
@@ -310,17 +310,17 @@ public enum LiquidLibraryMVPMatcher {
                 formulaStatus: .mixtureDescription,
                 recitation: "Closest library match: \(name). Library description: a mixture of plant triglycerides."
             )
-        case "NACL_AQ":
+        case "NACL_AQ", "NACL_AQ_BRINE_MED":
             return LiquidLibraryRecitationMetadata(
-                entryID: "NACL_AQ",
+                entryID: key,
                 displayName: "Salt Water",
                 formula: "Aqueous mixture of water (H₂O) and dissolved sodium chloride (NaCl)",
                 formulaStatus: .mixtureDescription,
                 recitation: "Closest library match: Salt Water. Library description: water with dissolved sodium chloride."
             )
-        case "VIN_WHITE":
+        case "VIN_WHITE", "VIN_WHITE_5PCT":
             return LiquidLibraryRecitationMetadata(
-                entryID: "VIN_WHITE",
+                entryID: key,
                 displayName: "Vinegar",
                 formula: "Aqueous mixture of water (H₂O) and dilute acetic acid (C₂H₄O₂)",
                 formulaStatus: .mixtureDescription,
@@ -334,9 +334,9 @@ public enum LiquidLibraryMVPMatcher {
                 formulaStatus: .mixtureDescription,
                 recitation: "Closest library match: Hydrogen Peroxide Solution. Library description: water with dilute hydrogen peroxide."
             )
-        case "MILK_DAIRY":
+        case "MILK_DAIRY", "MILK_WHOLE":
             return LiquidLibraryRecitationMetadata(
-                entryID: "MILK_DAIRY",
+                entryID: key,
                 displayName: "Milk",
                 formula: "Aqueous emulsion of water, lactose, milk proteins, and lipids",
                 formulaStatus: .mixtureDescription,
@@ -390,9 +390,9 @@ public enum LiquidLibraryMVPMatcher {
                 formulaStatus: .mixtureDescription,
                 recitation: "Closest library match: Cola. Library description: carbonated water with sugars, caramel, and food acids."
             )
-        case "ETHANOL_PURE":
+        case "ETHANOL_PURE", "ETOH_PURE":
             return LiquidLibraryRecitationMetadata(
-                entryID: "ETHANOL_PURE",
+                entryID: key,
                 displayName: "Ethanol",
                 formula: "C₂H₆O",
                 formulaStatus: .pureCompound,

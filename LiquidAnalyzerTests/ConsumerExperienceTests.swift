@@ -2456,7 +2456,7 @@ final class ConsumerExperienceTests: XCTestCase {
             "Mixture Description (Library Metadata)"
         )
 
-        // 4. Empty Cup match -> speaks dry container + Hear Musical Note option
+        // 4. Empty Cup match -> speaks dry container cleanly (no fake liquid composition or musical note)
         let emptyMatch = ConsumerScanItem(
             gateDecision: "LSL_EMPTY_CONTAINER",
             status: .emptyContainer,
@@ -2472,10 +2472,10 @@ final class ConsumerExperienceTests: XCTestCase {
             measuredDecayDBPerSec: 110.0
         )
         let emptySpeech = LibraryVoiceRecitationFormatter.recitationText(for: emptyMatch)
-        XCTAssertTrue(emptySpeech.contains("Empty Container"))
-        XCTAssertTrue(emptySpeech.contains("Hear Musical Note"))
+        XCTAssertEqual(emptySpeech, "Empty cup. Dry container, no liquid detected.")
+        XCTAssertFalse(emptySpeech.contains("Hear Musical Note"))
 
-        // 5. Ambiguous overlap -> names both library candidates honestly and NEVER invents a chemical formula
+        // 5. Ambiguous overlap -> Material unknown + names overlapping candidates, NO formula, NO musical note
         let ambiguousItem = ConsumerScanItem(
             gateDecision: "LSL_AMBIGUOUS",
             status: .unmatchedSignature,
@@ -2493,11 +2493,12 @@ final class ConsumerExperienceTests: XCTestCase {
             runnerUpTitle: "Cooking / Vegetable Oil"
         )
         let ambiguousSpeech = LibraryVoiceRecitationFormatter.recitationText(for: ambiguousItem)
-        XCTAssertTrue(ambiguousSpeech.contains("Ambiguous library match between Water and Cooking or Vegetable Oil"))
-        XCTAssertTrue(ambiguousSpeech.contains("No single formula confirmed"))
+        XCTAssertTrue(ambiguousSpeech.contains("Material unknown"))
+        XCTAssertTrue(ambiguousSpeech.contains("Water and Cooking or Vegetable Oil"))
         XCTAssertFalse(ambiguousSpeech.contains("Stored molecular formula:"))
+        XCTAssertFalse(ambiguousSpeech.contains("Hear Musical Note"))
 
-        // 6. Unknown -> honest unknown status, preserved in History without auto-naming
+        // 6. Unknown -> ONLY "Material unknown." (no formula, no acoustic composition, no musical note)
         let unknownItem = ConsumerScanItem(
             gateDecision: "LSL_UNKNOWN",
             status: .unmatchedSignature,
@@ -2513,8 +2514,8 @@ final class ConsumerExperienceTests: XCTestCase {
             measuredDecayDBPerSec: 100.0
         )
         let unknownSpeech = LibraryVoiceRecitationFormatter.recitationText(for: unknownItem)
-        XCTAssertTrue(unknownSpeech.contains("Material unknown"))
-        XCTAssertTrue(unknownSpeech.contains("unlabeled observation"))
+        XCTAssertEqual(unknownSpeech, "Material unknown.")
+        XCTAssertFalse(unknownSpeech.contains("Hear Musical Note"))
         XCTAssertFalse(unknownSpeech.contains("Stored molecular formula:"))
     }
 

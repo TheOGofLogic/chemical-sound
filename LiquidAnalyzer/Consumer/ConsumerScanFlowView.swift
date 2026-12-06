@@ -1357,9 +1357,9 @@ public struct ConsumerScanFlowView: View {
                                 .padding(.horizontal, 16)
                             }
 
-                            // Stage 3 Voice Recitation & Optional Musical Note Controls (v0.8.0)
+                            // Stage 3 Voice Recitation & Optional Musical Note Controls (v0.8.3)
+                            // Strict rule: Musical Note & chemical composition are ONLY offered when matched to a known library liquid.
                             if item.status != .unclearScan && item.status != .nonLiquidMaterial {
-                                let signalNote = SignalMusicalNote.from(item: item)
                                 VStack(spacing: 10) {
                                     HStack(spacing: 10) {
                                         Image(systemName: "waveform.and.mic")
@@ -1372,7 +1372,7 @@ public struct ConsumerScanFlowView: View {
                                             )
 
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("Voice Readout & Library Metadata")
+                                            Text(item.status == .referenceMatch ? "Voice Readout & Library Formula" : "Voice Readout")
                                                 .font(.caption.weight(.bold))
                                                 .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.24))
                                             Text(LibraryVoiceRecitationFormatter.recitationCardCaption(for: item))
@@ -1436,7 +1436,7 @@ public struct ConsumerScanFlowView: View {
 
                                     HStack {
                                         Toggle(isOn: $coordinator.voiceAnnouncementsEnabled) {
-                                            Text("Auto-recite liquid & formula after scan")
+                                            Text("Auto-recite result after scan")
                                                 .font(.caption2.weight(.medium))
                                                 .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.46))
                                         }
@@ -1454,52 +1454,56 @@ public struct ConsumerScanFlowView: View {
                                 )
                                 .padding(.horizontal, 16)
 
-                                Button(action: {
-                                    coordinator.stopVoiceAnnouncement()
-                                    withAnimation(.easeInOut(duration: 0.24)) {
-                                        activeTuneItem = item
-                                    }
-                                    if coordinator.autoPlayTunePreview {
-                                        coordinator.tunePlayer.togglePlayPause(for: item)
-                                    }
-                                }) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "music.note")
-                                            .font(.system(size: 20, weight: .bold))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("Hear Musical Note (\(signalNote.noteName))")
-                                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                            Text("\(signalNote.summaryBadgeText) • Play signal as musical note")
-                                                .font(.caption2.weight(.medium))
-                                                .foregroundStyle(.white.opacity(0.86))
+                                // Musical Note option ONLY appears when the substance is identified in the library
+                                if item.status == .referenceMatch {
+                                    let signalNote = SignalMusicalNote.from(item: item)
+                                    Button(action: {
+                                        coordinator.stopVoiceAnnouncement()
+                                        withAnimation(.easeInOut(duration: 0.24)) {
+                                            activeTuneItem = item
                                         }
-                                        Spacer()
-                                        Image(systemName: "play.circle.fill")
-                                            .font(.system(size: 24, weight: .semibold))
-                                    }
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 14)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(
-                                                LinearGradient(
-                                                    colors: [
-                                                        LiquidAnalyzerPalette.scanBlue,
-                                                        LiquidAnalyzerPalette.tunePurple,
-                                                        LiquidAnalyzerPalette.tuneMagenta
-                                                    ],
-                                                    startPoint: .leading,
-                                                    endPoint: .trailing
+                                        if coordinator.autoPlayTunePreview {
+                                            coordinator.tunePlayer.togglePlayPause(for: item)
+                                        }
+                                    }) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "music.note")
+                                                .font(.system(size: 20, weight: .bold))
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("Hear Musical Note (\(signalNote.noteName))")
+                                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                                Text("\(signalNote.summaryBadgeText) • Play matched liquid's musical note")
+                                                    .font(.caption2.weight(.medium))
+                                                    .foregroundStyle(.white.opacity(0.86))
+                                            }
+                                            Spacer()
+                                            Image(systemName: "play.circle.fill")
+                                                .font(.system(size: 24, weight: .semibold))
+                                        }
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.horizontal, 18)
+                                        .padding(.vertical, 14)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            LiquidAnalyzerPalette.scanBlue,
+                                                            LiquidAnalyzerPalette.tunePurple,
+                                                            LiquidAnalyzerPalette.tuneMagenta
+                                                        ],
+                                                        startPoint: .leading,
+                                                        endPoint: .trailing
+                                                    )
                                                 )
-                                            )
-                                    )
-                                    .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.38), radius: 10, y: 4)
+                                        )
+                                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.38), radius: 10, y: 4)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 2)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 2)
                             }
 
                             VStack(spacing: 10) {

@@ -355,29 +355,31 @@ public struct ConsumerHistoryView: View {
 
                                         Spacer()
 
-                                        Button(action: {
-                                            selectedTuneItem = item
-                                        }) {
-                                            Image(systemName: "music.note")
-                                                .font(.system(size: 15, weight: .bold))
-                                                .foregroundStyle(.white)
-                                                .frame(width: 34, height: 34)
-                                                .background(
-                                                    Circle()
-                                                        .fill(
-                                                            LinearGradient(
-                                                                colors: [
-                                                                    LiquidAnalyzerPalette.scanBlue,
-                                                                    LiquidAnalyzerPalette.tunePurple
-                                                                ],
-                                                                startPoint: .topLeading,
-                                                                endPoint: .bottomTrailing
+                                        if item.status == .referenceMatch {
+                                            Button(action: {
+                                                selectedTuneItem = item
+                                            }) {
+                                                Image(systemName: "music.note")
+                                                    .font(.system(size: 15, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 34, height: 34)
+                                                    .background(
+                                                        Circle()
+                                                            .fill(
+                                                                LinearGradient(
+                                                                    colors: [
+                                                                        LiquidAnalyzerPalette.scanBlue,
+                                                                        LiquidAnalyzerPalette.tunePurple
+                                                                    ],
+                                                                    startPoint: .topLeading,
+                                                                    endPoint: .bottomTrailing
+                                                                )
                                                             )
-                                                        )
-                                                )
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("Play Musical Note for \(item.title)")
                                         }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Play Chemical Tune for \(item.title)")
                                     }
                                     .padding(.vertical, 4)
                                 }
@@ -877,7 +879,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.2") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "35") • Acoustic Compiler & Provenance)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.3") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "36") • Known-Only Voice & Library Reset)"
                     )
                 }
             }
@@ -1247,6 +1249,28 @@ public struct ActiveLibraryBrowserView: View {
 
         NavigationStack {
             List {
+                if !activeProtos.isEmpty {
+                    Section("Active Stored Library (\(activeProtos.count) Enrolled)") {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(activeProtos.count) stored standard(s) across your setup")
+                                    .font(.caption.weight(.bold))
+                                Text("If you changed cups or distance (e.g., glass to plastic), clear old entries before pairing new scans.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Clear Library", role: .destructive) {
+                                consumer.clearCalibratedStandards()
+                                pairConfirmationMessage = "Cleared all stored library standards ✓"
+                                pairErrorMessage = nil
+                            }
+                            .font(.caption.weight(.bold))
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
                 Section("0. Dual Search Engine (Option 1 Shift NCC vs. Option 2 Tolerance)") {
                     if matchersDisagree {
                         HStack(alignment: .center, spacing: 8) {
