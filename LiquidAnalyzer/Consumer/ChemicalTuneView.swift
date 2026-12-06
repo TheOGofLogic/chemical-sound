@@ -48,7 +48,7 @@ public struct ChemicalTuneView: View {
 
                     Spacer()
 
-                    Text("Chemical Tune")
+                    Text("Musical Note • \(SignalMusicalNote.from(item: item).noteName)")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
 
@@ -91,6 +91,17 @@ public struct ChemicalTuneView: View {
                                 endPoint: .trailing
                             )
                         )
+
+                    Text(SignalMusicalNote.from(item: item).detailLine)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LiquidAnalyzerPalette.scanCyan)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(LiquidAnalyzerPalette.scanCyan.opacity(0.14))
+                        )
+                        .padding(.top, 2)
 
                     Text(item.tuneProfile.mappingSummary)
                         .font(.footnote)

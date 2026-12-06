@@ -1283,7 +1283,7 @@ public struct ConsumerScanFlowView: View {
                                         .multilineTextAlignment(.center)
 
                                     Button(action: {
-                                        coordinator.speakResultAnnouncement(for: item)
+                                        coordinator.speakResultOnDemand(for: item)
                                     }) {
                                         Image(systemName: "speaker.wave.2.fill")
                                             .font(.system(size: 18, weight: .semibold))
@@ -1296,7 +1296,7 @@ public struct ConsumerScanFlowView: View {
                                             .contentShape(Circle())
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel("Speak Result")
+                                    .accessibilityLabel("Speak Library Name and Formula")
                                 }
 
                                 Text(item.formulaDisplay)
@@ -1357,7 +1357,68 @@ public struct ConsumerScanFlowView: View {
                                 .padding(.horizontal, 16)
                             }
 
-                            if item.status != .unclearScan && item.status != .nonLiquidMaterial && item.status != .emptyContainer {
+                            // Stage 3 Voice Recitation & Optional Musical Note Controls (v0.8.0)
+                            if item.status != .unclearScan && item.status != .nonLiquidMaterial {
+                                let signalNote = SignalMusicalNote.from(item: item)
+                                VStack(spacing: 10) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "waveform.and.mic")
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                            .frame(width: 30, height: 30)
+                                            .background(
+                                                Circle()
+                                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
+                                            )
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Voice Readout & Formula")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.24))
+                                            Text(LibraryVoiceRecitationFormatter.recitationCardCaption(for: item))
+                                                .font(.caption2)
+                                                .foregroundStyle(Color(red: 0.34, green: 0.40, blue: 0.50))
+                                                .lineLimit(2)
+                                        }
+
+                                        Spacer()
+
+                                        Button(action: {
+                                            coordinator.speakResultOnDemand(for: item)
+                                        }) {
+                                            Label("Speak", systemImage: "speaker.wave.2.fill")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 7)
+                                                .background(
+                                                    Capsule(style: .continuous)
+                                                        .fill(LiquidAnalyzerPalette.scanBlue)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+
+                                    HStack {
+                                        Toggle(isOn: $coordinator.voiceAnnouncementsEnabled) {
+                                            Text("Auto-recite liquid & formula after scan")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.46))
+                                        }
+                                        .tint(LiquidAnalyzerPalette.scanBlue)
+                                    }
+                                }
+                                .padding(12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color(red: 0.95, green: 0.97, blue: 1.0))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .stroke(LiquidAnalyzerPalette.scanBlue.opacity(0.22), lineWidth: 1)
+                                        )
+                                )
+                                .padding(.horizontal, 16)
+
                                 Button(action: {
                                     coordinator.stopVoiceAnnouncement()
                                     withAnimation(.easeInOut(duration: 0.24)) {
@@ -1367,15 +1428,24 @@ public struct ConsumerScanFlowView: View {
                                         coordinator.tunePlayer.togglePlayPause(for: item)
                                     }
                                 }) {
-                                    HStack(spacing: 10) {
+                                    HStack(spacing: 12) {
                                         Image(systemName: "music.note")
-                                            .font(.system(size: 19, weight: .bold))
-                                        Text("Play Chemical Tune")
-                                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                                            .font(.system(size: 20, weight: .bold))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Hear Musical Note (\(signalNote.noteName))")
+                                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                                            Text("\(signalNote.summaryBadgeText) • Play signal as musical note")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(.white.opacity(0.86))
+                                        }
+                                        Spacer()
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.system(size: 24, weight: .semibold))
                                     }
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 16)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 14)
                                     .background(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                                             .fill(
@@ -1394,7 +1464,7 @@ public struct ConsumerScanFlowView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .padding(.horizontal, 16)
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                             }
 
                             VStack(spacing: 10) {

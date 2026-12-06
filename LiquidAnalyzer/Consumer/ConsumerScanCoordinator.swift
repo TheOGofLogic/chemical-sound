@@ -445,8 +445,23 @@ public final class ConsumerScanCoordinator: ObservableObject {
         autoSavedTargetID: String? = nil
     ) {
         guard voiceAnnouncementsEnabled else { return }
-        let phrase = Self.spokenAnnouncementText(for: item, autoSavedTargetID: autoSavedTargetID)
+        speakPhrase(
+            LibraryVoiceRecitationFormatter.recitationText(
+                for: item,
+                autoSavedTargetID: autoSavedTargetID
+            )
+        )
+    }
+
+    /// Explicitly speaks the library identification and stored chemical formula when the user taps the Speaker button,
+    /// even if automatic post-scan announcements are muted.
+    public func speakResultOnDemand(for item: ConsumerScanItem) {
+        speakPhrase(LibraryVoiceRecitationFormatter.recitationText(for: item))
+    }
+
+    private func speakPhrase(_ phrase: String) {
         guard !phrase.isEmpty else { return }
+        tunePlayer.stop()
         #if os(iOS)
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
@@ -456,7 +471,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         try? session.setActive(true)
         let utterance = AVSpeechUtterance(string: phrase)
         utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        utterance.volume = 1.0
         speechSynthesizer.speak(utterance)
         #endif
     }

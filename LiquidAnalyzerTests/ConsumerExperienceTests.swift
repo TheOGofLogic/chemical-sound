@@ -2386,4 +2386,110 @@ final class ConsumerExperienceTests: XCTestCase {
         }
         return mutableData as Data
     }
+
+    func testV080_Build33_LibraryVoiceRecitationSpeaksFormulaAndMapsSignalMusicalNote() {
+        // 1. Signal -> Musical Note octave folding & pitch quantization
+        let a4 = SignalMusicalNote.from(peakHz: 440.0)
+        XCTAssertEqual(a4.noteName, "A4")
+        XCTAssertEqual(a4.spokenNoteName, "A 4")
+        XCTAssertEqual(a4.centsOffset, 0)
+
+        let waterPeakNote = SignalMusicalNote.from(peakHz: 2_503.0)
+        XCTAssertEqual(waterPeakNote.noteName, "D#5")
+        XCTAssertEqual(waterPeakNote.spokenNoteName, "D sharp 5")
+        XCTAssertTrue(waterPeakNote.foldedFrequencyHz >= 261.6 && waterPeakNote.foldedFrequencyHz < 1_046.6)
+        XCTAssertTrue(waterPeakNote.detailLine.contains("2503.0 Hz"))
+
+        // 2. Spoken chemical formula pronunciation
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "H₂O"), "H 2 O")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "H₂O + NaCl"), "H 2 O plus N a C l")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "H₂O + CH₃COOH"), "H 2 O plus C H 3 C O O H")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "H₂O + C₁₂H₂₂O₁₁"), "H 2 O plus C 12 H 22 O 11")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "H₂O + CO₂(aq)"), "H 2 O plus C O 2")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "Triglyceride"), "Triglyceride")
+        XCTAssertEqual(LibraryVoiceRecitationFormatter.spokenChemicalFormula(from: "C₅₇H₁₀₄O₆"), "C 57 H 104 O 6")
+
+        let tune = ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile
+
+        // 3. Validated Library Match -> speaks liquid name + stored library formula + Hear Musical Note option
+        let waterMatch = ConsumerScanItem(
+            gateDecision: "LSL_MATCH",
+            status: .referenceMatch,
+            title: "Water",
+            formulaDisplay: "H₂O",
+            statusBadgeText: "LSL-1.0 Match",
+            confidencePercent: 92,
+            scientificNote: "Matched Water",
+            constituents: [],
+            tuneProfile: tune,
+            measuredPeakHz: 2_503.0,
+            measuredCentroidHz: 2_794.0,
+            measuredDecayDBPerSec: 120.0
+        )
+        let waterSpeech = LibraryVoiceRecitationFormatter.recitationText(for: waterMatch)
+        XCTAssertTrue(waterSpeech.contains("Library match: Water"))
+        XCTAssertTrue(waterSpeech.contains("Reference formula: H 2 O"))
+        XCTAssertTrue(waterSpeech.contains("Hear Musical Note"))
+
+        // 4. Empty Cup match -> speaks dry container + Hear Musical Note option
+        let emptyMatch = ConsumerScanItem(
+            gateDecision: "LSL_EMPTY_CONTAINER",
+            status: .emptyContainer,
+            title: "Empty Container",
+            formulaDisplay: "EMPTY_VESSEL",
+            statusBadgeText: "LSL-1.0 Dry Baseline",
+            confidencePercent: 90,
+            scientificNote: "Empty Cup",
+            constituents: [],
+            tuneProfile: tune,
+            measuredPeakHz: 1_282.4,
+            measuredCentroidHz: 2_827.5,
+            measuredDecayDBPerSec: 110.0
+        )
+        let emptySpeech = LibraryVoiceRecitationFormatter.recitationText(for: emptyMatch)
+        XCTAssertTrue(emptySpeech.contains("Empty cup"))
+        XCTAssertTrue(emptySpeech.contains("Hear Musical Note"))
+
+        // 5. Ambiguous overlap -> names both library candidates honestly and NEVER invents a chemical formula
+        let ambiguousItem = ConsumerScanItem(
+            gateDecision: "LSL_AMBIGUOUS",
+            status: .unmatchedSignature,
+            title: "Ambiguous Signature",
+            formulaDisplay: "AMBIGUOUS",
+            statusBadgeText: "Ambiguous",
+            confidencePercent: nil,
+            scientificNote: "Overlapping classes",
+            constituents: [],
+            tuneProfile: tune,
+            measuredPeakHz: 2_503.5,
+            measuredCentroidHz: 2_760.0,
+            measuredDecayDBPerSec: 125.0,
+            topCandidateName: "Water",
+            runnerUpTitle: "Cooking / Vegetable Oil"
+        )
+        let ambiguousSpeech = LibraryVoiceRecitationFormatter.recitationText(for: ambiguousItem)
+        XCTAssertTrue(ambiguousSpeech.contains("Ambiguous library match between Water and Cooking or Vegetable Oil"))
+        XCTAssertTrue(ambiguousSpeech.contains("No single formula confirmed"))
+        XCTAssertFalse(ambiguousSpeech.contains("Reference formula:"))
+
+        // 6. Unknown -> honest unknown status, NEVER invents a formula
+        let unknownItem = ConsumerScanItem(
+            gateDecision: "LSL_UNKNOWN",
+            status: .unmatchedSignature,
+            title: "Unknown / Not in Active Library",
+            formulaDisplay: "UNKNOWN",
+            statusBadgeText: "Unknown",
+            confidencePercent: nil,
+            scientificNote: "Not in active library",
+            constituents: [],
+            tuneProfile: tune,
+            measuredPeakHz: 2_100.0,
+            measuredCentroidHz: 2_900.0,
+            measuredDecayDBPerSec: 100.0
+        )
+        let unknownSpeech = LibraryVoiceRecitationFormatter.recitationText(for: unknownItem)
+        XCTAssertTrue(unknownSpeech.contains("Material unknown"))
+        XCTAssertTrue(unknownSpeech.contains("Not matched in active library"))
+        XCTAssertFalse(unknownSpeech.contains("Reference formula:"))
+    }
 }
