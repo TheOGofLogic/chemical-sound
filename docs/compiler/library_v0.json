@@ -1,0 +1,194 @@
+[
+ {
+  "material_id": "W-DIST",
+  "name": "Distilled Water",
+  "kind": "pure",
+  "status": "RESEARCH ONLY",
+  "apparatus": "125ce282b204",
+  "centers": {
+   "f_col_1": 4631.25,
+   "f_radial_1": 10585.714285714284,
+   "delay_s": 0.00010796221322537112,
+   "loss_db_roundtrip": 3.0080327663000507e-07,
+   "T_wall_liq": 0.8947628370844486,
+   "centroid_proxy": 4631.249303452412
+  },
+  "tol": {
+   "f_col_1": 92.625,
+   "f_radial_1": 211.71428571428623,
+   "delay_s": 2.1592442645074287e-06,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 0.017895256741689014,
+   "centroid_proxy": 277.874958207145
+  },
+  "weight": {
+   "f_col_1": 1.0,
+   "f_radial_1": 1.0,
+   "delay_s": 1.0,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 1.0,
+   "centroid_proxy": 0.5
+  },
+  "valid": {
+   "f_col_1": "VALID",
+   "f_radial_1": "VALID",
+   "delay_s": "VALID",
+   "loss_db_roundtrip": "INVALID",
+   "T_wall_liq": "VALID",
+   "centroid_proxy": "TENTATIVE"
+  },
+  "temp_range_C": [
+   17,
+   23
+  ],
+  "provenance": "citation:CITATION REQUIRED (e.g. NIST/CRC)",
+  "metadata": {
+   "composition": "see record",
+   "wording": "closest library match"
+  }
+ },
+ {
+  "material_id": "W-TAP",
+  "name": "Regular Tap Water",
+  "kind": "variable",
+  "status": "RESEARCH ONLY",
+  "apparatus": "125ce282b204",
+  "centers": {
+   "f_col_1": 4634.375,
+   "f_radial_1": 10592.857142857141,
+   "delay_s": 0.00010788941335131491,
+   "loss_db_roundtrip": 2.9965603123002707e-07,
+   "T_wall_liq": 0.8949004327380897,
+   "centroid_proxy": 4634.37430564079
+  },
+  "tol": {
+   "f_col_1": 324.40625,
+   "f_radial_1": 741.5,
+   "delay_s": 7.552258934592041e-06,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 0.06264303029166629,
+   "centroid_proxy": 973.2186041845662
+  },
+  "weight": {
+   "f_col_1": 1.0,
+   "f_radial_1": 1.0,
+   "delay_s": 1.0,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 1.0,
+   "centroid_proxy": 0.5
+  },
+  "valid": {
+   "f_col_1": "VALID",
+   "f_radial_1": "VALID",
+   "delay_s": "VALID",
+   "loss_db_roundtrip": "INVALID",
+   "T_wall_liq": "VALID",
+   "centroid_proxy": "TENTATIVE"
+  },
+  "temp_range_C": [
+   17,
+   23
+  ],
+  "provenance": "citation:CITATION REQUIRED",
+  "metadata": {
+   "composition": "see record",
+   "wording": "closest library match"
+  }
+ },
+ {
+  "material_id": "O-VEG",
+  "name": "Vegetable/Soybean Oil",
+  "kind": "mixture",
+  "status": "RESEARCH ONLY",
+  "apparatus": "125ce282b204",
+  "centers": {
+   "f_col_1": 4531.25,
+   "f_radial_1": 10357.142857142857,
+   "delay_s": 0.00011034482758620689,
+   "loss_db_roundtrip": 2.086586695706389e-05,
+   "T_wall_liq": 0.863201351097767,
+   "centroid_proxy": 4531.202725770175
+  },
+  "tol": {
+   "f_col_1": 317.1875,
+   "f_radial_1": 725.0,
+   "delay_s": 7.724137931034483e-06,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 0.06042409457684372,
+   "centroid_proxy": 951.552572411737
+  },
+  "weight": {
+   "f_col_1": 1.0,
+   "f_radial_1": 1.0,
+   "delay_s": 1.0,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 1.0,
+   "centroid_proxy": 0.5
+  },
+  "valid": {
+   "f_col_1": "VALID",
+   "f_radial_1": "VALID",
+   "delay_s": "VALID",
+   "loss_db_roundtrip": "INVALID",
+   "T_wall_liq": "VALID",
+   "centroid_proxy": "TENTATIVE"
+  },
+  "temp_range_C": [
+   17,
+   23
+  ],
+  "provenance": "citation:CITATION REQUIRED",
+  "metadata": {
+   "composition": "see record",
+   "wording": "closest library match"
+  }
+ },
+ {
+  "material_id": "G-W50",
+  "name": "Glycerin-water (food grade, label conc.)",
+  "kind": "mixture",
+  "status": "RESEARCH ONLY",
+  "apparatus": "125ce282b204",
+  "centers": {
+   "f_col_1": 5312.5,
+   "f_radial_1": 12142.857142857141,
+   "delay_s": 9.411764705882353e-05,
+   "loss_db_roundtrip": 1.0578963369344278e-06,
+   "T_wall_liq": 0.9580695647476806,
+   "centroid_proxy": 5312.4971899628545
+  },
+  "tol": {
+   "f_col_1": 371.875,
+   "f_radial_1": 850.0,
+   "delay_s": 6.588235294117644e-06,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 0.06706486953233759,
+   "centroid_proxy": 1115.6244098921998
+  },
+  "weight": {
+   "f_col_1": 1.0,
+   "f_radial_1": 1.0,
+   "delay_s": 1.0,
+   "loss_db_roundtrip": 0.5,
+   "T_wall_liq": 1.0,
+   "centroid_proxy": 0.5
+  },
+  "valid": {
+   "f_col_1": "VALID",
+   "f_radial_1": "VALID",
+   "delay_s": "VALID",
+   "loss_db_roundtrip": "INVALID",
+   "T_wall_liq": "VALID",
+   "centroid_proxy": "TENTATIVE"
+  },
+  "temp_range_C": [
+   17,
+   23
+  ],
+  "provenance": "citation:CITATION REQUIRED",
+  "metadata": {
+   "composition": "see record",
+   "wording": "closest library match"
+  }
+ }
+]

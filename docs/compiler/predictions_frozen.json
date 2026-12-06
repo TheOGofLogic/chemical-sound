@@ -1,0 +1,250 @@
+{
+ "W-DIST": {
+  "f_col_1": {
+   "pred": 4631.25,
+   "lo": 4538.625,
+   "hi": 4723.875,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "f_radial_1": {
+   "pred": 10585.714285714284,
+   "lo": 10373.999999999998,
+   "hi": 10797.42857142857,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "delay_s": {
+   "pred": 0.00010796221322537112,
+   "lo": 0.0001058029689608637,
+   "hi": 0.00011012145748987855,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "loss_db_roundtrip": {
+   "pred": 3.0080327663000507e-07,
+   "lo": 2.827550800322048e-07,
+   "hi": 3.1885147322780535e-07,
+   "confidence": "LOW",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "T_wall_liq": {
+   "pred": 0.8947628370844486,
+   "lo": 0.8768675803427596,
+   "hi": 0.9126580938261376,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "centroid_proxy": {
+   "pred": 4631.249303452412,
+   "lo": 4353.374345245267,
+   "hi": 4909.124261659557,
+   "confidence": "LOW",
+   "basis": "f_col_1 shifted by damping (heuristic)",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  }
+ },
+ "W-TAP": {
+  "f_col_1": {
+   "pred": 4634.375,
+   "lo": 4309.96875,
+   "hi": 4958.78125,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "f_radial_1": {
+   "pred": 10592.857142857141,
+   "lo": 9851.357142857141,
+   "hi": 11334.357142857141,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "delay_s": {
+   "pred": 0.00010788941335131491,
+   "lo": 0.00010033715441672287,
+   "hi": 0.00011544167228590695,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "loss_db_roundtrip": {
+   "pred": 2.9965603123002707e-07,
+   "lo": 2.3672826467172138e-07,
+   "hi": 3.6258379778833273e-07,
+   "confidence": "LOW",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "T_wall_liq": {
+   "pred": 0.8949004327380897,
+   "lo": 0.8322574024464234,
+   "hi": 0.957543463029756,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "centroid_proxy": {
+   "pred": 4634.37430564079,
+   "lo": 3661.155701456224,
+   "hi": 5607.592909825356,
+   "confidence": "LOW",
+   "basis": "f_col_1 shifted by damping (heuristic)",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  }
+ },
+ "O-VEG": {
+  "f_col_1": {
+   "pred": 4531.25,
+   "lo": 4214.0625,
+   "hi": 4848.4375,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "f_radial_1": {
+   "pred": 10357.142857142857,
+   "lo": 9632.142857142857,
+   "hi": 11082.142857142857,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "delay_s": {
+   "pred": 0.00011034482758620689,
+   "lo": 0.00010262068965517241,
+   "hi": 0.00011806896551724138,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "loss_db_roundtrip": {
+   "pred": 2.086586695706389e-05,
+   "lo": 1.648403489608047e-05,
+   "hi": 2.5247699018047307e-05,
+   "confidence": "LOW",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "T_wall_liq": {
+   "pred": 0.863201351097767,
+   "lo": 0.8027772565209232,
+   "hi": 0.9236254456746107,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "centroid_proxy": {
+   "pred": 4531.202725770175,
+   "lo": 3579.650153358438,
+   "hi": 5482.755298181912,
+   "confidence": "LOW",
+   "basis": "f_col_1 shifted by damping (heuristic)",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  }
+ },
+ "G-W50": {
+  "f_col_1": {
+   "pred": 5312.5,
+   "lo": 4940.625,
+   "hi": 5684.375,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "f_radial_1": {
+   "pred": 12142.857142857141,
+   "lo": 11292.857142857141,
+   "hi": 12992.857142857141,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "delay_s": {
+   "pred": 9.411764705882353e-05,
+   "lo": 8.752941176470589e-05,
+   "hi": 0.00010070588235294118,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "loss_db_roundtrip": {
+   "pred": 1.0578963369344278e-06,
+   "lo": 8.35738106178198e-07,
+   "hi": 1.2800545676906576e-06,
+   "confidence": "LOW",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "T_wall_liq": {
+   "pred": 0.9580695647476806,
+   "lo": 0.891004695215343,
+   "hi": 1.0251344342800182,
+   "confidence": "MEDIUM",
+   "basis": "direct physics term",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  },
+  "centroid_proxy": {
+   "pred": 5312.4971899628545,
+   "lo": 4196.872780070655,
+   "hi": 6428.121599855054,
+   "confidence": "LOW",
+   "basis": "f_col_1 shifted by damping (heuristic)",
+   "warnings": [
+    "apparatus coupling, vessel modes, temperature may dominate"
+   ]
+  }
+ }
+}
