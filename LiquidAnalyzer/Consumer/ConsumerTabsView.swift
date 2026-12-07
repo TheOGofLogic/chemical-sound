@@ -499,12 +499,6 @@ private struct RepeatabilityGateSummaryCard: View {
         let (ecMean, ecSD, _, _) = Self.stats(echos)
         let (tsMean, _, _, _) = Self.stats(tailSNRs)
 
-        var topCounts: [String: Int] = [:]
-        for name in statSource.compactMap(\.topCandidateName) {
-            topCounts[name, default: 0] += 1
-        }
-        let dominantTop = topCounts.max { $0.value < $1.value }
-
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("Valid / Total Scans")

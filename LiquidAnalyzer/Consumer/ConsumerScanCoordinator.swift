@@ -443,7 +443,12 @@ public final class ConsumerScanCoordinator: ObservableObject {
         scanningStatusSubtitle = "48 kHz Acoustic Capture • Auto-Compiles into Compiler"
         flowStep = .scanning
 
-        let lockSnap = CameraLockSnapshot(aeLocked: false, afLocked: false, wbLocked: false, stateCode: "AUDIO_ONLY")
+        let lockSnap = CameraLockSnapshot(
+            opticsLocked: false,
+            aeAfWbLockState: "AUDIO_ONLY",
+            targetLockState: "COMPILER_TRAIN_BATCH",
+            targetLockScore: 0.0
+        )
         activeScanTask = Task { [weak self] in
             guard let self else { return }
             await self.runAutomatedConsumerScan(
