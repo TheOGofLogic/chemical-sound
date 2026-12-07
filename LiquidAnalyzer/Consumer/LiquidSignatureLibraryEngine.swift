@@ -2086,7 +2086,7 @@ public enum LSLPlacementPairingEngine {
     /// Exports all 20 preserved scans + derived metadata in the canonical 20-scan CSV schema.
     public static func exportCSVText(
         report: LSLPlacementPairReport,
-        appVersion: String = "0.8.4",
+        appVersion: String = "0.8.5",
         buildNumber: String = "32"
     ) -> String {
         let params = LSLSignatureLibraryEvaluator.localVesselFeatureNames
@@ -2155,9 +2155,14 @@ public enum LSLPostAnalysisSonifier {
                 warmthDecayPerSec: decayRate
             )
         case .ambiguous:
+            let isSingleBorderline = result.identityResult.plausibleCandidates.count <= 1
             return ChemicalTuneProfile(
-                formulaDisplay: "AMBIGUOUS • Multiple Plausible Classes",
-                mappingSummary: "Unresolved suspended voicing derived from measured acoustic features and multi-class overlap.",
+                formulaDisplay: isSingleBorderline
+                    ? "BORDERLINE • Outside Match Bound"
+                    : "AMBIGUOUS • Multiple Plausible Classes",
+                mappingSummary: isSingleBorderline
+                    ? "Unresolved suspended voicing derived from measured acoustic features outside the strict match bound."
+                    : "Unresolved suspended voicing derived from measured acoustic features and multi-class overlap.",
                 baseFrequenciesHz: [rootHz, rootHz * 1.12246, rootHz * 1.49831, rootHz * 2.0],
                 shimmerMultiplier: max(0.7, shimmer * 0.92),
                 warmthDecayPerSec: decayRate

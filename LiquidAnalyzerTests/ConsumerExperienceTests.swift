@@ -2690,4 +2690,62 @@ final class ConsumerExperienceTests: XCTestCase {
         XCTAssertTrue(matchedSpeech.contains("Closest library match:"))
         XCTAssertTrue(matchedSpeech.contains("Hear Musical Note"))
     }
+
+    func testV085_Build38_SingleClassBorderlineDoesNotClaimMultipleClassesAndThresholdsStayFrozen() throws {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let classifier = OnDeviceAcousticClassifier()
+        let waterSamples = Self.makeWaterResonanceSamples()
+        let baseScan = classifier.classifySamples(
+            samples: waterSamples,
+            inverseFilter: nil,
+            geometryCondition: geom,
+            calibratedPrototypes: [],
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        let baseFeat = try XCTUnwrap(baseScan.measuredFeatures)
+        let oilProto = CalibratedAcousticPrototype(
+            targetID: "OIL_VEG_SOY",
+            features: baseFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "OIL_SINGLE_01",
+            steadyStateSweepCount: 18,
+            featureStdDevs: nil
+        )
+
+        let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [oilProto],
+            minSamplesPerClass: 1
+        )
+        let entry = try XCTUnwrap(lib.activeDeployableEntries.first)
+        let model = try XCTUnwrap(entry.distributionModel)
+
+        // Verify frozen LSL-1.0 thresholds remain completely untouched in v0.8.5
+        XCTAssertEqual(model.matchThreshold, 1.35, accuracy: 1e-9)
+        XCTAssertEqual(model.ambiguousThreshold, 1.95, accuracy: 1e-9)
+        XCTAssertEqual(model.minMarginOverRunnerUp, 0.22, accuracy: 1e-9)
+
+        // Shift every feature by +1.65 sigma so exact normalized distance d == 1.65 (1.35 < d <= 1.95)
+        var borderlineFeats: [String: Double] = [:]
+        for (idx, name) in LSLSignatureLibraryEvaluator.localVesselFeatureNames.enumerated() {
+            let mu = model.meanVector[idx]
+            let scale = LSLSignatureLibraryEvaluator.localVesselDefaultScales[idx]
+            borderlineFeats[name] = mu + 1.65 * scale
+        }
+
+        let res = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_BORDER_1CLASS",
+            scanConfig: lib.acquisitionConfig,
+            features: borderlineFeats,
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(res.identityResult.status, .ambiguous)
+        XCTAssertEqual(res.identityResult.plausibleCandidates.count, 1)
+        XCTAssertTrue(res.identityResult.reasonCodes.contains(where: { $0.hasPrefix("BORDERLINE_CLASS_DISTANCE") }))
+
+        let tune = LSLPostAnalysisSonifier.buildTuneProfile(from: res)
+        XCTAssertTrue(tune.formulaDisplay.contains("BORDERLINE"))
+        XCTAssertFalse(tune.formulaDisplay.contains("Multiple"))
+    }
 }

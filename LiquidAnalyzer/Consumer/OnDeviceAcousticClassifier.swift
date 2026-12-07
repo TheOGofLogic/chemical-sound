@@ -1505,15 +1505,18 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
         case .ambiguous:
             let plausibleNames = lslResult.identityResult.plausibleCandidates.map(\.displayName).joined(separator: ", ")
+            let isSingleClassBorderline = lslResult.identityResult.plausibleCandidates.count <= 1
             let attr = MultiModalAttribution(
                 inferenceMode: "SIGNATURE_LIBRARY_LSL1",
                 acousticEvidenceSummary: acousticSummary,
-                visionEvidenceSummary: "AMBIGUOUS: Multiple plausible library classes (\(plausibleNames)).",
-                comparatorEvidenceSummary: "Measured Composition Estimate: Unavailable (ambiguous identity).",
+                visionEvidenceSummary: isSingleClassBorderline
+                    ? "BORDERLINE: Single plausible library class (\(plausibleNames)) outside match bound (1.35 < d ≤ 1.95)."
+                    : "AMBIGUOUS: Multiple plausible library classes (\(plausibleNames)).",
+                comparatorEvidenceSummary: "Measured Composition Estimate: Unavailable (\(isSingleClassBorderline ? "borderline distance" : "ambiguous identity")).",
                 mahalanobisDistance: lslResult.identityResult.winningDistance,
                 secondBestDistance: diagEntries.dropFirst().first?.distance,
                 winningMargin: lslResult.identityResult.winningMargin,
-                recommendsGuidedComparator: true
+                recommendsGuidedComparator: false
             )
             return ConsumerScanItem(
                 scanSequenceNumber: scanSequenceNumber,
@@ -1528,11 +1531,15 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 gateDecision: "LSL_AMBIGUOUS",
                 rejectionReason: lslResult.identityResult.reasonCodes.joined(separator: "; "),
                 status: .unmatchedSignature,
-                title: "Ambiguous Signature",
-                formulaDisplay: "AMBIGUOUS",
-                statusBadgeText: "Ambiguous • Plausible: \(plausibleNames)",
+                title: isSingleClassBorderline ? "Borderline Distance" : "Ambiguous Signature",
+                formulaDisplay: isSingleClassBorderline ? "BORDERLINE" : "AMBIGUOUS",
+                statusBadgeText: isSingleClassBorderline
+                    ? "Borderline • Nearest: \(plausibleNames)"
+                    : "Ambiguous • Plausible: \(plausibleNames)",
                 confidencePercent: nil,
-                scientificNote: "Measurement fell within plausible overlap of multiple enrolled library classes (\(plausibleNames)). No single identity forced.",
+                scientificNote: isSingleClassBorderline
+                    ? "Measurement fell in the borderline band (1.35 < d ≤ 1.95) for \(plausibleNames). Not close enough for a validated match."
+                    : "Measurement fell within plausible overlap of multiple enrolled library classes (\(plausibleNames)). No single identity forced.",
                 constituents: [],
                 tuneProfile: tuneProfile,
                 measuredPeakHz: features.dominantPeakHz,

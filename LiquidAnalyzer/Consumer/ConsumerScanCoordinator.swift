@@ -143,12 +143,9 @@ public final class ConsumerScanCoordinator: ObservableObject {
     }
 
     public func openCameraAiming(graceDelaySeconds: Double = 0.9) {
-        stopVoiceAnnouncement()
-        tunePlayer.stop()
-        consumerAlertMessage = nil
-        scanProgress = 0.0
-        flowStep = .aim
-        cameraService.startCamera(graceDelaySeconds: graceDelaySeconds)
+        // v0.8.5: Camera removed from consumer acoustic scanning — return cleanly to the Sonic-Bat acoustic home screen.
+        _ = graceDelaySeconds
+        returnToHome()
     }
 
     public func returnToHome() {
@@ -171,27 +168,30 @@ public final class ConsumerScanCoordinator: ObservableObject {
         guard activeScanTask == nil else { return }
         stopVoiceAnnouncement()
         tunePlayer.stop()
+        cameraService.stopCamera()
         consumerAlertMessage = nil
         triggerLightHaptic()
 
-        // Grab latest silent preview thumbnail + full wide-angle scene frame + camera lock state BEFORE stopping AIM
-        let thumbnailData = cameraService.latestTargetingThumbnail()
-        let sceneContextData = cameraService.latestSceneContextJPEG()
-        let lockSnapshot = cameraService.captureLockSnapshot(isAutoTriggered: isAutoTriggered, isControlledBatch: false)
+        // v0.8.5: Pure speaker-to-mic blind acoustic scan — never boot camera or pass pre-scan liquid labels.
+        let lockSnapshot = CameraLockSnapshot(
+            opticsLocked: false,
+            aeAfWbLockState: "AUDIO_ONLY",
+            targetLockState: isAutoTriggered ? "AUTO_AUDIO" : "SPEAKER_MIC_BLIND",
+            targetLockScore: 0.0
+        )
         let geometryTag = selectedGeometryCondition.rawValue
-        let controlTag = selectedControlSeriesTag.rawValue
-        cameraService.stopCamera()
+        let controlTag = ControlSeriesTag.unlabeledBlind.rawValue
 
         scanProgress = 0.08
-        scanningStatusTitle = "Analyzing Liquid..."
-        scanningStatusSubtitle = "Listening to sound-wave reflections"
+        scanningStatusTitle = "Scanning Liquid..."
+        scanningStatusSubtitle = "Pure speaker → mic acoustic sweep"
         flowStep = .scanning
 
         activeScanTask = Task { [weak self] in
             guard let self else { return }
             await self.runAutomatedConsumerScan(
-                thumbnailData: thumbnailData,
-                sceneContextData: sceneContextData,
+                thumbnailData: nil,
+                sceneContextData: nil,
                 lockSnapshot: lockSnapshot,
                 geometryCondition: geometryTag,
                 controlSeriesTag: controlTag,
@@ -201,49 +201,37 @@ public final class ConsumerScanCoordinator: ObservableObject {
         }
     }
 
-    /// Runs a hands-free N-scan untouched Repeatability Gate R1 sequence (default 20 scans)
-    /// locking AE/AF/WB on the reference frame, keeping a single warm measurement-mode `AVAudioEngine`,
-    /// and preserving every individual acquisition (including quality-gate rejections) without silent drops.
+    /// Runs a hands-free N-scan untouched blind acoustic batch (default 20 sweeps) using a single warm
+    /// measurement-mode `AVAudioEngine` with zero camera startup delay, preserving every sweep for CSV export.
     public func startRepeatabilityGateR1Batch(count: Int = 20) {
         guard activeScanTask == nil else { return }
         stopVoiceAnnouncement()
         tunePlayer.stop()
+        cameraService.stopCamera()
         consumerAlertMessage = nil
         triggerLightHaptic()
 
         let targetN = max(2, min(30, count))
         let geometryTag = selectedGeometryCondition.rawValue
-        let controlTag = selectedControlSeriesTag.rawValue
+        let controlTag = ControlSeriesTag.unlabeledBlind.rawValue
 
         scanProgress = 0.04
-        scanningStatusTitle = "Repeatability Gate R1 (1 / \(targetN))"
-        scanningStatusSubtitle = "Locking optics • Keep phone & target untouched"
+        scanningStatusTitle = "Blind Acoustic Batch (1 / \(targetN))"
+        scanningStatusSubtitle = "Speaker → mic sweep • Keep cup untouched"
         flowStep = .scanning
+
+        let lockSnapshot = CameraLockSnapshot(
+            opticsLocked: false,
+            aeAfWbLockState: "AUDIO_ONLY",
+            targetLockState: "SPEAKER_MIC_BATCH",
+            targetLockScore: 0.0
+        )
 
         activeScanTask = Task { [weak self] in
             guard let self else { return }
-            if !self.cameraService.isCameraLive {
-                // Phase R2-C / Build 22: Purge stale frames, boot camera, and allow auto-exposure to settle (~1.0s)
-                // so cold batch launches never lock onto a pitch-black initial sensor frame!
-                self.cameraService.clearCachedFrames()
-                self.cameraService.startCamera(graceDelaySeconds: 0.0)
-                try? await self.researchCoordinator.timing.sleepMilliseconds(900)
-                for _ in 0..<3 {
-                    if self.cameraService.latestTargetingThumbnail() != nil {
-                        break
-                    }
-                    try? await self.researchCoordinator.timing.sleepMilliseconds(250)
-                }
-            }
-            _ = await self.cameraService.lockOpticsForControlledBatchIfLive()
-            let thumbnailData = self.cameraService.latestTargetingThumbnail()
-            let sceneContextData = self.cameraService.latestSceneContextJPEG()
-            let lockSnapshot = self.cameraService.captureLockSnapshot(isAutoTriggered: false, isControlledBatch: true)
-            self.cameraService.stopCamera()
-
             await self.runAutomatedConsumerScan(
-                thumbnailData: thumbnailData,
-                sceneContextData: sceneContextData,
+                thumbnailData: nil,
+                sceneContextData: nil,
                 lockSnapshot: lockSnapshot,
                 geometryCondition: geometryTag,
                 controlSeriesTag: controlTag,
@@ -361,11 +349,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
             await researchCoordinator.audioEngine.abortImmediately()
         }
         scanProgress = 0.0
-        openCameraAiming(graceDelaySeconds: 2.0)
+        returnToHome()
     }
 
     public func resetToAim() {
-        openCameraAiming(graceDelaySeconds: 1.8)
+        returnToHome()
     }
 
     private func triggerLightHaptic() {
@@ -1105,7 +1093,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
             } catch WarmAudioEngineError.mutedOutputVolume {
                 isConfiguringSession = false
                 warmAudioEngine.stopWarmBatchEngine()
-                flowStep = .aim
+                flowStep = .home
                 scanProgress = 0.0
                 consumerAlertMessage = "Your device volume is muted. Please press Volume Up slightly so Liquid Analyzer can play its acoustic test sound."
                 return
@@ -1295,7 +1283,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     flowStep = .result(lastResultItem)
                     speakResultAnnouncement(for: lastResultItem, autoSavedTargetID: autoSaveBaselineTargetID)
                 } else {
-                    flowStep = .aim
+                    flowStep = .home
                 }
             } else if let lastResultItem {
                 flowStep = .result(lastResultItem)
@@ -1307,7 +1295,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
             await researchCoordinator.audioEngine.abortImmediately()
             if Task.isCancelled { return }
             scanProgress = 0.0
-            flowStep = .aim
+            flowStep = .home
             consumerAlertMessage = friendlyConsumerMessage(for: error)
         }
     }

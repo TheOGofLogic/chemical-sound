@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Primary consumer Scan tab implementing HOME -> AIM -> SCAN -> RESULT -> LISTEN.
+/// Primary consumer Scan tab implementing pure speaker-to-mic acoustic HOME -> SCAN -> RESULT -> LISTEN (camera-free).
 public struct ConsumerScanFlowView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
-    @ObservedObject private var cameraService: CameraTargetingService
     @State private var activeTuneItem: ConsumerScanItem?
     @State private var activeCompositionItem: ConsumerScanItem?
     private enum ActiveScanSheet: Identifiable {
@@ -25,7 +24,6 @@ public struct ConsumerScanFlowView: View {
 
     public init(coordinator: ConsumerScanCoordinator) {
         self.coordinator = coordinator
-        self.cameraService = coordinator.cameraService
     }
 
     public var body: some View {
@@ -46,11 +44,8 @@ public struct ConsumerScanFlowView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 switch coordinator.flowStep {
-                case .home:
+                case .home, .aim:
                     homeDashboardScreen
-                        .transition(.opacity)
-                case .aim:
-                    aimScreen
                         .transition(.opacity)
                 case .scanning:
                     scanningScreen
@@ -116,322 +111,224 @@ public struct ConsumerScanFlowView: View {
         }
     }
 
-    // MARK: - 0. HOME Dashboard (Matches Visual Reference Poster — Camera OFF Until Requested)
+    // MARK: - 0. Sonic-Bat Simple Pure Acoustic Home Screen (No Camera, No Pre-Scan Presets)
+
+    private var activeLiquidLibraryCount: Int {
+        let geom = coordinator.selectedGeometryCondition.rawValue
+        let liquidIDs = Set(
+            coordinator.calibratedPrototypes.compactMap { proto -> String? in
+                let matchesGeom = (proto.geometryCondition?.isEmpty != false) || proto.geometryCondition == geom
+                guard matchesGeom,
+                      proto.targetID != CalibratedAcousticPrototype.emptyContainerTargetID,
+                      proto.targetID != CalibratedAcousticPrototype.solidSurfaceTargetID else {
+                    return nil
+                }
+                return proto.targetID
+            }
+        )
+        return liquidIDs.count
+    }
 
     private var homeDashboardScreen: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                // Hero Logo + Title + Subtitle
-                VStack(spacing: 10) {
-                    HStack(spacing: 14) {
-                        WaterDropSoundLogoView(size: 60)
+            VStack(spacing: 22) {
+                // Clean Acoustic Header
+                HStack(spacing: 14) {
+                    WaterDropSoundLogoView(size: 56)
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Liquid Analyzer")
-                                .font(.system(size: 30, weight: .heavy, design: .rounded))
-                                .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Liquid Analyzer")
+                            .font(.system(size: 28, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
 
-                            Text("See the liquid. Hear the science.")
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
-                        }
+                        Text("Speaker → Mic Blind Acoustic Scan")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 10)
 
-                    Text("Phone-only optical + acoustic screening for colored, cloudy, and fizzy beverages, plus experimental cup comparison.")
-                        .font(.subheadline)
-                        .foregroundStyle(Color(red: 0.20, green: 0.26, blue: 0.36))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer()
                 }
+                .padding(.top, 12)
                 .padding(.horizontal, 20)
 
-                // 4 Colorful Step Badges (1 AIM • 2 SCAN • 3 SEE • 4 LISTEN)
-                HStack(alignment: .top, spacing: 8) {
-                    posterStepBadge(
-                        number: "1",
-                        color: LiquidAnalyzerPalette.scanBlue,
-                        title: "AIM",
-                        subtitle: "Point at liquid",
-                        action: { coordinator.openCameraAiming(graceDelaySeconds: 0.9) }
-                    )
-                    posterStepBadge(
-                        number: "2",
-                        color: LiquidAnalyzerPalette.resultGreenStart,
-                        title: "SCAN",
-                        subtitle: "Sound waves",
-                        action: { coordinator.openCameraAiming(graceDelaySeconds: 0.9) }
-                    )
-                    posterStepBadge(
-                        number: "3",
-                        color: LiquidAnalyzerPalette.compositionOrange,
-                        title: "SEE",
-                        subtitle: "Composition",
-                        action: { openLatestResultOrHistory() }
-                    )
-                    posterStepBadge(
-                        number: "4",
-                        color: LiquidAnalyzerPalette.tunePurple,
-                        title: "LISTEN",
-                        subtitle: "Chemical tune",
-                        action: { openLatestChemicalTune() }
-                    )
-                }
-                .padding(.horizontal, 16)
-
-                // Primary Hero CTA Button (Opens Camera Scanner)
+                // Active Library Status Pill (Tap to inspect / pair / clear)
                 Button(action: {
-                    coordinator.openCameraAiming(graceDelaySeconds: 0.9)
+                    coordinator.selectedTab = .library
                 }) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "camera.viewfinder")
-                            .font(.system(size: 22, weight: .bold))
-                        Text("Start Liquid Scan")
-                            .font(.system(size: 19, weight: .bold, design: .rounded))
-                        Spacer()
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.system(size: 22, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        LiquidAnalyzerPalette.scanBlue,
-                                        LiquidAnalyzerPalette.scanCyan
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                    HStack(spacing: 10) {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(
+                                activeLiquidLibraryCount > 0
+                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                    : LiquidAnalyzerPalette.scanBlue
                             )
-                    )
-                    .shadow(color: LiquidAnalyzerPalette.scanBlue.opacity(0.38), radius: 14, y: 6)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 18)
-
-                // Guided 3-Step Cup Comparator Card (Empty -> Water Blank -> Clear Liquid Identification)
-                Button(action: {
-                    coordinator.openGuidedComparatorWizard()
-                }) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checklist.checked")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
-                            .frame(width: 38, height: 38)
-                            .background(
-                                Circle()
-                                    .fill(LiquidAnalyzerPalette.resultGreenStart.opacity(0.14))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                activeLiquidLibraryCount == 0
+                                    ? "Active Library: Empty (0 Liquids Enrolled)"
+                                    : "Active Library: \(activeLiquidLibraryCount) Liquid\(activeLiquidLibraryCount == 1 ? "" : "s") Enrolled"
                             )
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text("3-Step Cup Comparator")
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.06, green: 0.13, blue: 0.26))
-
-                                if coordinator.hasEmptyBaselineForSelectedGeometry && coordinator.hasWaterBaselineForSelectedGeometry {
-                                    Text("READY")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(LiquidAnalyzerPalette.resultGreenStart.opacity(0.14))
-                                        )
-                                }
-                            }
-                            Text("Experimental stationary same-cup comparator (Empty → Water → Sample) for clear liquids.")
-                                .font(.caption)
-                                .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.46))
-                                .multilineTextAlignment(.leading)
+                            Text(
+                                coordinator.hasEmptyBaselineForSelectedGeometry
+                                    ? "Empty-Cup ΔH Baseline: Active • Frozen LSL-1.0 (d ≤ 1.35 Match)"
+                                    : "Empty-Cup ΔH Baseline: Off • Frozen LSL-1.0 (d ≤ 1.35 Match)"
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         }
-
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(Color(red: 0.40, green: 0.46, blue: 0.56))
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(15)
+                    .padding(14)
                     .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(Color.white)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(LiquidAnalyzerPalette.resultGreenStart.opacity(0.28), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(LiquidAnalyzerPalette.scanBlue.opacity(0.18), lineWidth: 1)
                             )
-                            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
+                            .shadow(color: Color.black.opacity(0.04), radius: 8, y: 3)
                     )
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 18)
 
-                // Collapsible Advanced Lab Batch (R1 20x) — tucked cleanly away so users don't mistake it for the main scan or 3-Step Comparator
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Menu {
-                                ForEach(ControlSeriesTag.allCases, id: \.rawValue) { tag in
-                                    Button {
-                                        coordinator.selectedControlSeriesTag = tag
-                                    } label: {
-                                        if coordinator.selectedControlSeriesTag == tag {
-                                            Label(tag.displayLabel, systemImage: "checkmark")
-                                        } else {
-                                            Text(tag.displayLabel)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "tag.fill")
-                                    Text(coordinator.selectedControlSeriesTag.displayLabel)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    Image(systemName: "chevron.up.chevron.down")
-                                }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
+                // Sonic-Bat Simple Primary Acoustic Cockpit (No Camera, No Pre-Telling)
+                VStack(spacing: 18) {
+                    ZStack {
+                        Circle()
+                            .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
+                            .frame(width: 112, height: 112)
+                        Circle()
+                            .stroke(LiquidAnalyzerPalette.scanCyan.opacity(0.35), lineWidth: 2)
+                            .frame(width: 92, height: 92)
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 56, weight: .semibold))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [LiquidAnalyzerPalette.scanBlue, LiquidAnalyzerPalette.scanCyan],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
                                 )
-                            }
-
-                            Menu {
-                                ForEach(GeometryTestCondition.allCases, id: \.rawValue) { cond in
-                                    Button {
-                                        coordinator.selectedGeometryCondition = cond
-                                    } label: {
-                                        if coordinator.selectedGeometryCondition == cond {
-                                            Label(cond.displayLabel, systemImage: "checkmark")
-                                        } else {
-                                            Text(cond.displayLabel)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "ruler")
-                                    Text(coordinator.selectedGeometryCondition.displayLabel)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    Image(systemName: "chevron.up.chevron.down")
-                                }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
-                                )
-                            }
-                        }
-
-                        Toggle("Auto-Scan When Held Steady", isOn: $coordinator.autoScanWhenSteady)
-                            .font(.caption.weight(.semibold))
-
-                        Button(action: {
-                            coordinator.startRepeatabilityGateR1Batch(count: 20)
-                        }) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "repeat.circle.fill")
-                                    .font(.system(size: 16, weight: .bold))
-                                Text("RUN R1 (20×) LAB BATCH")
-                                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(LiquidAnalyzerPalette.scanBlue)
                             )
-                        }
-                        .buttonStyle(.plain)
                     }
                     .padding(.top, 8)
-                } label: {
-                    HStack {
-                        Label("Advanced Lab Recorder (R1 20×)", systemImage: "slider.horizontal.3")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color(red: 0.22, green: 0.28, blue: 0.38))
-                        Spacer()
+
+                    VStack(spacing: 5) {
+                        Text("Ready for Blind Acoustic Scan")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.06, green: 0.12, blue: 0.24))
+                        Text("Set iPhone bottom speaker & mic beside the vessel. Every scan runs blind—no camera, no preset labels.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
                     }
+
+                    // Primary Big Hero CTA: Instant Blind Single Scan
+                    Button(action: {
+                        coordinator.beginScan()
+                    }) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 22, weight: .bold))
+                            Text("SCAN")
+                                .font(.system(size: 20, weight: .heavy, design: .rounded))
+                                .tracking(0.8)
+                            Spacer()
+                            Text("1× Blind")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            LiquidAnalyzerPalette.scanBlue,
+                                            LiquidAnalyzerPalette.scanCyan
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        )
+                        .shadow(color: LiquidAnalyzerPalette.scanBlue.opacity(0.36), radius: 14, y: 6)
+                    }
+                    .buttonStyle(.plain)
+
+                    // Direct 20x Blind Batch CTA (Exports CSV automatically for validation)
+                    Button(action: {
+                        coordinator.startRepeatabilityGateR1Batch(count: 20)
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "repeat.circle.fill")
+                                .font(.system(size: 20, weight: .bold))
+                            Text("RUN 20× BLIND BATCH")
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                            Spacer()
+                            Text("Auto CSV")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 15)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(LiquidAnalyzerPalette.resultGreenStart)
+                        )
+                        .shadow(color: LiquidAnalyzerPalette.resultGreenStart.opacity(0.28), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(14)
+                .padding(20)
                 .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .fill(Color.white)
-                        .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
+                        .shadow(color: Color.black.opacity(0.06), radius: 14, y: 5)
                 )
                 .padding(.horizontal, 18)
 
-                // 2x2 Pastel Feature Grid (Matches Bottom of Poster)
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
-                    spacing: 12
-                ) {
-                    posterFeatureTile(
-                        icon: "camera.fill",
-                        iconColor: LiquidAnalyzerPalette.scanBlue,
-                        bgColor: Color(red: 0.90, green: 0.95, blue: 1.00),
-                        title: "Camera + Sound",
-                        subtitle: "Uses iPhone camera & audio system",
-                        action: { coordinator.openCameraAiming(graceDelaySeconds: 0.9) }
-                    )
-                    posterFeatureTile(
-                        icon: "flask.fill",
-                        iconColor: LiquidAnalyzerPalette.resultGreenStart,
-                        bgColor: Color(red: 0.90, green: 0.98, blue: 0.93),
-                        title: "Identify Liquids",
-                        subtitle: "Milk, oil, coffee, cola, juice & fizzy drinks",
-                        action: { coordinator.openCameraAiming(graceDelaySeconds: 0.9) }
-                    )
-                    posterFeatureTile(
-                        icon: "chart.bar.fill",
-                        iconColor: LiquidAnalyzerPalette.compositionOrange,
-                        bgColor: Color(red: 1.00, green: 0.95, blue: 0.89),
-                        title: "See Composition",
-                        subtitle: "Formula, pH range & chemical constituents",
-                        action: { openLatestResultOrHistory() }
-                    )
-                    posterFeatureTile(
-                        icon: "music.note",
-                        iconColor: LiquidAnalyzerPalette.tunePurple,
-                        bgColor: Color(red: 0.95, green: 0.91, blue: 1.00),
-                        title: "Hear the Signature",
-                        subtitle: "Play the rainbow Chemical Tune",
-                        action: { openLatestChemicalTune() }
-                    )
-                }
-                .padding(.horizontal, 18)
-
-                // Quick Resume Card if user has a recent scan
+                // Compact Latest Scan Summary Card (Post-Scan Inspection & Save to Library)
                 if let latest = coordinator.history.first {
                     Button(action: {
                         coordinator.openHistoryItem(latest)
                     }) {
                         HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: resultBannerIcon(for: latest.status))
                                 .font(.title3)
-                                .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
+                                .foregroundStyle(
+                                    latest.status == .referenceMatch
+                                        ? LiquidAnalyzerPalette.resultGreenStart
+                                        : LiquidAnalyzerPalette.scanBlue
+                                )
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Last Scan: \(latest.title)")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(Color(red: 0.08, green: 0.13, blue: 0.22))
-                                Text("\(latest.formulaDisplay) • Tap to view or play tune")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(
+                                    String(
+                                        format: "%.0f Hz • %@ • Tap for details or Save to Library",
+                                        latest.measuredPeakHz,
+                                        latest.gateDecision ?? latest.status.rawValue
+                                    )
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -449,17 +346,17 @@ public struct ConsumerScanFlowView: View {
                     .padding(.horizontal, 18)
                 }
 
-                // Bottom Poster Banner
-                VStack(spacing: 4) {
-                    Text("REAL SCIENCE. A SIMPLER WAY.")
-                        .font(.caption.weight(.heavy))
+                // Minimal Footer
+                VStack(spacing: 3) {
+                    Text("BLIND ACOUSTIC MEASUREMENT")
+                        .font(.caption2.weight(.heavy))
                         .tracking(0.8)
-                        .foregroundStyle(Color(red: 0.10, green: 0.20, blue: 0.36))
-                    Text("For Research and Education")
+                        .foregroundStyle(Color(red: 0.16, green: 0.26, blue: 0.42))
+                    Text("Research & Education • No Safety or Chemical Confirmation Claims")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
                 .padding(.bottom, 84)
             }
         }
@@ -477,81 +374,6 @@ public struct ConsumerScanFlowView: View {
         )
     }
 
-    private func posterStepBadge(
-        number: String,
-        color: Color,
-        title: String,
-        subtitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Text(number)
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(color))
-
-                Text(title)
-                    .font(.caption.weight(.heavy))
-                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.25))
-
-                Text(subtitle)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white)
-                    .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func posterFeatureTile(
-        icon: String,
-        iconColor: Color,
-        bgColor: Color,
-        title: String,
-        subtitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(iconColor)
-                    .frame(height: 28)
-
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(iconColor)
-                    .multilineTextAlignment(.center)
-
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(Color(red: 0.25, green: 0.30, blue: 0.38))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, minHeight: 104)
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(bgColor)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     private func openLatestResultOrHistory() {
         if let latest = coordinator.history.first {
             coordinator.stopVoiceAnnouncement()
@@ -559,7 +381,7 @@ public struct ConsumerScanFlowView: View {
                 activeCompositionItem = latest
             }
         } else {
-            coordinator.openCameraAiming(graceDelaySeconds: 0.9)
+            coordinator.beginScan()
         }
     }
 
@@ -572,282 +394,11 @@ public struct ConsumerScanFlowView: View {
             }
             coordinator.tunePlayer.togglePlayPause(for: latest)
         } else {
-            coordinator.openCameraAiming(graceDelaySeconds: 0.9)
+            coordinator.beginScan()
         }
     }
 
-    // MARK: - 1. AIM Screen (`< Liquid Analyzer ⚙` — Auto-Locks on Steady Target OR Tap SCAN)
-
-    private var aimScreen: some View {
-        VStack(spacing: 0) {
-            topBrandHeader(showBackButton: true, showSettingsGear: true) {
-                coordinator.returnToHome()
-            }
-
-            ZStack {
-                cameraService.previewLayerView
-                    .ignoresSafeArea(edges: .horizontal)
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.28),
-                        Color.clear,
-                        Color.clear,
-                        Color.black.opacity(0.56)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                VStack(spacing: 8) {
-                    if let armedStep = coordinator.armedComparatorStep {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checklist.checked")
-                                .font(.caption.weight(.bold))
-                            Text("3-Step Comparator • \(armedStep.stepTitle)")
-                                .font(.caption.weight(.bold))
-                                .lineLimit(1)
-                            Spacer()
-                            Button(action: {
-                                coordinator.cancelArmedComparatorStep()
-                            }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.white.opacity(0.88))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(LiquidAnalyzerPalette.resultGreenStart.opacity(0.92))
-                        )
-                        .padding(.top, 8)
-                    }
-
-                    HStack(spacing: 8) {
-                        Button(action: {
-                            coordinator.autoScanWhenSteady.toggle()
-                        }) {
-                            Label(
-                                coordinator.autoScanWhenSteady ? "Auto-Scan: ON" : "Auto-Scan: OFF",
-                                systemImage: coordinator.autoScanWhenSteady ? "bolt.circle.fill" : "hand.raised.fill"
-                            )
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        coordinator.autoScanWhenSteady
-                                            ? LiquidAnalyzerPalette.compositionOrange.opacity(0.90)
-                                            : Color.black.opacity(0.65)
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-
-                        Button(action: {
-                            cameraService.toggleOpticsLock()
-                        }) {
-                            Label(
-                                cameraService.isOpticsLocked ? "AE/AF/WB Locked" : "Lock AE/AF/WB",
-                                systemImage: cameraService.isOpticsLocked ? "lock.fill" : "lock.open"
-                            )
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        cameraService.isOpticsLocked
-                                            ? LiquidAnalyzerPalette.resultGreenStart.opacity(0.90)
-                                            : Color.black.opacity(0.65)
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.top, 8)
-
-                    // Controlled Geometry & Blind Audit Series Tag (never passed to classifier)
-                    HStack(spacing: 8) {
-                        Menu {
-                            ForEach(GeometryTestCondition.allCases, id: \.rawValue) { cond in
-                                Button {
-                                    coordinator.selectedGeometryCondition = cond
-                                } label: {
-                                    if coordinator.selectedGeometryCondition == cond {
-                                        Label(cond.displayLabel, systemImage: "checkmark")
-                                    } else {
-                                        Text(cond.displayLabel)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(coordinator.selectedGeometryCondition.displayLabel, systemImage: "ruler")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(Color.black.opacity(0.62))
-                                )
-                        }
-
-                        Spacer()
-
-                        Menu {
-                            ForEach(ControlSeriesTag.allCases, id: \.rawValue) { tag in
-                                Button {
-                                    coordinator.selectedControlSeriesTag = tag
-                                } label: {
-                                    if coordinator.selectedControlSeriesTag == tag {
-                                        Label(tag.displayLabel, systemImage: "checkmark")
-                                    } else {
-                                        Text(tag.displayLabel)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(coordinator.selectedControlSeriesTag.displayLabel, systemImage: "tag")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(Color.black.opacity(0.62))
-                                )
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-
-                    // Compact targeting reticle fits cleanly on both iPhone and iPad compatibility viewports
-                    TargetingReticleView(lockProgress: cameraService.targetLockProgress)
-                        .frame(width: 158, height: 170)
-
-                    HStack(spacing: 8) {
-                        if cameraService.targetLockProgress >= 0.25 && coordinator.autoScanWhenSteady {
-                            ProgressView()
-                                .tint(.white)
-                                .scaleEffect(0.8)
-                        }
-                        Text(cameraService.aimInstructionText)
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(
-                                cameraService.targetLockProgress >= 0.50
-                                    ? LiquidAnalyzerPalette.resultGreenStart.opacity(0.86)
-                                    : Color.black.opacity(0.64)
-                            )
-                    )
-                    .animation(.easeInOut(duration: 0.18), value: cameraService.aimInstructionText)
-
-                    Spacer(minLength: 4)
-
-                    // Side-by-side SCAN 1x and RUN R1 (20x) buttons seated cleanly above the floating tab bar
-                    HStack(spacing: 10) {
-                        Button(action: {
-                            coordinator.beginScan()
-                        }) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 16, weight: .bold))
-                                Text(primaryAimScanButtonTitle)
-                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [
-                                                LiquidAnalyzerPalette.scanBlue,
-                                                LiquidAnalyzerPalette.scanCyan
-                                            ],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
-                            )
-                            .shadow(color: LiquidAnalyzerPalette.scanBlue.opacity(0.45), radius: 10, y: 4)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if coordinator.armedComparatorStep == nil {
-                            Button(action: {
-                                coordinator.startRepeatabilityGateR1Batch(count: 20)
-                            }) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "repeat.circle.fill")
-                                        .font(.system(size: 16, weight: .bold))
-                                    Text("RUN R1 (20×)")
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                                }
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [
-                                                    LiquidAnalyzerPalette.resultGreenStart,
-                                                    LiquidAnalyzerPalette.scanBlue
-                                                ],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                        )
-                                )
-                                .shadow(color: LiquidAnalyzerPalette.resultGreenStart.opacity(0.45), radius: 10, y: 4)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.bottom, 76)
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    private var primaryAimScanButtonTitle: String {
-        switch coordinator.armedComparatorStep {
-        case .emptyCup:
-            return "SCAN EMPTY CUP"
-        case .waterBlank:
-            return "SCAN WATER BLANK"
-        case .testSample:
-            return "SCAN TEST LIQUID"
-        case nil:
-            return "SCAN 1×"
-        }
-    }
-
-    // MARK: - 2. SCANNING Screen
+    // MARK: - 1. SCANNING Screen (Camera-Free Acoustic Sonar)
 
     private var scanningScreen: some View {
         ZStack {
@@ -1277,6 +828,10 @@ public struct ConsumerScanFlowView: View {
                         VStack(spacing: 14) {
                             let isAmbiguousResult = (item.gateDecision == "LSL_AMBIGUOUS")
                                 || item.title.localizedCaseInsensitiveContains("ambiguous")
+                                || item.title.localizedCaseInsensitiveContains("borderline")
+                            let isSingleBorderline = isAmbiguousResult
+                                && (item.rejectionReason?.contains("BORDERLINE_CLASS_DISTANCE") == true)
+                                && !(item.rejectionReason?.contains("MULTIPLE_PLAUSIBLE") == true)
                             let headlineTitle: String = {
                                 switch item.status {
                                 case .referenceMatch, .emptyContainer, .nonLiquidMaterial:
@@ -1284,6 +839,7 @@ public struct ConsumerScanFlowView: View {
                                 case .unclearScan:
                                     return "Invalid Measurement"
                                 case .unmatchedSignature:
+                                    if isSingleBorderline { return "Borderline Distance" }
                                     return isAmbiguousResult ? "Ambiguous Result" : "Material Unknown"
                                 }
                             }()
@@ -1298,7 +854,9 @@ public struct ConsumerScanFlowView: View {
                                 case .unclearScan:
                                     return "Please run a new scan"
                                 case .unmatchedSignature:
-                                    return "No validated chemical composition available"
+                                    return isSingleBorderline
+                                        ? "Single class outside match bound (1.35 < d ≤ 1.95)"
+                                        : "No validated chemical composition available"
                                 }
                             }()
                             VStack(spacing: 4) {
@@ -1331,9 +889,11 @@ public struct ConsumerScanFlowView: View {
                                     .multilineTextAlignment(.center)
 
                                 Text(
-                                    isAmbiguousResult
-                                        ? "Ambiguous • Candidates in Technical Details"
-                                        : (item.status == .unmatchedSignature ? "Material Unknown • Not in Active Library" : item.statusBadgeText)
+                                    isSingleBorderline
+                                        ? "Borderline • Single Class Outside Match Bound (d > 1.35)"
+                                        : (isAmbiguousResult
+                                            ? "Ambiguous • Candidates in Technical Details"
+                                            : (item.status == .unmatchedSignature ? "Material Unknown • Not in Active Library" : item.statusBadgeText))
                                 )
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(
@@ -1539,72 +1099,39 @@ public struct ConsumerScanFlowView: View {
                             }
 
                             VStack(spacing: 10) {
-                                // Direct R1 (20x) Batch launcher right on the Result screen
-                                VStack(spacing: 8) {
-                                    HStack(spacing: 8) {
-                                        Menu {
-                                            ForEach(ControlSeriesTag.allCases, id: \.rawValue) { tag in
-                                                Button {
-                                                    coordinator.selectedControlSeriesTag = tag
-                                                } label: {
-                                                    if coordinator.selectedControlSeriesTag == tag {
-                                                        Label(tag.displayLabel, systemImage: "checkmark")
-                                                    } else {
-                                                        Text(tag.displayLabel)
-                                                    }
-                                                }
-                                            }
-                                        } label: {
-                                            HStack(spacing: 5) {
-                                                Image(systemName: "tag.fill")
-                                                Text(coordinator.selectedControlSeriesTag.displayLabel)
-                                                    .lineLimit(1)
-                                                Spacer(minLength: 2)
-                                                Image(systemName: "chevron.up.chevron.down")
-                                            }
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
+                                // Clean Sonic-Bat Blind Re-Scan & 20x Batch actions (no camera, no pre-scan labels)
+                                HStack(spacing: 10) {
+                                    Button(action: {
+                                        coordinator.beginScan()
+                                    }) {
+                                        Label("Scan Again (1×)", systemImage: "waveform")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 11)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .fill(LiquidAnalyzerPalette.scanBlue)
                                             )
-                                        }
-
-                                        Button(action: {
-                                            coordinator.startRepeatabilityGateR1Batch(count: 20)
-                                        }) {
-                                            Label("RUN R1 (20×)", systemImage: "repeat.circle.fill")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 9)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                        .fill(LiquidAnalyzerPalette.resultGreenStart)
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
                                     }
+                                    .buttonStyle(.plain)
+
+                                    Button(action: {
+                                        coordinator.startRepeatabilityGateR1Batch(count: 20)
+                                    }) {
+                                        Label("RUN 20× BATCH", systemImage: "repeat.circle.fill")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 11)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .fill(LiquidAnalyzerPalette.resultGreenStart)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal, 16)
-
-                                Button(action: {
-                                    coordinator.resetToAim()
-                                }) {
-                                    Label(
-                                        (item.status == .unclearScan || item.status == .nonLiquidMaterial)
-                                            ? "Aim at a Liquid & Scan Again"
-                                            : "Open Camera (Auto-Scan OFF)",
-                                        systemImage: "camera.viewfinder"
-                                    )
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
 
                                 if let f = item.measuredFeatures, f.dominantPeakHz.isFinite, f.dominantPeakHz > 0.0 {
                                     let pairPayload: [ConsumerScanItem] = {
@@ -1619,36 +1146,18 @@ public struct ConsumerScanFlowView: View {
                                     }) {
                                         Label(
                                             pairPayload.count > 1
-                                                ? "Pair \(pairPayload.count)× Scan with Library (Empty / Water / Oil...)"
-                                                : "Pair This Scan with Library (Empty / Water / Oil...)",
+                                                ? "Save \(pairPayload.count)× Batch to Library..."
+                                                : "Save This Scan to Library...",
                                             systemImage: "link.badge.plus"
                                         )
                                         .font(.caption.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 16)
+                                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                        .padding(.horizontal, 18)
                                         .padding(.vertical, 10)
                                         .background(
                                             Capsule(style: .continuous)
-                                                .fill(LiquidAnalyzerPalette.resultGreenStart)
+                                                .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
                                         )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                if item.measuredFeatures != nil && item.status != .unclearScan {
-                                    Button(action: {
-                                        activeSheet = .calibration(item)
-                                    }) {
-                                        Label("Calibrate Setup (Empty / Water / Salt...)", systemImage: "scope")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 8)
-                                            .background(
-                                                Capsule(style: .continuous)
-                                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
-                                            )
-                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }

@@ -41,7 +41,7 @@ public struct ConsumerRootView: View {
         TabView(selection: $consumer.selectedTab) {
             ConsumerScanFlowView(coordinator: consumer)
                 .tabItem {
-                    Label("Scan", systemImage: "camera.fill")
+                    Label("Scan", systemImage: "waveform")
                 }
                 .tag(ConsumerTab.scan)
 
@@ -866,7 +866,6 @@ public struct ConsumerMoreView: View {
             Form {
                 Section("Experience") {
                     Toggle("Voice Result Announcements", isOn: $consumer.voiceAnnouncementsEnabled)
-                    Toggle("Auto-Scan When Held Steady", isOn: $consumer.autoScanWhenSteady)
                     Toggle("Auto-Play Chemical Tune on Open", isOn: $consumer.autoPlayTunePreview)
                     Toggle("Vibration Feedback", isOn: $consumer.hapticsEnabled)
                 }
@@ -882,14 +881,6 @@ public struct ConsumerMoreView: View {
                         showLibraryBrowser = true
                     } label: {
                         Label("Browse Active Library & 108-Liquid Catalog", systemImage: "books.vertical.fill")
-                    }
-                    Button {
-                        consumer.selectedTab = .scan
-                        DispatchQueue.main.async {
-                            consumer.openGuidedComparatorWizard()
-                        }
-                    } label: {
-                        Label("Open 3-Step Cup Comparator", systemImage: "checklist.checked")
                     }
                     if !consumer.calibratedPrototypes.isEmpty {
                         Button("Reset Calibrated Standards", role: .destructive) {
@@ -921,7 +912,7 @@ public struct ConsumerMoreView: View {
                     LabeledContent("Application", value: "Liquid Analyzer")
                     LabeledContent(
                         "Version",
-                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.4") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "37") • Outcome-First Recognition)"
+                        value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.8.5") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "38") • Pure Acoustic UI)"
                     )
                 }
             }
@@ -1036,6 +1027,9 @@ private struct BurstLibraryComparisonCard: View {
                     case .match:
                         return "MATCH → \(eval.result.identityResult.matchedDisplayName ?? "Validated")"
                     case .ambiguous:
+                        if eval.result.identityResult.plausibleCandidates.count <= 1 {
+                            return "BORDERLINE (Single Class — Outside Match Bound)"
+                        }
                         return "AMBIGUOUS (Multiple Classes)"
                     case .unknown:
                         return "UNKNOWN (Outside Active Library)"
@@ -1081,7 +1075,7 @@ private struct BurstLibraryComparisonCard: View {
 
                 if !eval.result.diagnosticRankedCandidates.isEmpty {
                     Divider()
-                    Text("Input Signal vs. Active Library (Distance ≤ 1.55 = Match)")
+                    Text("Input Signal vs. Active Library (d ≤ 1.35 Match • ≤ 1.95 Borderline)")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                     ForEach(Array(eval.result.diagnosticRankedCandidates.prefix(6).enumerated()), id: \.offset) { idx, cand in
@@ -1526,6 +1520,9 @@ public struct ActiveLibraryBrowserView: View {
                             case .match:
                                 return "IDENTIFIED: \(eval.result.identityResult.matchedDisplayName ?? "MATCH")"
                             case .ambiguous:
+                                if eval.result.identityResult.plausibleCandidates.count <= 1 {
+                                    return "BORDERLINE: Single Class Outside Match Bound (1.35 < d ≤ 1.95)"
+                                }
                                 return "AMBIGUOUS: Multiple Overlapping Signatures"
                             case .unknown:
                                 return "UNKNOWN — SUBSTANCE NOT IN LIBRARY"
@@ -1564,7 +1561,7 @@ public struct ActiveLibraryBrowserView: View {
                                     .foregroundStyle(.secondary)
                             } else {
                                 Divider()
-                                Text("Ranked Search Results (Lower Distance = Closer Match; > 1.95 = Outside Library)")
+                                Text("Ranked Search Results (≤ 1.35 Match • ≤ 1.95 Borderline • > 1.95 Outside)")
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 ForEach(Array(eval.result.diagnosticRankedCandidates.enumerated()), id: \.offset) { idx, cand in
