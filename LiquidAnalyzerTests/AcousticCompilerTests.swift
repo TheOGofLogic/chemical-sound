@@ -434,6 +434,90 @@ final class AcousticCompilerTests: XCTestCase {
         XCTAssertTrue(eval.reasonCodes.contains("QUALITY_LOW_PERSISTENCE"))
     }
 
+    // MARK: - U16: Domain F Reference SI Properties Loader
+
+    func testU16ReferencePhysicsCatalogLoadsSIPropertiesForWaterOilAndEmpty() throws {
+        let water = try XCTUnwrap(store.chemicalRecord(id: "H2O_DIST")?.referencePhysics)
+        XCTAssertEqual(water.referenceTemperatureC, 20.0, accuracy: 1e-6)
+        XCTAssertEqual(water.soundSpeedMPerS ?? 0.0, 1_482.3, accuracy: 0.5)
+        XCTAssertEqual(water.acousticImpedanceMRayl ?? 0.0, 1.480, accuracy: 0.01)
+        XCTAssertEqual(water.nonlinearParameterBOverA ?? 0.0, 5.0, accuracy: 0.1)
+        XCTAssertEqual(water.surfaceTensionMNPerM ?? 0.0, 72.8, accuracy: 0.5)
+
+        let oil = try XCTUnwrap(store.chemicalRecord(id: "OIL_VEG_SOY")?.referencePhysics)
+        XCTAssertEqual(oil.soundSpeedMPerS ?? 0.0, 1_460.0, accuracy: 1.0)
+        XCTAssertEqual(oil.nonlinearParameterBOverA ?? 0.0, 9.6, accuracy: 0.2)
+
+        let empty = try XCTUnwrap(store.chemicalRecord(id: "EMPTY_VESSEL_CTRL")?.referencePhysics)
+        XCTAssertEqual(empty.soundSpeedMPerS ?? 0.0, 343.2, accuracy: 0.5)
+        XCTAssertNil(empty.surfaceTensionMNPerM)
+    }
+
+    // MARK: - U17: Per-Domain Match Breakdown & Honest Unvalidated Domains
+
+    func testU17CandidateMatchCarriesPerDomainBreakdownWithHonestUnvalidatedDomains() throws {
+        let waterSig = try trainAndCompile(
+            chemicalID: "H2O_DIST",
+            peakBase: 2_250.0,
+            decayBase: 320.0,
+            centroidBase: 2_350.0,
+            subBandBase: 0.0
+        )
+        _ = try enrollment.validateAndActivate(
+            signatureID: waterSig.id,
+            heldOutTargetScans: makeAcquisitions(count: 6, chemicalID: "H2O_DIST", peakBase: 2_252.0, decayBase: 322.0, centroidBase: 2_352.0, subBandBase: 0.0),
+            negativeControlScans: makeAcquisitions(count: 6, chemicalID: "EMPTY_VESSEL_CTRL", peakBase: 2_850.0, decayBase: 920.0, centroidBase: 2_950.0, subBandBase: 6.0)
+        )
+
+        let res = compiler.classify(
+            features: makeFeatureVector(peakHz: 2_250.0, decay: 320.0, centroid: 2_350.0, subBand: 0.0),
+            quality: goodQuality(),
+            context: defaultContext()
+        )
+        let best = try XCTUnwrap(res.candidates.first)
+        XCTAssertEqual(best.domainBreakdown.count, 5)
+
+        let byDomain = Dictionary(uniqueKeysWithValues: best.domainBreakdown.map { ($0.domain, $0) })
+        XCTAssertEqual(byDomain[.domainAPropagation]?.provenance, .unvalidated)
+        XCTAssertNil(byDomain[.domainAPropagation]?.agreementScore)
+        XCTAssertEqual(byDomain[.domainDNonlinear]?.provenance, .unvalidated)
+        XCTAssertNil(byDomain[.domainDNonlinear]?.agreementScore)
+        XCTAssertEqual(byDomain[.domainBAttenuation]?.provenance, .measured)
+        XCTAssertGreaterThan(byDomain[.domainBAttenuation]?.agreementScore ?? 0.0, 0.90)
+        XCTAssertEqual(byDomain[.domainCResonance]?.provenance, .measured)
+        XCTAssertGreaterThan(byDomain[.domainCResonance]?.agreementScore ?? 0.0, 0.90)
+        XCTAssertEqual(byDomain[.domainEInterface]?.provenance, .derivedExperimental)
+        XCTAssertNotNil(byDomain[.domainEInterface]?.agreementScore)
+    }
+
+    // MARK: - U18: Multi-Domain Disagreement Exposed When Attenuation Matches But Resonance Differs
+
+    func testU18PerDomainBreakdownExposesResonanceDisagreementDespiteAttenuationMatch() throws {
+        let waterSig = try trainAndCompile(
+            chemicalID: "H2O_DIST",
+            peakBase: 2_250.0,
+            decayBase: 320.0,
+            centroidBase: 2_350.0,
+            subBandBase: 0.0
+        )
+        _ = try enrollment.validateAndActivate(
+            signatureID: waterSig.id,
+            heldOutTargetScans: makeAcquisitions(count: 6, chemicalID: "H2O_DIST", peakBase: 2_252.0, decayBase: 322.0, centroidBase: 2_352.0, subBandBase: 0.0),
+            negativeControlScans: makeAcquisitions(count: 6, chemicalID: "EMPTY_VESSEL_CTRL", peakBase: 2_850.0, decayBase: 920.0, centroidBase: 2_950.0, subBandBase: 6.0)
+        )
+
+        // Same attenuation/sub-bands as Water, but shifted resonant peaks (+700 Hz)
+        let shiftedResonance = makeFeatureVector(peakHz: 2_950.0, decay: 320.0, centroid: 3_050.0, subBand: 0.0)
+        let res = compiler.classify(features: shiftedResonance, quality: goodQuality(), context: defaultContext())
+        let top = try XCTUnwrap(res.candidates.first)
+        let byDomain = Dictionary(uniqueKeysWithValues: top.domainBreakdown.map { ($0.domain, $0) })
+
+        let attAgree = try XCTUnwrap(byDomain[.domainBAttenuation]?.agreementScore)
+        let resAgree = try XCTUnwrap(byDomain[.domainCResonance]?.agreementScore)
+        XCTAssertGreaterThan(attAgree, 0.90)
+        XCTAssertLessThan(resAgree, 0.20)
+    }
+
     // MARK: - Helpers
 
     private func defaultContext(vesselType: String = "Plastic Beaker 100mL") -> AcquisitionContext {

@@ -225,6 +225,7 @@ public final class AcousticCompilerStore: @unchecked Sendable {
                         description: entry.knownReferenceDescription?.nominalConcentrationNote,
                         aliases: [],
                         properties: props,
+                        referencePhysics: ReferencePhysicsCatalogLoader.referenceProperties(forChemicalRecordID: entry.entryID),
                         sourceNotes: entry.knownReferenceDescription?.disclaimer
                     )
                 )
@@ -287,7 +288,9 @@ public final class AcousticCompilerStore: @unchecked Sendable {
 
         let presentIDs = Set(records.map(\.id))
         for seed in coreSeeds where !presentIDs.contains(seed.id) {
-            records.insert(seed, at: 0)
+            var enriched = seed
+            enriched.referencePhysics = ReferencePhysicsCatalogLoader.referenceProperties(forChemicalRecordID: seed.id)
+            records.insert(enriched, at: 0)
         }
         return records
     }
@@ -733,6 +736,7 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
             let (dist, dims) = SignatureCompiler.distance(vector: features, to: sig)
             let sim = dist.isFinite ? exp(-0.5 * dist) : 0.0
             let passed = dist.isFinite && dist <= policy.acceptanceDistanceThreshold
+            let domains = AFVDomainPartition.evaluateDomains(vector: features, signature: sig)
             return CandidateMatch(
                 signatureID: sig.id,
                 chemicalRecordID: sig.chemicalRecordID,
@@ -740,7 +744,8 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
                 distance: dist,
                 similarity: sim,
                 passedAcceptanceGate: passed,
-                comparedDimensionCount: dims
+                comparedDimensionCount: dims,
+                domainBreakdown: domains
             )
         }.sorted { $0.distance < $1.distance }
 

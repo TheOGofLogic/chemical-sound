@@ -63,6 +63,12 @@ public struct CompilerTranslationCardView: View {
                                 .font(.caption)
                                 .foregroundStyle(Color(red: 0.20, green: 0.26, blue: 0.36))
                         }
+                        if let phys = rec.referencePhysics {
+                            referencePhysicsMiniStrip(phys)
+                        }
+                        if let best = compilerResult.candidates.first, !best.domainBreakdown.isEmpty {
+                            domainBreakdownView(best.domainBreakdown)
+                        }
                         Text(CompilerResult.nonProofDisclaimer)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -117,7 +123,7 @@ public struct CompilerTranslationCardView: View {
     @ViewBuilder
     private var candidateDistanceList: some View {
         if !compilerResult.candidates.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(compilerResult.candidates.prefix(3)) { cand in
                     HStack {
                         Text(cand.displayLabel)
@@ -129,8 +135,90 @@ public struct CompilerTranslationCardView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if let top = compilerResult.candidates.first, !top.domainBreakdown.isEmpty {
+                    domainBreakdownView(top.domainBreakdown)
+                        .padding(.top, 4)
+                }
             }
         }
+    }
+
+    private func referencePhysicsMiniStrip(_ phys: ReferencePhysicalProperties) -> some View {
+        var parts: [String] = []
+        if let c = phys.soundSpeedMPerS { parts.append(String(format: "c = %.0f m/s", c)) }
+        if let z = phys.acousticImpedanceMRayl { parts.append(String(format: "Z = %.2f MRayl", z)) }
+        if let ba = phys.nonlinearParameterBOverA { parts.append(String(format: "B/A = %.1f", ba)) }
+        if let st = phys.surfaceTensionMNPerM { parts.append(String(format: "γ = %.1f mN/m", st)) }
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                provenanceBadge(.reference)
+                Text(String(format: "Literature @ %.0f °C (Not phone-measured)", phys.referenceTemperatureC))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            if !parts.isEmpty {
+                Text(parts.joined(separator: " • "))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color(red: 0.16, green: 0.24, blue: 0.38))
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(red: 0.95, green: 0.97, blue: 1.0))
+        )
+    }
+
+    private func domainBreakdownView(_ domains: [DomainAgreementScore]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Per-Domain Match Breakdown")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+            ForEach(domains) { d in
+                HStack(spacing: 6) {
+                    Text(d.domain.shortTitle)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                    provenanceBadge(d.provenance)
+                    Spacer()
+                    if let agree = d.agreementScore {
+                        Text(String(format: "%.0f%%", agree * 100.0))
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                    } else {
+                        Text("N/A")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(red: 0.96, green: 0.97, blue: 0.99))
+        )
+    }
+
+    private func provenanceBadge(_ provenance: AttributeProvenance) -> some View {
+        let color: Color = {
+            switch provenance {
+            case .measured: return LiquidAnalyzerPalette.resultGreenStart
+            case .reference: return LiquidAnalyzerPalette.scanBlue
+            case .derivedExperimental: return LiquidAnalyzerPalette.compositionOrange
+            case .unvalidated: return .secondary
+            }
+        }()
+        return Text(provenance.badgeLabel)
+            .font(.system(size: 8.5, weight: .heavy))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(color.opacity(0.14))
+            )
     }
 
     private func trainActionButton(title: String) -> some View {
@@ -453,11 +541,11 @@ public struct AcousticCompilerLabView: View {
     private var dualStatusChemicalLibraryCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Chemical Library (\(coordinator.compilerChemicalRecords.count))", systemImage: "books.vertical.fill")
+                Label("Physical-Acoustic Library (\(coordinator.compilerChemicalRecords.count))", systemImage: "books.vertical.fill")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
                 Spacer()
-                Text("Tap to Train")
+                Text("6-Domain Schema")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -498,9 +586,22 @@ public struct AcousticCompilerLabView: View {
                                         .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
                                 }
                             }
-                            Text("Chemical information: Present")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Text("Chemical information: Present")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                if rec.referencePhysics != nil {
+                                    Text("REFERENCE SI")
+                                        .font(.system(size: 8.5, weight: .heavy))
+                                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.14))
+                                        )
+                                }
+                            }
                             Text(
                                 acceptedCount > 0
                                     ? "Acoustic training: \(acceptedCount) accepted (\(acqs.count) total)"
@@ -656,6 +757,94 @@ private struct CompilerTrainSubstanceSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
+                // 6-Domain Physical-Acoustic Profile (Strict REFERENCE / MEASURED / UNVALIDATED Separation)
+                Section("6-Domain Physical-Acoustic Profile") {
+                    domainOverviewRow(
+                        title: "Domain A: Propagation",
+                        badge: AttributeProvenance.unvalidated.badgeLabel,
+                        badgeColor: .secondary,
+                        detail: "Bulk velocity / dispersion unvalidated on phone audio (requires calibrated MHz or Photoacoustic apparatus)."
+                    )
+                    domainOverviewRow(
+                        title: "Domain B: Attenuation",
+                        badge: AttributeProvenance.measured.badgeLabel,
+                        badgeColor: LiquidAnalyzerPalette.resultGreenStart,
+                        detail: "Measured broadband decay slope (dB/s), mid-to-high balance, and 6 sub-band energy profiles."
+                    )
+                    domainOverviewRow(
+                        title: "Domain C: Resonance",
+                        badge: AttributeProvenance.measured.badgeLabel,
+                        badgeColor: LiquidAnalyzerPalette.resultGreenStart,
+                        detail: "Measured dominant peak, spectral centroid, and up to 4 mask-aware candidate peak frequencies."
+                    )
+                    domainOverviewRow(
+                        title: "Domain D: Nonlinear Response",
+                        badge: AttributeProvenance.unvalidated.badgeLabel,
+                        badgeColor: .secondary,
+                        detail: "Acoustic nonlinearity (B/A, harmonics) is unvalidated on the current smartphone speaker/mic."
+                    )
+                    domainOverviewRow(
+                        title: "Domain E: Interface & Coupling",
+                        badge: AttributeProvenance.derivedExperimental.badgeLabel,
+                        badgeColor: LiquidAnalyzerPalette.compositionOrange,
+                        detail: "High-frequency scatter (5.5–8.5 kHz) and coupled vessel-interface response (experimental)."
+                    )
+                    if let phys = record.referencePhysics {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Domain F: Reference Physics (\(String(format: "%.0f °C", phys.referenceTemperatureC)))")
+                                    .font(.caption.weight(.bold))
+                                Spacer()
+                                Text(AttributeProvenance.reference.badgeLabel)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(LiquidAnalyzerPalette.scanBlue.opacity(0.14)))
+                            }
+                            if let c = phys.soundSpeedMPerS {
+                                let slopeTxt = phys.thermalVelocitySlopeMPerSK.map { String(format: " (%+.1f m/s·K)", $0) } ?? ""
+                                Text(String(format: "• Propagation velocity c: %.1f m/s%@", c, slopeTxt))
+                            }
+                            if let z = phys.acousticImpedanceMRayl {
+                                Text(String(format: "• Acoustic impedance Z: %.3f MRayl", z))
+                            }
+                            if let att = phys.attenuationDBPerMAt1MHz {
+                                Text(String(format: "• Attenuation @ 1 MHz: %.3f dB/m", att))
+                            }
+                            if let ba = phys.nonlinearParameterBOverA {
+                                Text(String(format: "• Nonlinear parameter B/A: %.2f", ba))
+                            }
+                            if let st = phys.surfaceTensionMNPerM {
+                                Text(String(format: "• Surface tension γ: %.1f mN/m", st))
+                            }
+                            if let rho = phys.densityKgPerM3 {
+                                Text(String(format: "• Density ρ: %.1f kg/m³", rho))
+                            }
+                            if let vis = phys.dynamicViscosityPaS {
+                                Text(String(format: "• Dynamic viscosity η: %.4f Pa·s", vis))
+                            }
+                            if let disp = phys.dispersionNote {
+                                Text("• Dispersion: \(disp)")
+                            }
+                            if let cite = phys.sourceCitation {
+                                Text("Source: \(cite) — Reference science only; not measured by iPhone.")
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 2)
+                            }
+                        }
+                        .font(.caption2)
+                        .padding(.vertical, 2)
+                    } else {
+                        domainOverviewRow(
+                            title: "Domain F: Reference Physics",
+                            badge: AttributeProvenance.reference.badgeLabel,
+                            badgeColor: LiquidAnalyzerPalette.scanBlue,
+                            detail: "No curated SI reference table linked for this entry yet (missing values are never fabricated)."
+                        )
+                    }
+                }
+
                 Section("Physical Operating Context") {
                     TextField("Vessel type (e.g., Plastic Beaker)", text: $vesselType)
                     HStack {
@@ -741,6 +930,26 @@ private struct CompilerTrainSubstanceSheet: View {
             didCompileSuccess = false
             statusMessage = res.errorMessage ?? "Compilation failed."
         }
+    }
+
+    private func domainOverviewRow(title: String, badge: String, badgeColor: Color, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                Spacer()
+                Text(badge)
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(badgeColor.opacity(0.14)))
+            }
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 }
 

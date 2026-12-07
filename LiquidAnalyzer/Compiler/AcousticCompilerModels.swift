@@ -12,6 +12,7 @@ public struct ChemicalRecord: Codable, Equatable, Identifiable, Sendable {
     public var description: String?
     public var aliases: [String]
     public var properties: [String: String]
+    public var referencePhysics: ReferencePhysicalProperties?
     public var sourceNotes: String?
     public var createdAt: Date
     public var updatedAt: Date
@@ -24,6 +25,7 @@ public struct ChemicalRecord: Codable, Equatable, Identifiable, Sendable {
         description: String? = nil,
         aliases: [String] = [],
         properties: [String: String] = [:],
+        referencePhysics: ReferencePhysicalProperties? = nil,
         sourceNotes: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -35,6 +37,7 @@ public struct ChemicalRecord: Codable, Equatable, Identifiable, Sendable {
         self.description = description
         self.aliases = aliases
         self.properties = properties
+        self.referencePhysics = referencePhysics
         self.sourceNotes = sourceNotes
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -541,6 +544,7 @@ public struct CandidateMatch: Codable, Equatable, Identifiable, Sendable {
     public let similarity: Double
     public let passedAcceptanceGate: Bool
     public let comparedDimensionCount: Int
+    public let domainBreakdown: [DomainAgreementScore]
 
     public init(
         signatureID: UUID,
@@ -549,7 +553,8 @@ public struct CandidateMatch: Codable, Equatable, Identifiable, Sendable {
         distance: Double,
         similarity: Double,
         passedAcceptanceGate: Bool,
-        comparedDimensionCount: Int
+        comparedDimensionCount: Int,
+        domainBreakdown: [DomainAgreementScore] = []
     ) {
         self.signatureID = signatureID
         self.chemicalRecordID = chemicalRecordID
@@ -558,6 +563,7 @@ public struct CandidateMatch: Codable, Equatable, Identifiable, Sendable {
         self.similarity = similarity
         self.passedAcceptanceGate = passedAcceptanceGate
         self.comparedDimensionCount = comparedDimensionCount
+        self.domainBreakdown = domainBreakdown
     }
 }
 
