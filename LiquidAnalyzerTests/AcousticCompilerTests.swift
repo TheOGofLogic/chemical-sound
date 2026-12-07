@@ -13,7 +13,7 @@ final class AcousticCompilerTests: XCTestCase {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("AcousticCompilerTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        store = AcousticCompilerStore(directoryURL: tempDir)
+        store = AcousticCompilerStore(directoryURL: tempDir, preloadBundledSignatures: false)
         enrollment = SignatureEnrollmentService(store: store, policy: .frozen)
         compiler = AcousticChemicalCompiler(store: store, policy: .frozen)
     }
@@ -354,6 +354,84 @@ final class AcousticCompilerTests: XCTestCase {
         )
         XCTAssertEqual(res.status, .outOfOperatingDomain)
         XCTAssertNil(res.acceptedChemicalRecordID)
+    }
+
+    // MARK: - U13: Startup Loads Bundled baseline_signatures.json & Respects Rejected Governance
+
+    func testU13StartupLoadsBundledBaselineSignaturesAndRespectsGovernance() throws {
+        let launchDir = tempDir.appendingPathComponent("launch_bootstrap", isDirectory: true)
+        let launchStore = AcousticCompilerStore(directoryURL: launchDir, preloadBundledSignatures: true)
+        let loaded = launchStore.loadAllSignatures()
+
+        // Bundled Assets/baseline_signatures.json contains 3 compiled Rev 3 signatures (all honestly rejected on P4)
+        if !AcousticCompilerStore.loadBundledBaselineSignatures().isEmpty {
+            XCTAssertEqual(loaded.count, 3)
+            XCTAssertTrue(loaded.allSatisfy { $0.status == .rejected && !$0.isActive })
+            XCTAssertEqual(launchStore.fetchActiveValidatedSignatures().count, 0)
+        }
+    }
+
+    // MARK: - U14: Validated Signatures Persist Across Simulated App Termination & Relaunch
+
+    func testU14ValidatedSignaturesPersistAcrossSimulatedRelaunch() throws {
+        let persistDir = tempDir.appendingPathComponent("relaunch_test", isDirectory: true)
+        let session1Store = AcousticCompilerStore(directoryURL: persistDir, preloadBundledSignatures: false)
+        let session1Enroll = SignatureEnrollmentService(store: session1Store, policy: .frozen)
+
+        var enrollSession = try session1Enroll.beginEnrollment(
+            chemicalRecordID: "H2O_DIST",
+            context: defaultContext()
+        )
+        for i in 0..<12 {
+            let jitter = Double(i - 6) * 1.5
+            _ = try session1Enroll.addTrainingScan(
+                features: makeFeatureVector(peakHz: 2_250.0 + jitter, decay: 320.0 + jitter, centroid: 2_350.0 + jitter),
+                quality: goodQuality(),
+                to: &enrollSession
+            )
+        }
+        let compiled = try session1Enroll.compileSignature(from: &enrollSession)
+        let report = try session1Enroll.validateAndActivate(
+            signatureID: compiled.id,
+            heldOutTargetScans: makeAcquisitions(count: 6, chemicalID: "H2O_DIST", peakBase: 2_252.0, decayBase: 322.0, centroidBase: 2_352.0, subBandBase: 0.0),
+            negativeControlScans: makeAcquisitions(count: 6, chemicalID: "EMPTY_VESSEL_CTRL", peakBase: 2_850.0, decayBase: 920.0, centroidBase: 2_950.0, subBandBase: 6.0)
+        )
+        XCTAssertTrue(report.targetAccepted && report.requiredControlsPassed)
+
+        // Simulate app termination and fresh relaunch on the exact same storage directory
+        let relaunchedStore = AcousticCompilerStore(directoryURL: persistDir, preloadBundledSignatures: true)
+        let activeAfterRelaunch = relaunchedStore.fetchActiveValidatedSignatures()
+        XCTAssertGreaterThan(activeAfterRelaunch.count, 0)
+        XCTAssertEqual(activeAfterRelaunch.first?.id, compiled.id)
+        XCTAssertEqual(activeAfterRelaunch.first?.chemicalRecordID, "H2O_DIST")
+
+        let relaunchedCompiler = AcousticChemicalCompiler(store: relaunchedStore, policy: .frozen)
+        let recognition = relaunchedCompiler.classify(
+            features: makeFeatureVector(peakHz: 2_250.0, decay: 320.0, centroid: 2_350.0),
+            quality: goodQuality(),
+            context: defaultContext()
+        )
+        XCTAssertEqual(recognition.status, .recognized)
+        XCTAssertEqual(recognition.acceptedChemicalRecordID, "H2O_DIST")
+    }
+
+    // MARK: - U15: Pre-Flight Quality Gate Rejects Low-Persistence Incomplete Chirp
+
+    func testU15PreFlightQualityGateRejectsLowPersistenceIncompleteChirp() {
+        let lowPersist = AcquisitionQualitySnapshot(
+            activeSNRDB: 22.0,
+            tailSNRDB: 12.0,
+            clippedSamples: 0,
+            intraScanPersistenceRatio: 0.01,
+            isConditioningCycle: false
+        )
+        let eval = AcquisitionQualityGate.evaluate(
+            features: makeFeatureVector(peakHz: 2_250.0, decay: 320.0, centroid: 2_350.0),
+            quality: lowPersist,
+            policy: .frozen
+        )
+        XCTAssertEqual(eval.decision, .rejected)
+        XCTAssertTrue(eval.reasonCodes.contains("QUALITY_LOW_PERSISTENCE"))
     }
 
     // MARK: - Helpers

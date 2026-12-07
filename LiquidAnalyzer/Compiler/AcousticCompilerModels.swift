@@ -260,17 +260,20 @@ public struct AcquisitionQualitySnapshot: Codable, Equatable, Sendable {
     public let activeSNRDB: Double
     public let tailSNRDB: Double
     public let clippedSamples: Int
+    public let intraScanPersistenceRatio: Double
     public let isConditioningCycle: Bool
 
     public init(
         activeSNRDB: Double,
         tailSNRDB: Double,
         clippedSamples: Int,
+        intraScanPersistenceRatio: Double = 0.85,
         isConditioningCycle: Bool = false
     ) {
         self.activeSNRDB = activeSNRDB
         self.tailSNRDB = tailSNRDB
         self.clippedSamples = clippedSamples
+        self.intraScanPersistenceRatio = intraScanPersistenceRatio
         self.isConditioningCycle = isConditioningCycle
     }
 
@@ -279,6 +282,7 @@ public struct AcquisitionQualitySnapshot: Codable, Equatable, Sendable {
             activeSNRDB: scanItem.measuredFeatures?.activeSNRDB ?? 0.0,
             tailSNRDB: scanItem.measuredFeatures?.tailSNRDB ?? 0.0,
             clippedSamples: scanItem.measuredFeatures?.clippedSamples ?? 0,
+            intraScanPersistenceRatio: scanItem.measuredFeatures?.intraScanPersistenceRatio ?? 0.0,
             isConditioningCycle: scanItem.isConditioningCycle
         )
     }
@@ -622,6 +626,7 @@ public struct CompilerValidationPolicy: Codable, Equatable, Sendable {
     public let maxClippedSamples: Int
     public let minActiveSNRDB: Double
     public let minTailSNRDB: Double
+    public let minPersistenceRatio: Double
     public let minimumAcceptedTrainingScans: Int
     public let minimumPositiveValidationScans: Int
     public let minimumNegativeValidationScans: Int
@@ -636,6 +641,7 @@ public struct CompilerValidationPolicy: Codable, Equatable, Sendable {
         maxClippedSamples: 8,
         minActiveSNRDB: 6.0,
         minTailSNRDB: 2.2,
+        minPersistenceRatio: 0.05,
         minimumAcceptedTrainingScans: 10,
         minimumPositiveValidationScans: 5,
         minimumNegativeValidationScans: 5,
@@ -651,6 +657,7 @@ public struct CompilerValidationPolicy: Codable, Equatable, Sendable {
         maxClippedSamples: Int,
         minActiveSNRDB: Double,
         minTailSNRDB: Double,
+        minPersistenceRatio: Double = 0.05,
         minimumAcceptedTrainingScans: Int,
         minimumPositiveValidationScans: Int,
         minimumNegativeValidationScans: Int,
@@ -664,6 +671,7 @@ public struct CompilerValidationPolicy: Codable, Equatable, Sendable {
         self.maxClippedSamples = maxClippedSamples
         self.minActiveSNRDB = minActiveSNRDB
         self.minTailSNRDB = minTailSNRDB
+        self.minPersistenceRatio = minPersistenceRatio
         self.minimumAcceptedTrainingScans = minimumAcceptedTrainingScans
         self.minimumPositiveValidationScans = minimumPositiveValidationScans
         self.minimumNegativeValidationScans = minimumNegativeValidationScans

@@ -21,6 +21,9 @@ public enum AcquisitionQualityGate {
         if !quality.tailSNRDB.isFinite || quality.tailSNRDB < policy.minTailSNRDB {
             reasons.append("QUALITY_LOW_TAIL_SNR")
         }
+        if !quality.intraScanPersistenceRatio.isFinite || quality.intraScanPersistenceRatio < policy.minPersistenceRatio {
+            reasons.append("QUALITY_LOW_PERSISTENCE")
+        }
         if !features.dominantPeakHz.isFinite || features.dominantPeakHz <= 0.0 {
             reasons.append("QUALITY_NO_DOMINANT_PEAK")
         }
@@ -45,7 +48,7 @@ public final class AcousticCompilerStore: @unchecked Sendable {
 
     private var cachedCatalogRecords: [ChemicalRecord]
 
-    public init(directoryURL: URL? = nil) {
+    public init(directoryURL: URL? = nil, preloadBundledSignatures: Bool = true) {
         let baseDir: URL = directoryURL ?? {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
@@ -56,6 +59,31 @@ public final class AcousticCompilerStore: @unchecked Sendable {
         self.signaturesURL = baseDir.appendingPathComponent("acoustic_signatures.json")
         self.customRecordsURL = baseDir.appendingPathComponent("custom_chemical_records.json")
         self.cachedCatalogRecords = Self.loadBundledChemicalRecords()
+
+        if preloadBundledSignatures, !FileManager.default.fileExists(atPath: signaturesURL.path) {
+            let bundled = Self.loadBundledBaselineSignatures()
+            if !bundled.isEmpty {
+                try? writeJSONUnlocked(bundled, to: signaturesURL)
+            }
+        }
+    }
+
+    public static func loadBundledBaselineSignatures() -> [AcousticSignature] {
+        let candidateURLs: [URL?] = [
+            Bundle.main.url(forResource: "baseline_signatures", withExtension: "json", subdirectory: "Assets"),
+            Bundle.main.url(forResource: "baseline_signatures", withExtension: "json"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("Assets/baseline_signatures.json")
+        ]
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        for case let url? in candidateURLs {
+            if let data = try? Data(contentsOf: url),
+               let parsed = try? decoder.decode([AcousticSignature].self, from: data) {
+                return parsed
+            }
+        }
+        return []
     }
 
     // MARK: Chemical Library (Layer 3)
