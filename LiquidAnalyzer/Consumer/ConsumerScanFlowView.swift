@@ -151,34 +151,34 @@ public struct ConsumerScanFlowView: View {
                 .padding(.top, 12)
                 .padding(.horizontal, 20)
 
-                // Session & Baseline Status Pill (Tap to inspect History & repeatability exports)
+                // Reference Baseline Status Pill (Tap to open Compare / Baselines tab)
                 Button(action: {
-                    coordinator.selectedTab = .history
+                    coordinator.selectedTab = .library
                 }) {
                     HStack(spacing: 10) {
-                        Image(systemName: "clock.arrow.circlepath")
+                        Image(systemName: coordinator.activeReferenceBaseline != nil ? "bookmark.fill" : "arrow.left.arrow.right")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(
-                                coordinator.history.isEmpty
-                                    ? LiquidAnalyzerPalette.scanBlue
-                                    : LiquidAnalyzerPalette.resultGreenStart
+                                coordinator.activeReferenceBaseline != nil
+                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                    : LiquidAnalyzerPalette.scanBlue
                             )
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(
-                                coordinator.history.isEmpty
-                                    ? "Session History: 0 Scans Recorded"
-                                    : "Session History: \(coordinator.history.count) Scan\(coordinator.history.count == 1 ? "" : "s") Recorded"
-                            )
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
-
-                            Text(
-                                coordinator.hasEmptyBaselineForSelectedGeometry
-                                    ? "Reference Comparison Baseline: Saved • 48 kHz Controlled Test Signal"
-                                    : "Reference Comparison Baseline: None • 48 kHz Controlled Test Signal"
-                            )
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            if let base = coordinator.activeReferenceBaseline {
+                                Text(String(format: "Reference Baseline: Saved (Peak %.0f Hz)", base.features.dominantPeakHz))
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                                Text("Next scan will show measured Δ differences • Tap to Compare")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("No Reference Baseline Set")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                                Text("Scan an empty cup, then tap Set as Reference Baseline")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -816,6 +816,17 @@ public struct ConsumerScanFlowView: View {
             scanItem: item,
             batchMembers: batchMembers
         )
+        let baselineComparison: BaselineComparisonSummary? = {
+            guard let baseProto = coordinator.activeReferenceBaseline else { return nil }
+            let refResponse = AcousticResponseResult.from(prototype: baseProto)
+            return BaselineComparisonSummary.compare(
+                reference: refResponse,
+                current: response,
+                referenceLabel: "Reference Baseline",
+                currentLabel: "Scan #\(response.scanNumber)"
+            )
+        }()
+        let isCurrentScanBaseline = (coordinator.activeReferenceBaseline?.id == item.id)
 
         return VStack(spacing: 0) {
             topBrandHeader(showBackButton: true, showSettingsGear: true) {
@@ -852,8 +863,58 @@ public struct ConsumerScanFlowView: View {
                         )
 
                         VStack(spacing: 14) {
-                            AcousticResponseDashboardView(result: response)
+                            // 1-Tap Reference Baseline Control (Change #1)
+                            if item.measuredFeatures != nil {
+                                HStack(spacing: 10) {
+                                    Button(action: {
+                                        coordinator.setReferenceBaseline(from: item)
+                                    }) {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: isCurrentScanBaseline ? "checkmark.circle.fill" : "bookmark.fill")
+                                                .font(.subheadline.weight(.bold))
+                                            Text(isCurrentScanBaseline ? "Active Reference Baseline" : "Set as Reference Baseline")
+                                                .font(.subheadline.weight(.bold))
+                                        }
+                                        .foregroundStyle(isCurrentScanBaseline ? LiquidAnalyzerPalette.resultGreenStart : .white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(
+                                                    isCurrentScanBaseline
+                                                        ? LiquidAnalyzerPalette.resultGreenStart.opacity(0.14)
+                                                        : LiquidAnalyzerPalette.scanBlue
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if coordinator.activeReferenceBaseline != nil {
+                                        Button(action: {
+                                            coordinator.selectedTab = .library
+                                        }) {
+                                            Label("Compare", systemImage: "arrow.left.arrow.right")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 11)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
                                 .padding(.top, 14)
+                            }
+
+                            AcousticResponseDashboardView(
+                                result: response,
+                                comparison: baselineComparison
+                            )
+                                .padding(.top, item.measuredFeatures == nil ? 14 : 0)
 
                             if let feat = item.measuredFeatures {
                                 DisclosureGroup("Raw Telemetry & CSV Export") {

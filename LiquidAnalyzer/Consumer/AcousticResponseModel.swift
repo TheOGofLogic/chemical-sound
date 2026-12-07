@@ -518,4 +518,215 @@ public struct AcousticResponseResult: Identifiable, Codable, Equatable, Sendable
             )
         }
     }
+
+    /// Converts a saved `CalibratedAcousticPrototype` baseline back into an `AcousticResponseResult`
+    /// using its preserved `id`, `createdAt`, and real `ExtractedConsumerFeatures` telemetry.
+    public static func from(
+        prototype: CalibratedAcousticPrototype,
+        sampleRateHz: Double = 48_000.0,
+        processingVersion: String = AcousticResponseResult.defaultProcessingVersion
+    ) -> AcousticResponseResult {
+        let syntheticItem = ConsumerScanItem(
+            id: prototype.id,
+            scannedAt: prototype.createdAt,
+            scanSequenceNumber: 0,
+            batchRunID: prototype.sourceBatchRunID,
+            geometryCondition: prototype.geometryCondition,
+            status: .emptyContainer,
+            title: "Saved Reference Baseline",
+            formulaDisplay: "",
+            statusBadgeText: "Reference Baseline",
+            confidencePercent: nil,
+            scientificNote: "",
+            constituents: [],
+            tuneProfile: ChemicalTuneProfile(
+                formulaDisplay: "",
+                mappingSummary: "",
+                baseFrequenciesHz: [prototype.features.dominantPeakHz]
+            ),
+            measuredPeakHz: prototype.features.dominantPeakHz,
+            measuredCentroidHz: prototype.features.spectralCentroidHz,
+            measuredDecayDBPerSec: prototype.features.decaySlopeDBPerSec,
+            measuredFeatures: prototype.features
+        )
+        return AcousticResponseResult.from(
+            scanItem: syntheticItem,
+            sampleRateHz: sampleRateHz,
+            processingVersion: processingVersion
+        )
+    }
+}
+
+/// Descriptive status comparing a recording against a saved Reference Baseline or another scan.
+/// Strictly describes measured acoustic similarity/shift—never claims chemical or fill-state causes.
+public enum BaselineComparisonStatus: String, Codable, Equatable, Sendable {
+    case sameAsReference = "SAME_AS_REFERENCE"
+    case lowQualityComparison = "LOW_QUALITY_COMPARISON"
+    case closeToBaseline = "CLOSE_TO_BASELINE"
+    case shiftedFromBaseline = "SHIFTED_FROM_BASELINE"
+
+    public var displayLabel: String {
+        switch self {
+        case .sameAsReference:
+            return "Active Reference Baseline"
+        case .lowQualityComparison:
+            return "Caution: Low-Signal Comparison"
+        case .closeToBaseline:
+            return "Close to Reference Response"
+        case .shiftedFromBaseline:
+            return "Measured Response Shifted"
+        }
+    }
+}
+
+/// Paired per-peak frequency difference between a reference recording and a comparison recording.
+public struct ModeComparisonDelta: Identifiable, Codable, Equatable, Sendable {
+    public var id: Int { slotIndex }
+    public let slotIndex: Int
+    public let referenceHz: Double
+    public let currentHz: Double
+    public let deltaHz: Double
+    public let deltaPct: Double
+
+    public init(
+        slotIndex: Int,
+        referenceHz: Double,
+        currentHz: Double,
+        deltaHz: Double,
+        deltaPct: Double
+    ) {
+        self.slotIndex = slotIndex
+        self.referenceHz = referenceHz
+        self.currentHz = currentHz
+        self.deltaHz = deltaHz
+        self.deltaPct = deltaPct
+    }
+}
+
+/// Measured differences (`current - reference`) between two `AcousticResponseResult` recordings.
+public struct BaselineComparisonSummary: Codable, Equatable, Sendable {
+    public static let comparisonDisclaimer =
+        "Differences reflect changes in the full coupled system (fill level, contents, container placement, hand contact, or room reflections)."
+
+    public let referenceLabel: String
+    public let currentLabel: String
+    public let referenceTimestamp: Date
+    public let currentTimestamp: Date
+    public let deltaDominantPeakHz: Double?
+    public let deltaDominantPeakPct: Double?
+    public let deltaMeasuredDecayDBPerSec: Double?
+    public let deltaSpectralCentroidHz: Double?
+    public let deltaMidToHighBandDB: Double?
+    public let deltaHighFreqScatterDB: Double?
+    public let deltaActiveSNRDB: Double?
+    public let modeDeltas: [ModeComparisonDelta]
+    public let status: BaselineComparisonStatus
+
+    public static func compare(
+        reference: AcousticResponseResult,
+        current: AcousticResponseResult,
+        referenceLabel: String = "Reference Baseline",
+        currentLabel: String? = nil
+    ) -> BaselineComparisonSummary {
+        let resolvedCurrentLabel = currentLabel ?? "Scan #\(current.scanNumber)"
+
+        let dPeakHz: Double?
+        let dPeakPct: Double?
+        if let rHz = reference.dominantPeakFrequencyHz, let cHz = current.dominantPeakFrequencyHz,
+           rHz.isFinite, cHz.isFinite, rHz > 0.0 {
+            dPeakHz = cHz - rHz
+            dPeakPct = ((cHz - rHz) / rHz) * 100.0
+        } else {
+            dPeakHz = nil
+            dPeakPct = nil
+        }
+
+        let dDecay: Double? = {
+            guard let r = reference.measuredDecaySlopeDBPerSec,
+                  let c = current.measuredDecaySlopeDBPerSec,
+                  r.isFinite, c.isFinite else { return nil }
+            return c - r
+        }()
+
+        let dCentroid: Double? = {
+            guard let r = reference.spectralCentroidHz,
+                  let c = current.spectralCentroidHz,
+                  r.isFinite, c.isFinite else { return nil }
+            return c - r
+        }()
+
+        let dMidHigh: Double? = {
+            guard let r = reference.midToHighBandDB,
+                  let c = current.midToHighBandDB,
+                  r.isFinite, c.isFinite else { return nil }
+            return c - r
+        }()
+
+        let dHF: Double? = {
+            guard let r = reference.highFreqScatterDB,
+                  let c = current.highFreqScatterDB,
+                  r.isFinite, c.isFinite else { return nil }
+            return c - r
+        }()
+
+        let dSNR: Double? = {
+            guard let r = reference.activeSNRDB,
+                  let c = current.activeSNRDB,
+                  r.isFinite, c.isFinite else { return nil }
+            return c - r
+        }()
+
+        // Pair candidate modes by matching slotIndex where both recordings detected a peak
+        let refBySlot = Dictionary(uniqueKeysWithValues: reference.candidateModes.map { ($0.slotIndex, $0) })
+        var deltas: [ModeComparisonDelta] = []
+        for curMode in current.candidateModes {
+            if let refMode = refBySlot[curMode.slotIndex],
+               refMode.frequencyHz.isFinite, refMode.frequencyHz > 0.0,
+               curMode.frequencyHz.isFinite {
+                let dHz = curMode.frequencyHz - refMode.frequencyHz
+                let dPct = (dHz / refMode.frequencyHz) * 100.0
+                deltas.append(
+                    ModeComparisonDelta(
+                        slotIndex: curMode.slotIndex,
+                        referenceHz: refMode.frequencyHz,
+                        currentHz: curMode.frequencyHz,
+                        deltaHz: dHz,
+                        deltaPct: dPct
+                    )
+                )
+            }
+        }
+
+        let status: BaselineComparisonStatus = {
+            if reference.id == current.id {
+                return .sameAsReference
+            }
+            if reference.overallValidity == .lowSignal || reference.overallValidity == .unavailable ||
+                current.overallValidity == .lowSignal || current.overallValidity == .unavailable {
+                return .lowQualityComparison
+            }
+            let peakSmall = abs(dPeakPct ?? 0.0) < 1.5
+            let centroidSmall = abs(dCentroid ?? 0.0) < 80.0
+            if dPeakPct != nil && peakSmall && centroidSmall {
+                return .closeToBaseline
+            }
+            return .shiftedFromBaseline
+        }()
+
+        return BaselineComparisonSummary(
+            referenceLabel: referenceLabel,
+            currentLabel: resolvedCurrentLabel,
+            referenceTimestamp: reference.timestamp,
+            currentTimestamp: current.timestamp,
+            deltaDominantPeakHz: dPeakHz,
+            deltaDominantPeakPct: dPeakPct,
+            deltaMeasuredDecayDBPerSec: dDecay,
+            deltaSpectralCentroidHz: dCentroid,
+            deltaMidToHighBandDB: dMidHigh,
+            deltaHighFreqScatterDB: dHF,
+            deltaActiveSNRDB: dSNR,
+            modeDeltas: deltas,
+            status: status
+        )
+    }
 }

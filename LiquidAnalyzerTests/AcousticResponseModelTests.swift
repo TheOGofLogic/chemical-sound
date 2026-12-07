@@ -246,6 +246,131 @@ final class AcousticResponseModelTests: XCTestCase {
         XCTAssertNil(response.phaseConcentration)
     }
 
+    func testBaselineComparisonComputesExactMeasuredDeltasAndPerModeShifts() {
+        let baseModal = ModalVector4(
+            frequenciesHz: [1_500.0, 2_500.0, nil, nil],
+            validityMask: [1, 1, 0, 0],
+            qualityFactorsQ: [20.0, 15.0, nil, nil],
+            qValidityMask: [1, 1, 0, 0],
+            decayAlphaPerSec: [30.0, 40.0, nil, nil],
+            decayDBPerSec: [260.0, 350.0, nil, nil],
+            decayRSquared: [0.95, 0.92, nil, nil],
+            decayValidityMask: [1, 1, 0, 0]
+        )
+        let nextModal = ModalVector4(
+            frequenciesHz: [1_350.0, 2_375.0, nil, nil],
+            validityMask: [1, 1, 0, 0],
+            qualityFactorsQ: [12.0, 10.0, nil, nil],
+            qValidityMask: [1, 1, 0, 0],
+            decayAlphaPerSec: [65.0, 80.0, nil, nil],
+            decayDBPerSec: [560.0, 700.0, nil, nil],
+            decayRSquared: [0.91, 0.89, nil, nil],
+            decayValidityMask: [1, 1, 0, 0]
+        )
+
+        let baseFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 26.0,
+            peakDBFS: -6.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_500.0,
+            spectralCentroidHz: 2_400.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 300.0,
+            highFreqBubbleScatterDB: -9.0,
+            tailSNRDB: 12.0,
+            modalVector: baseModal
+        )
+        let nextFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 24.0,
+            peakDBFS: -7.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_375.0,
+            spectralCentroidHz: 2_150.0,
+            midToHighBandDB: 3.5,
+            decaySlopeDBPerSec: 620.0,
+            highFreqBubbleScatterDB: -7.5,
+            tailSNRDB: 11.0,
+            modalVector: nextModal
+        )
+
+        let baseItem = makeScanItem(features: baseFeat, scanNumber: 1)
+        let nextItem = makeScanItem(features: nextFeat, scanNumber: 2)
+
+        let ref = AcousticResponseResult.from(scanItem: baseItem)
+        let cur = AcousticResponseResult.from(scanItem: nextItem)
+
+        let same = BaselineComparisonSummary.compare(reference: ref, current: ref)
+        XCTAssertEqual(same.status, .sameAsReference)
+
+        let diff = BaselineComparisonSummary.compare(reference: ref, current: cur)
+        XCTAssertEqual(diff.status, .shiftedFromBaseline)
+        XCTAssertEqual(diff.deltaDominantPeakHz ?? 0.0, -125.0, accuracy: 1e-6)
+        XCTAssertEqual(diff.deltaDominantPeakPct ?? 0.0, -5.0, accuracy: 1e-6)
+        XCTAssertEqual(diff.deltaMeasuredDecayDBPerSec ?? 0.0, 320.0, accuracy: 1e-6)
+        XCTAssertEqual(diff.deltaSpectralCentroidHz ?? 0.0, -250.0, accuracy: 1e-6)
+        XCTAssertEqual(diff.deltaMidToHighBandDB ?? 0.0, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(diff.deltaHighFreqScatterDB ?? 0.0, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(diff.modeDeltas.count, 2)
+        XCTAssertEqual(diff.modeDeltas[0].deltaPct, -10.0, accuracy: 1e-6)
+        XCTAssertEqual(diff.modeDeltas[1].deltaPct, -5.0, accuracy: 1e-6)
+    }
+
+    func testBaselineComparisonFlagsLowQualityScanWithCaution() {
+        let goodFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 25.0,
+            peakDBFS: -6.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_400.0,
+            spectralCentroidHz: 2_400.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 320.0,
+            tailSNRDB: 12.0
+        )
+        let lowSNRFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 0.5,
+            peakDBFS: -38.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_410.0,
+            spectralCentroidHz: 2_405.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 330.0,
+            tailSNRDB: 1.0
+        )
+
+        let ref = AcousticResponseResult.from(scanItem: makeScanItem(features: goodFeat, scanNumber: 1))
+        let cur = AcousticResponseResult.from(scanItem: makeScanItem(features: lowSNRFeat, scanNumber: 2))
+        let cmp = BaselineComparisonSummary.compare(reference: ref, current: cur)
+        XCTAssertEqual(cmp.status, .lowQualityComparison)
+    }
+
+    func testPrototypeAdapterPreservesOriginalIdentityAndFeatures() {
+        let fixedID = UUID(uuidString: "22222222-3333-4444-5555-666666666666")!
+        let fixedDate = Date(timeIntervalSince1970: 1_765_200_000.0)
+        let feat = ExtractedConsumerFeatures(
+            activeSNRDB: 27.0,
+            peakDBFS: -5.5,
+            clippedSamples: 0,
+            dominantPeakHz: 2_180.0,
+            spectralCentroidHz: 2_310.0,
+            midToHighBandDB: 1.8,
+            decaySlopeDBPerSec: 410.0,
+            tailSNRDB: 13.0
+        )
+        let proto = CalibratedAcousticPrototype(
+            id: fixedID,
+            createdAt: fixedDate,
+            targetID: CalibratedAcousticPrototype.emptyContainerTargetID,
+            features: feat,
+            geometryCondition: GeometryTestCondition.closeRangeSub8In.rawValue
+        )
+
+        let res = AcousticResponseResult.from(prototype: proto)
+        XCTAssertEqual(res.id, fixedID)
+        XCTAssertEqual(res.timestamp.timeIntervalSince1970, fixedDate.timeIntervalSince1970, accuracy: 1e-6)
+        XCTAssertEqual(res.dominantPeakFrequencyHz ?? 0.0, 2_180.0, accuracy: 1e-6)
+        XCTAssertEqual(res.measuredDecaySlopeDBPerSec ?? 0.0, 410.0, accuracy: 1e-6)
+    }
+
     // MARK: - Helper
 
     private func makeScanItem(

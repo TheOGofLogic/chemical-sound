@@ -4,13 +4,21 @@ import SwiftUI
 /// per-metric validity masks, and acquisition provenance without assigning causal liquid or material labels.
 public struct AcousticResponseDashboardView: View {
     public let result: AcousticResponseResult
+    public let comparison: BaselineComparisonSummary?
 
-    public init(result: AcousticResponseResult) {
+    public init(
+        result: AcousticResponseResult,
+        comparison: BaselineComparisonSummary? = nil
+    ) {
         self.result = result
+        self.comparison = comparison
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let comparison {
+                BaselineComparisonCardView(comparison: comparison)
+            }
             primaryMeasurementCard
             detectedPeaksCard
             measuredDecayAndSpectralCard
@@ -403,5 +411,134 @@ public struct AcousticResponseDashboardView: View {
         case .unavailable:
             return "xmark.circle.fill"
         }
+    }
+}
+
+/// Reusable card displaying measured acoustic differences (`current - reference`) between two recordings.
+public struct BaselineComparisonCardView: View {
+    public let comparison: BaselineComparisonSummary
+
+    public init(comparison: BaselineComparisonSummary) {
+        self.comparison = comparison
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("Comparison vs. \(comparison.referenceLabel)", systemImage: "arrow.left.arrow.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                Spacer()
+                statusBadge
+            }
+
+            if comparison.status == .sameAsReference {
+                Text("This recording is currently saved as your active Reference Baseline. Change your setup (for example, add liquid or adjust fill height) and tap SCAN again to measure the difference.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Divider()
+
+                deltaRow(
+                    "Δ Dominant peak",
+                    formatPeakDelta(hz: comparison.deltaDominantPeakHz, pct: comparison.deltaDominantPeakPct)
+                )
+                deltaRow(
+                    "Δ Measured decay slope",
+                    comparison.deltaMeasuredDecayDBPerSec.map { String(format: "%+.0f dB/s", $0) } ?? "Unavailable"
+                )
+                deltaRow(
+                    "Δ Spectral centroid",
+                    comparison.deltaSpectralCentroidHz.map { String(format: "%+.0f Hz", $0) } ?? "Unavailable"
+                )
+                deltaRow(
+                    "Δ Mid-to-high balance",
+                    comparison.deltaMidToHighBandDB.map { String(format: "%+.1f dB", $0) } ?? "Unavailable"
+                )
+                deltaRow(
+                    "Δ High-frequency scatter",
+                    comparison.deltaHighFreqScatterDB.map { String(format: "%+.1f dB", $0) } ?? "Unavailable"
+                )
+
+                if !comparison.modeDeltas.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Per-Peak Shifts (\(comparison.currentLabel) − \(comparison.referenceLabel))")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        ForEach(comparison.modeDeltas) { md in
+                            HStack {
+                                Text("Peak \(md.slotIndex)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                Text(String(format: "%.0f → %.0f Hz", md.referenceHz, md.currentHz))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(String(format: "%+.0f Hz (%+.1f%%)", md.deltaHz, md.deltaPct))
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                            }
+                        }
+                    }
+                }
+
+                Text(BaselineComparisonSummary.comparisonDisclaimer)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(red: 0.95, green: 0.98, blue: 1.0))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(statusAccentColor.opacity(0.28), lineWidth: 1.2)
+                )
+        )
+    }
+
+    private var statusBadge: some View {
+        Text(comparison.status.displayLabel)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(statusAccentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(statusAccentColor.opacity(0.14))
+            )
+    }
+
+    private var statusAccentColor: Color {
+        switch comparison.status {
+        case .sameAsReference, .closeToBaseline:
+            return LiquidAnalyzerPalette.resultGreenStart
+        case .shiftedFromBaseline:
+            return LiquidAnalyzerPalette.scanBlue
+        case .lowQualityComparison:
+            return LiquidAnalyzerPalette.compositionOrange
+        }
+    }
+
+    private func deltaRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+        }
+    }
+
+    private func formatPeakDelta(hz: Double?, pct: Double?) -> String {
+        guard let hz, let pct else { return "Unavailable" }
+        return String(format: "%+.1f Hz (%+.1f%%)", hz, pct)
     }
 }

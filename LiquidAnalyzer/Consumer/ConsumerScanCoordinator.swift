@@ -82,11 +82,49 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var isResearchConsolePresented: Bool = false
 
     public var hasEmptyBaselineForSelectedGeometry: Bool {
+        activeReferenceBaseline != nil
+    }
+
+    /// Active saved Reference Baseline (`EMPTY_CONTAINER` slot) matching the selected geometry (or latest saved).
+    public var activeReferenceBaseline: CalibratedAcousticPrototype? {
         let g = selectedGeometryCondition.rawValue
-        return calibratedPrototypes.contains {
+        if let exact = calibratedPrototypes.first(where: {
             $0.targetID == CalibratedAcousticPrototype.emptyContainerTargetID &&
                 (($0.geometryCondition ?? "").isEmpty || $0.geometryCondition == g)
+        }) {
+            return exact
         }
+        return calibratedPrototypes.first(where: {
+            $0.targetID == CalibratedAcousticPrototype.emptyContainerTargetID
+        })
+    }
+
+    /// Saves a scan's measured acoustic features as the active Reference Baseline for side-by-side delta comparisons,
+    /// without mutating the scan's title or assigning chemical labels.
+    public func setReferenceBaseline(from item: ConsumerScanItem) {
+        guard let features = item.measuredFeatures else { return }
+        let proto = CalibratedAcousticPrototype(
+            id: item.id,
+            createdAt: item.scannedAt,
+            targetID: CalibratedAcousticPrototype.emptyContainerTargetID,
+            features: features,
+            geometryCondition: item.geometryCondition ?? selectedGeometryCondition.rawValue,
+            sourceBatchRunID: item.batchRunID
+        )
+        prototypeStore.upsertBaseline(proto)
+        calibratedPrototypes = prototypeStore.loadAll()
+        triggerLightHaptic()
+        reconcileHistoryWithCalibratedBaselines(forGeometry: proto.geometryCondition)
+    }
+
+    /// Clears all saved Reference Baselines so future comparisons start fresh.
+    public func clearReferenceBaseline() {
+        let remaining = calibratedPrototypes.filter {
+            $0.targetID != CalibratedAcousticPrototype.emptyContainerTargetID
+        }
+        prototypeStore.saveAll(remaining)
+        calibratedPrototypes = prototypeStore.loadAll()
+        triggerLightHaptic()
     }
 
     public var hasWaterBaselineForSelectedGeometry: Bool {

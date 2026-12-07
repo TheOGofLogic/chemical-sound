@@ -51,9 +51,9 @@ public struct ConsumerRootView: View {
                 }
                 .tag(ConsumerTab.history)
 
-            ActiveLibraryBrowserView(consumer: consumer, itemsToPair: nil, isPresentedAsSheet: false)
+            AcousticCompareBaselinesView(coordinator: consumer)
                 .tabItem {
-                    Label("Library", systemImage: "books.vertical.fill")
+                    Label("Compare", systemImage: "arrow.left.arrow.right")
                 }
                 .tag(ConsumerTab.library)
 
