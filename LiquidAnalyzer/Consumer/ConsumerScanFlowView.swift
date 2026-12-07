@@ -141,7 +141,7 @@ public struct ConsumerScanFlowView: View {
                             .font(.system(size: 28, weight: .heavy, design: .rounded))
                             .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
 
-                        Text("Speaker → Mic Blind Acoustic Scan")
+                        Text("Acoustic Lab • Coupled Response")
                             .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
                     }
@@ -151,31 +151,31 @@ public struct ConsumerScanFlowView: View {
                 .padding(.top, 12)
                 .padding(.horizontal, 20)
 
-                // Active Library Status Pill (Tap to inspect / pair / clear)
+                // Session & Baseline Status Pill (Tap to inspect History & repeatability exports)
                 Button(action: {
-                    coordinator.selectedTab = .library
+                    coordinator.selectedTab = .history
                 }) {
                     HStack(spacing: 10) {
-                        Image(systemName: "books.vertical.fill")
+                        Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(
-                                activeLiquidLibraryCount > 0
-                                    ? LiquidAnalyzerPalette.resultGreenStart
-                                    : LiquidAnalyzerPalette.scanBlue
+                                coordinator.history.isEmpty
+                                    ? LiquidAnalyzerPalette.scanBlue
+                                    : LiquidAnalyzerPalette.resultGreenStart
                             )
                         VStack(alignment: .leading, spacing: 2) {
                             Text(
-                                activeLiquidLibraryCount == 0
-                                    ? "Active Library: Empty (0 Liquids Enrolled)"
-                                    : "Active Library: \(activeLiquidLibraryCount) Liquid\(activeLiquidLibraryCount == 1 ? "" : "s") Enrolled"
+                                coordinator.history.isEmpty
+                                    ? "Session History: 0 Scans Recorded"
+                                    : "Session History: \(coordinator.history.count) Scan\(coordinator.history.count == 1 ? "" : "s") Recorded"
                             )
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
 
                             Text(
                                 coordinator.hasEmptyBaselineForSelectedGeometry
-                                    ? "Empty-Cup ΔH Baseline: Active • Frozen LSL-1.0 (d ≤ 1.35 Match)"
-                                    : "Empty-Cup ΔH Baseline: Off • Frozen LSL-1.0 (d ≤ 1.35 Match)"
+                                    ? "Reference Comparison Baseline: Saved • 48 kHz Controlled Test Signal"
+                                    : "Reference Comparison Baseline: None • 48 kHz Controlled Test Signal"
                             )
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -199,7 +199,7 @@ public struct ConsumerScanFlowView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 18)
 
-                // Sonic-Bat Simple Primary Acoustic Cockpit (No Camera, No Pre-Telling)
+                // Acoustic Lab Primary Cockpit (Camera-Free, Coupled-System Measurement)
                 VStack(spacing: 18) {
                     ZStack {
                         Circle()
@@ -221,17 +221,17 @@ public struct ConsumerScanFlowView: View {
                     .padding(.top, 8)
 
                     VStack(spacing: 5) {
-                        Text("Ready for Blind Acoustic Scan")
+                        Text("Ready for Acoustic Response Scan")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                             .foregroundStyle(Color(red: 0.06, green: 0.12, blue: 0.24))
-                        Text("Set iPhone bottom speaker & mic beside the vessel. Every scan runs blind—no camera, no preset labels.")
+                        Text("Place the iPhone speaker and microphone beside your container-and-contents setup to record detected peaks, measured decay slope, and signal quality.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 12)
                     }
 
-                    // Primary Big Hero CTA: Instant Blind Single Scan
+                    // Primary Big Hero CTA: Single Controlled Acoustic Sweep
                     Button(action: {
                         coordinator.beginScan()
                     }) {
@@ -242,7 +242,7 @@ public struct ConsumerScanFlowView: View {
                                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                                 .tracking(0.8)
                             Spacer()
-                            Text("1× Blind")
+                            Text("1× Sweep")
                                 .font(.caption.weight(.bold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
@@ -268,15 +268,15 @@ public struct ConsumerScanFlowView: View {
                     }
                     .buttonStyle(.plain)
 
-                    // Direct 20x Blind Batch CTA (Exports CSV automatically for validation)
+                    // Direct 20x Repeatability Batch CTA (Exports CSV automatically)
                     Button(action: {
                         coordinator.startRepeatabilityGateR1Batch(count: 20)
                     }) {
                         HStack(spacing: 10) {
                             Image(systemName: "repeat.circle.fill")
                                 .font(.system(size: 20, weight: .bold))
-                            Text("RUN 20× BLIND BATCH")
-                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                            Text("RUN 20× REPEATABILITY BATCH")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                             Spacer()
                             Text("Auto CSV")
                                 .font(.caption2.weight(.bold))
@@ -303,28 +303,29 @@ public struct ConsumerScanFlowView: View {
                 )
                 .padding(.horizontal, 18)
 
-                // Compact Latest Scan Summary Card (Post-Scan Inspection & Save to Library)
+                // Compact Latest Scan Summary Card (Measured-Response Telemetry)
                 if let latest = coordinator.history.first {
+                    let latestResponse = AcousticResponseResult.from(scanItem: latest)
                     Button(action: {
                         coordinator.openHistoryItem(latest)
                     }) {
                         HStack(spacing: 12) {
-                            Image(systemName: resultBannerIcon(for: latest.status))
+                            Image(systemName: latestResponse.overallValidity == .valid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                 .font(.title3)
                                 .foregroundStyle(
-                                    latest.status == .referenceMatch
+                                    latestResponse.overallValidity == .valid
                                         ? LiquidAnalyzerPalette.resultGreenStart
-                                        : LiquidAnalyzerPalette.scanBlue
+                                        : LiquidAnalyzerPalette.compositionOrange
                                 )
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Last Scan: \(latest.title)")
+                                Text("Last Scan #\(latestResponse.scanNumber) • \(latestResponse.overallValidity.displayLabel)")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(Color(red: 0.08, green: 0.13, blue: 0.22))
                                 Text(
                                     String(
-                                        format: "%.0f Hz • %@ • Tap for details or Save to Library",
-                                        latest.measuredPeakHz,
-                                        latest.gateDecision ?? latest.status.rawValue
+                                        format: "Peak %@ • Decay %@ • Tap for dashboard",
+                                        latestResponse.dominantPeakFrequencyHz.map { String(format: "%.0f Hz", $0) } ?? "N/A",
+                                        latestResponse.measuredDecaySlopeDBPerSec.map { String(format: "%.0f dB/s", $0) } ?? "N/A"
                                     )
                                 )
                                 .font(.caption)
@@ -348,13 +349,14 @@ public struct ConsumerScanFlowView: View {
 
                 // Minimal Footer
                 VStack(spacing: 3) {
-                    Text("BLIND ACOUSTIC MEASUREMENT")
+                    Text("COUPLED ACOUSTIC MEASUREMENT LAB")
                         .font(.caption2.weight(.heavy))
                         .tracking(0.8)
                         .foregroundStyle(Color(red: 0.16, green: 0.26, blue: 0.42))
-                    Text("Research & Education • No Safety or Chemical Confirmation Claims")
+                    Text("Education & Exploratory Measurement • Not for Chemical ID or Safety Testing")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .padding(.top, 2)
                 .padding(.bottom, 84)
@@ -801,10 +803,21 @@ public struct ConsumerScanFlowView: View {
         }
     }
 
-    // MARK: - 3. RESULT Screen
+    // MARK: - 3. RESULT Screen (Measured-Response Acoustic Lab Dashboard)
 
     private func resultScreen(for item: ConsumerScanItem) -> some View {
-        VStack(spacing: 0) {
+        let batchMembers: [ConsumerScanItem] = {
+            guard let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 else {
+                return []
+            }
+            return coordinator.history.filter { $0.batchRunID == bID }
+        }()
+        let response = AcousticResponseResult.from(
+            scanItem: item,
+            batchMembers: batchMembers
+        )
+
+        return VStack(spacing: 0) {
             topBrandHeader(showBackButton: true, showSettingsGear: true) {
                 coordinator.returnToHome()
             }
@@ -813,128 +826,37 @@ public struct ConsumerScanFlowView: View {
                 VStack(spacing: 16) {
                     VStack(spacing: 0) {
                         HStack {
-                            Text(resultBannerTitle(for: item.status))
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(.white)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Acoustic Response Report")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(.white)
+                                Text("Scan #\(response.scanNumber) • \(response.measurementGeometry)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.86))
+                            }
                             Spacer()
-                            Image(systemName: resultBannerIcon(for: item.status))
+                            Image(systemName: response.overallValidity == .valid ? "waveform.circle.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 26, weight: .bold))
                                 .foregroundStyle(.white)
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 15)
-                        .background(resultBannerGradient(for: item.status))
+                        .background(
+                            LinearGradient(
+                                colors: response.overallValidity == .valid
+                                    ? [LiquidAnalyzerPalette.scanBlue, LiquidAnalyzerPalette.scanCyan]
+                                    : [LiquidAnalyzerPalette.compositionOrange, Color(red: 0.85, green: 0.36, blue: 0.14)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
 
                         VStack(spacing: 14) {
-                            let isAmbiguousResult = (item.gateDecision == "LSL_AMBIGUOUS")
-                                || item.title.localizedCaseInsensitiveContains("ambiguous")
-                                || item.title.localizedCaseInsensitiveContains("borderline")
-                            let isSingleBorderline = isAmbiguousResult
-                                && (item.rejectionReason?.contains("BORDERLINE_CLASS_DISTANCE") == true)
-                                && !(item.rejectionReason?.contains("MULTIPLE_PLAUSIBLE") == true)
-                            let headlineTitle: String = {
-                                switch item.status {
-                                case .referenceMatch, .emptyContainer, .nonLiquidMaterial:
-                                    return item.title
-                                case .unclearScan:
-                                    return "Invalid Measurement"
-                                case .unmatchedSignature:
-                                    if isSingleBorderline { return "Borderline Distance" }
-                                    return isAmbiguousResult ? "Ambiguous Result" : "Material Unknown"
-                                }
-                            }()
-                            let headlineSubtitle: String = {
-                                switch item.status {
-                                case .referenceMatch:
-                                    return item.formulaDisplay
-                                case .emptyContainer:
-                                    return "Dry vessel baseline • No liquid detected"
-                                case .nonLiquidMaterial:
-                                    return "No liquid container detected"
-                                case .unclearScan:
-                                    return "Please run a new scan"
-                                case .unmatchedSignature:
-                                    return isSingleBorderline
-                                        ? "Single class outside match bound (1.35 < d ≤ 1.95)"
-                                        : "No validated chemical composition available"
-                                }
-                            }()
-                            VStack(spacing: 4) {
-                                HStack(spacing: 8) {
-                                    Text(headlineTitle)
-                                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                                        .foregroundStyle(Color(red: 0.06, green: 0.10, blue: 0.18))
-                                        .multilineTextAlignment(.center)
-
-                                    Button(action: {
-                                        coordinator.speakResultOnDemand(for: item)
-                                    }) {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                            .font(.system(size: 18, weight: .semibold))
-                                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                            .padding(8)
-                                            .background(
-                                                Circle()
-                                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
-                                            )
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Speak Library Result")
-                                }
-
-                                Text(headlineSubtitle)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.45))
-                                    .multilineTextAlignment(.center)
-
-                                Text(
-                                    isSingleBorderline
-                                        ? "Borderline • Single Class Outside Match Bound (d > 1.35)"
-                                        : (isAmbiguousResult
-                                            ? "Ambiguous • Candidates in Technical Details"
-                                            : (item.status == .unmatchedSignature ? "Material Unknown • Not in Active Library" : item.statusBadgeText))
-                                )
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(
-                                        item.status == .referenceMatch
-                                            ? LiquidAnalyzerPalette.resultGreenStart
-                                            : LiquidAnalyzerPalette.compositionOrange
-                                    )
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(
-                                                (item.status == .referenceMatch
-                                                    ? LiquidAnalyzerPalette.resultGreenStart
-                                                    : LiquidAnalyzerPalette.compositionOrange
-                                                ).opacity(0.12)
-                                            )
-                                    )
-                                    .padding(.top, 4)
-                            }
-                            .padding(.top, 16)
-
-                            chemicalCompositionCard(for: item)
-
-                            if let attr = item.fusionAttribution {
-                                MultiModalAttributionCardView(
-                                    attribution: attr,
-                                    onOpenComparator: {
-                                        coordinator.openGuidedComparatorWizard()
-                                    }
-                                )
-                            }
-
-                            Text(item.scientificNote)
-                                .font(.caption)
-                                .foregroundStyle(Color(red: 0.36, green: 0.42, blue: 0.50))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 20)
+                            AcousticResponseDashboardView(result: response)
+                                .padding(.top, 14)
 
                             if let feat = item.measuredFeatures {
-                                DisclosureGroup("Repeatability Gate R1 Telemetry") {
+                                DisclosureGroup("Raw Telemetry & CSV Export") {
                                     r1TelemetryContent(item: item, feat: feat)
                                 }
                                 .font(.caption.weight(.semibold))
@@ -948,158 +870,53 @@ public struct ConsumerScanFlowView: View {
                                 .padding(.horizontal, 16)
                             }
 
-                            // Stage 3 Voice Recitation & Optional Musical Note Controls (v0.8.3)
-                            // Strict rule: Musical Note & chemical composition are ONLY offered when matched to a known library liquid.
-                            if item.status != .unclearScan && item.status != .nonLiquidMaterial {
-                                VStack(spacing: 10) {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "waveform.and.mic")
-                                            .font(.system(size: 16, weight: .bold))
-                                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                            .frame(width: 30, height: 30)
-                                            .background(
-                                                Circle()
-                                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
-                                            )
-
+                            if response.dominantPeakFrequencyHz != nil {
+                                Button(action: {
+                                    coordinator.stopVoiceAnnouncement()
+                                    withAnimation(.easeInOut(duration: 0.24)) {
+                                        activeTuneItem = item
+                                    }
+                                    if coordinator.autoPlayTunePreview {
+                                        coordinator.tunePlayer.togglePlayPause(for: item)
+                                    }
+                                }) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "music.note")
+                                            .font(.system(size: 18, weight: .bold))
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.status == .referenceMatch ? "Voice Readout & Library Formula" : "Voice Readout")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.24))
-                                            Text(LibraryVoiceRecitationFormatter.recitationCardCaption(for: item))
-                                                .font(.caption2)
-                                                .foregroundStyle(Color(red: 0.34, green: 0.40, blue: 0.50))
-                                                .lineLimit(3)
-                                            if let statusBadge = LibraryVoiceRecitationFormatter.formulaStatusBadge(for: item) {
-                                                Text(statusBadge)
-                                                    .font(.system(size: 10, weight: .semibold))
-                                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                            }
-                                        }
-
-                                        Spacer()
-
-                                        Button(action: {
-                                            coordinator.speakResultOnDemand(for: item)
-                                        }) {
-                                            Label("Speak", systemImage: "speaker.wave.2.fill")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 7)
-                                                .background(
-                                                    Capsule(style: .continuous)
-                                                        .fill(LiquidAnalyzerPalette.scanBlue)
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-
-                                if let features = item.measuredFeatures,
-                                   item.status == .referenceMatch,
-                                   let mvpLib = LiquidLibraryMVPMatcher.buildLibrary(
-                                       from: coordinator.calibratedPrototypes,
-                                       geometryCondition: item.geometryCondition
-                                   ) {
-                                    let mvpResult = LiquidLibraryMVPMatcher.identify(
-                                        features: LiquidLibraryMVPMatcher.featureDictionary(from: features),
-                                        library: mvpLib
-                                    )
-                                    HStack(spacing: 6) {
-                                        Text("LA-LIB-1.0:")
-                                            .font(.caption2.weight(.bold).monospaced())
-                                            .foregroundStyle(Color(red: 0.24, green: 0.30, blue: 0.42))
-                                        Text(mvpResult.outcome.rawValue)
-                                            .font(.caption2.weight(.bold).monospaced())
-                                            .foregroundStyle(
-                                                mvpResult.outcome == .match
-                                                    ? LiquidAnalyzerPalette.resultGreenStart
-                                                    : LiquidAnalyzerPalette.compositionOrange
-                                            )
-                                        if let best = mvpResult.bestCandidate, best.distance.isFinite {
-                                            Text(String(format: "• %@ (d=%.2f)", best.displayName, best.distance))
-                                                .font(.caption2.monospaced())
-                                                .foregroundStyle(Color(red: 0.36, green: 0.42, blue: 0.52))
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                    }
-                                }
-
-                                    HStack {
-                                        Toggle(isOn: $coordinator.voiceAnnouncementsEnabled) {
-                                            Text("Auto-recite result after scan")
+                                            Text("Sonify Detected Acoustic Peaks")
+                                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                            Text("Auditory mapping of measured peak frequencies (educational demo)")
                                                 .font(.caption2.weight(.medium))
-                                                .foregroundStyle(Color(red: 0.30, green: 0.36, blue: 0.46))
+                                                .foregroundStyle(.white.opacity(0.86))
                                         }
-                                        .tint(LiquidAnalyzerPalette.scanBlue)
+                                        Spacer()
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.system(size: 22, weight: .semibold))
                                     }
-                                }
-                                .padding(12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(Color(red: 0.95, green: 0.97, blue: 1.0))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .stroke(LiquidAnalyzerPalette.scanBlue.opacity(0.22), lineWidth: 1)
-                                        )
-                                )
-                                .padding(.horizontal, 16)
-
-                                // Musical Note option ONLY appears when the substance is identified in the library
-                                if item.status == .referenceMatch {
-                                    let signalNote = SignalMusicalNote.from(item: item)
-                                    Button(action: {
-                                        coordinator.stopVoiceAnnouncement()
-                                        withAnimation(.easeInOut(duration: 0.24)) {
-                                            activeTuneItem = item
-                                        }
-                                        if coordinator.autoPlayTunePreview {
-                                            coordinator.tunePlayer.togglePlayPause(for: item)
-                                        }
-                                    }) {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "music.note")
-                                                .font(.system(size: 20, weight: .bold))
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Hear Musical Note (\(signalNote.noteName))")
-                                                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                                                Text("\(signalNote.summaryBadgeText) • Play matched liquid's musical note")
-                                                    .font(.caption2.weight(.medium))
-                                                    .foregroundStyle(.white.opacity(0.86))
-                                            }
-                                            Spacer()
-                                            Image(systemName: "play.circle.fill")
-                                                .font(.system(size: 24, weight: .semibold))
-                                        }
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 14)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: [
-                                                            LiquidAnalyzerPalette.scanBlue,
-                                                            LiquidAnalyzerPalette.tunePurple,
-                                                            LiquidAnalyzerPalette.tuneMagenta
-                                                        ],
-                                                        startPoint: .leading,
-                                                        endPoint: .trailing
-                                                    )
-                                                )
-                                        )
-                                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.38), radius: 10, y: 4)
-                                    }
-                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
                                     .padding(.horizontal, 16)
-                                    .padding(.top, 2)
+                                    .padding(.vertical, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [
+                                                        LiquidAnalyzerPalette.scanBlue,
+                                                        LiquidAnalyzerPalette.tunePurple
+                                                    ],
+                                                    startPoint: .leading,
+                                                    endPoint: .trailing
+                                                )
+                                            )
+                                    )
                                 }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 16)
                             }
 
                             VStack(spacing: 10) {
-                                // Clean Sonic-Bat Blind Re-Scan & 20x Batch actions (no camera, no pre-scan labels)
                                 HStack(spacing: 10) {
                                     Button(action: {
                                         coordinator.beginScan()
@@ -1132,35 +949,6 @@ public struct ConsumerScanFlowView: View {
                                     .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal, 16)
-
-                                if let f = item.measuredFeatures, f.dominantPeakHz.isFinite, f.dominantPeakHz > 0.0 {
-                                    let pairPayload: [ConsumerScanItem] = {
-                                        if let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 {
-                                            let members = coordinator.history.filter { $0.batchRunID == bID }
-                                            if !members.isEmpty { return members }
-                                        }
-                                        return [item]
-                                    }()
-                                    Button(action: {
-                                        activeSheet = .libraryPairing(pairPayload)
-                                    }) {
-                                        Label(
-                                            pairPayload.count > 1
-                                                ? "Save \(pairPayload.count)× Batch to Library..."
-                                                : "Save This Scan to Library...",
-                                            systemImage: "link.badge.plus"
-                                        )
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 10)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
                             }
                             .padding(.bottom, 16)
                         }

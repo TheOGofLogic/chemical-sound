@@ -166,7 +166,7 @@ public struct ConsumerHistoryView: View {
                             .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
                         Text("No Scans Yet")
                             .font(.title3.weight(.bold))
-                        Text("Point your iPhone at a liquid container in the Scan tab and tap SCAN to record your first acoustic profile.")
+                        Text("Place your iPhone beside a container setup in the Scan tab and tap SCAN to record your first coupled acoustic response.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -768,40 +768,47 @@ public struct ConsumerLearnView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("See the liquid. Hear the science.")
+                    Text("Explore acoustic peaks, decay, and repeatability.")
                         .font(.title2.weight(.bold))
                         .padding(.top, 4)
 
-                    Text("Liquid Analyzer is an experimental acoustic research and educational tool that explores how different liquids respond to sound waves.")
+                    Text("Liquid Analyzer is an exploratory acoustic-response laboratory that plays controlled 48 kHz test signals and analyzes the recorded response of a container-and-contents setup.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
                     learnCard(
-                        icon: "camera.fill",
+                        icon: "waveform",
                         accent: LiquidAnalyzerPalette.scanBlue,
-                        title: "1. Camera + Sound",
-                        bodyText: "Your camera helps you frame the container and saves a visual reference. The actual measurement comes from calibrated sound waves emitted by your speaker and recorded by your microphone—the camera photo itself never determines composition."
-                    )
-
-                    learnCard(
-                        icon: "checkmark.seal.fill",
-                        accent: LiquidAnalyzerPalette.resultGreenStart,
-                        title: "2. Indirect Acoustic Inference",
-                        bodyText: "Like radar and acoustic resonance sensors, Liquid Analyzer transmits a known sound sweep and analyzes the returned echo across multiple frequency bands, cavity ring-down, and scatter—comparing that signature against reference and calibrated standards."
+                        title: "1. Coupled Measurement System",
+                        bodyText: "Every recording measures the combined response of the phone speaker, air path, microphone, container wall, vessel geometry, fill level, contents, physical placement, and surrounding room reflections—not an isolated intrinsic property of a liquid."
                     )
 
                     learnCard(
                         icon: "chart.bar.fill",
-                        accent: LiquidAnalyzerPalette.compositionOrange,
-                        title: "3. Reference Composition",
-                        bodyText: "When a scan resembles a reference profile, the Composition card lists that reference's known constituents. Outputs are experimental estimates for education and research—never a test of purity, potability, toxicity, or safety."
+                        accent: LiquidAnalyzerPalette.resultGreenStart,
+                        title: "2. Detected Acoustic Peaks & Validity",
+                        bodyText: "The app extracts a dominant peak and up to four candidate spectral peaks from the recorded response. Optional Q-factor and decay-fit metrics are shown only when their underlying validity masks pass."
                     )
 
                     learnCard(
-                        icon: "music.note",
+                        icon: "timer",
+                        accent: LiquidAnalyzerPalette.compositionOrange,
+                        title: "3. Measured Decay Slope & Display Bands",
+                        bodyText: "Measured decay slope (dB/s) describes how quickly recorded acoustic energy decreases over time. Slower, intermediate, and faster decay bands are app-defined visual scales—not material, fill-state, or viscosity classifications."
+                    )
+
+                    learnCard(
+                        icon: "slider.horizontal.3",
                         accent: LiquidAnalyzerPalette.tunePurple,
-                        title: "4. Chemical Tune",
-                        bodyText: "Chemical Tune translates mapped reference constituents and measured resonance frequencies into musical intervals and harmonic timbres through a defined audio mapping, letting you hear differences between profiles."
+                        title: "4. Signal Quality, Alignment & Phase",
+                        bodyText: "Each scan reports active SNR, tail SNR, clipping count, accepted bursts, and acquisition provenance. Alignment correlation and circular phase concentration are tracked separately; phase displays as unavailable unless phase coherence criteria pass."
+                    )
+
+                    learnCard(
+                        icon: "info.circle.fill",
+                        accent: LiquidAnalyzerPalette.scanBlue,
+                        title: "5. Educational Scope & Limitations",
+                        bodyText: "Designed for education and exploratory container, fill-level, and placement experiments. This app does not identify chemical composition, detect contaminants, determine medical safety, or provide laboratory-grade material analysis."
                     )
                 }
                 .padding(18)
