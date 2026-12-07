@@ -19,17 +19,17 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.8.5</string>
+    <string>0.9.0</string>
     <key>CFBundleVersion</key>
-    <string>38</string>
+    <string>39</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSCameraUsageDescription</key>
-    <string>Liquid Analyzer uses the camera to aim at the container and extract optical colorimetry, turbidity, and meniscus geometry alongside acoustic sound-wave measurements.</string>
+    <string>Liquid Analyzer uses the camera only in optional reference tools to capture a visual record of the container setup.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Liquid Analyzer uses the microphone to capture sound-wave reflections from the liquid container during a scan.</string>
+    <string>Liquid Analyzer uses the microphone to record acoustic responses from the coupled phone-and-container setup during exploratory measurements.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
