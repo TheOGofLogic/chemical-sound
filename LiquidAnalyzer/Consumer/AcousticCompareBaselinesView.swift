@@ -4,6 +4,7 @@ import SwiftUI
 /// Displays the saved Reference Baseline, recorded scans, and side-by-side measured acoustic differences.
 public struct AcousticCompareBaselinesView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
+    @State private var selectedMode: Int = 0 // 0 = Train & Library (Compiler), 1 = Compare & Baselines
     @State private var selectedReferenceID: String = AcousticCompareBaselinesView.savedBaselineSelectionKey
     @State private var selectedComparisonScanID: UUID?
 
@@ -55,15 +56,25 @@ public struct AcousticCompareBaselinesView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    savedBaselineSection
-                    sideBySideComparisonSection
-                    recentScansSection
+                    Picker("Workspace", selection: $selectedMode) {
+                        Text("Train & Library").tag(0)
+                        Text("Compare & Baselines").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if selectedMode == 0 {
+                        AcousticCompilerLabView(coordinator: coordinator)
+                    } else {
+                        savedBaselineSection
+                        sideBySideComparisonSection
+                        recentScansSection
+                    }
                 }
                 .padding(16)
                 .padding(.bottom, 24)
             }
             .background(Color(red: 0.94, green: 0.96, blue: 0.99))
-            .navigationTitle("Compare & Baselines")
+            .navigationTitle(selectedMode == 0 ? "Train & Library" : "Compare & Baselines")
         }
     }
 

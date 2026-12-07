@@ -140,6 +140,19 @@ public final class ConsumerScanCoordinator: ObservableObject {
     public let tunePlayer: ChemicalTunePlayer
     public let warmAudioEngine = WarmBatchAudioEngine()
 
+    // MARK: - Build 41: 4-Layer Acoustic-to-Chemical Compiler State
+    public let compilerStore: AcousticCompilerStore
+    public let enrollmentService: SignatureEnrollmentService
+    public let acousticCompiler: AcousticChemicalCompiler
+    @Published public private(set) var compilerChemicalRecords: [ChemicalRecord] = []
+    @Published public private(set) var compilerSignatures: [AcousticSignature] = []
+    @Published public private(set) var compilerAcquisitions: [TrainingAcquisition] = []
+    @Published public var compilerVesselType: String = "Standard Cup / Beaker"
+    @Published public var compilerFillVolumeML: Double = 100.0
+    @Published public var compilerTemperatureC: Double = 20.0
+    @Published public var compilerPlacementID: String = "P1"
+    @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
+
     private let researchCoordinator: AcquisitionCoordinator
     private let classifier: OnDeviceAcousticClassifier
     private let historyStore: ConsumerHistoryStore
@@ -156,7 +169,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         tunePlayer: ChemicalTunePlayer? = nil,
         classifier: OnDeviceAcousticClassifier = OnDeviceAcousticClassifier(),
         historyStore: ConsumerHistoryStore? = nil,
-        prototypeStore: CalibratedPrototypeStore? = nil
+        prototypeStore: CalibratedPrototypeStore? = nil,
+        compilerStore: AcousticCompilerStore? = nil
     ) {
         self.researchCoordinator = researchCoordinator
         let resolvedCam = cameraService ?? CameraTargetingService()
@@ -173,11 +187,195 @@ public final class ConsumerScanCoordinator: ObservableObject {
         self.prototypeStore = resolvedProtoStore
         self.calibratedPrototypes = resolvedProtoStore.loadAll()
 
+        let resolvedCompilerStore = compilerStore ?? AcousticCompilerStore()
+        self.compilerStore = resolvedCompilerStore
+        self.enrollmentService = SignatureEnrollmentService(store: resolvedCompilerStore)
+        self.acousticCompiler = AcousticChemicalCompiler(store: resolvedCompilerStore)
+        self.compilerChemicalRecords = resolvedCompilerStore.allChemicalRecords()
+        self.compilerSignatures = resolvedCompilerStore.loadAllSignatures()
+        self.compilerAcquisitions = resolvedCompilerStore.loadAllAcquisitions()
+
         resolvedCam.onAutoTargetLocked = { [weak self] in
             guard let self, self.autoScanWhenSteady, case .aim = self.flowStep else { return }
             self.triggerLightHaptic()
             self.beginScan(isAutoTriggered: true)
         }
+    }
+
+    // MARK: - Build 41: Compiler Operations (Train -> Compile -> Validate -> Activate -> Analyze)
+
+    public func reloadCompilerState() {
+        compilerChemicalRecords = compilerStore.allChemicalRecords()
+        compilerSignatures = compilerStore.loadAllSignatures()
+        compilerAcquisitions = compilerStore.loadAllAcquisitions()
+    }
+
+    public func currentAcquisitionContext(
+        vesselTypeOverride: String? = nil,
+        placementOverride: String? = nil,
+        sessionID: UUID = UUID()
+    ) -> AcquisitionContext {
+        let vessel = (vesselTypeOverride ?? compilerVesselType).trimmingCharacters(in: .whitespacesAndNewlines)
+        let placement = (placementOverride ?? compilerPlacementID).trimmingCharacters(in: .whitespacesAndNewlines)
+        return AcquisitionContext(
+            deviceModel: "iPhone",
+            appBuild: "0.9.0-b41",
+            vesselType: vessel.isEmpty ? nil : vessel,
+            fillVolumeML: compilerFillVolumeML,
+            temperatureC: compilerTemperatureC,
+            placementID: placement.isEmpty ? nil : placement,
+            couplingMode: selectedGeometryCondition.rawValue,
+            sessionID: sessionID
+        )
+    }
+
+    public func classifyWithCompiler(
+        scanItem item: ConsumerScanItem,
+        contextOverride: AcquisitionContext? = nil
+    ) -> CompilerResult {
+        guard let feat = item.measuredFeatures else {
+            return CompilerResult(
+                status: .poorQuality,
+                reasonCodes: ["MISSING_EXTRACTED_FEATURES"]
+            )
+        }
+        let vec = AcousticFeatureVector.from(features: feat)
+        let qual = AcquisitionQualitySnapshot.from(scanItem: item)
+        let ctx = contextOverride ?? currentAcquisitionContext()
+        return acousticCompiler.classify(features: vec, quality: qual, context: ctx)
+    }
+
+    public func enrollAndCompileScans(
+        items: [ConsumerScanItem],
+        chemicalRecordID: String,
+        vesselType: String,
+        fillVolumeML: Double,
+        temperatureC: Double,
+        placementID: String
+    ) -> (acceptedCount: Int, rejectedCount: Int, signature: AcousticSignature?, errorMessage: String?) {
+        compilerVesselType = vesselType
+        compilerFillVolumeML = fillVolumeML
+        compilerTemperatureC = temperatureC
+        compilerPlacementID = placementID
+
+        let ctx = currentAcquisitionContext(
+            vesselTypeOverride: vesselType,
+            placementOverride: placementID
+        )
+        do {
+            var session = try enrollmentService.beginEnrollment(
+                chemicalRecordID: chemicalRecordID,
+                context: ctx
+            )
+            var accepted = 0
+            var rejected = 0
+            for item in items {
+                guard let feat = item.measuredFeatures else { continue }
+                let vec = AcousticFeatureVector.from(features: feat)
+                let qual = AcquisitionQualitySnapshot.from(scanItem: item)
+                let acq = try enrollmentService.addTrainingScan(
+                    recordingID: item.id,
+                    features: vec,
+                    quality: qual,
+                    contextOverride: ctx,
+                    to: &session
+                )
+                if acq.qualityDecision == .accepted {
+                    accepted += 1
+                } else {
+                    rejected += 1
+                }
+            }
+            let compiled = try enrollmentService.compileSignature(from: &session)
+            reloadCompilerState()
+            triggerLightHaptic()
+            return (accepted, rejected, compiled, nil)
+        } catch {
+            reloadCompilerState()
+            return (0, 0, nil, error.localizedDescription)
+        }
+    }
+
+    public func validateCompilerSignature(
+        signatureID: UUID,
+        positiveItems: [ConsumerScanItem],
+        negativeItems: [ConsumerScanItem],
+        negativeChemicalRecordID: String
+    ) -> (report: ValidationReport?, errorMessage: String?) {
+        guard let sig = compilerStore.signature(id: signatureID) else {
+            return (nil, "Signature not found.")
+        }
+        let posCtx = currentAcquisitionContext(vesselTypeOverride: sig.supportedVesselTypes.first)
+        let negCtx = currentAcquisitionContext(vesselTypeOverride: sig.supportedVesselTypes.first)
+
+        var posAcqs: [TrainingAcquisition] = []
+        for item in positiveItems {
+            guard let feat = item.measuredFeatures else { continue }
+            let vec = AcousticFeatureVector.from(features: feat)
+            let qual = AcquisitionQualitySnapshot.from(scanItem: item)
+            let eval = AcquisitionQualityGate.evaluate(features: vec, quality: qual)
+            let acq = TrainingAcquisition(
+                rawRecordingID: item.id,
+                rawFeatures: vec,
+                chemicalRecordID: sig.chemicalRecordID,
+                context: posCtx,
+                qualitySnapshot: qual,
+                qualityDecision: eval.decision,
+                qualityReasons: eval.reasonCodes,
+                operatorConfirmedIdentity: true
+            )
+            try? compilerStore.saveAcquisition(acq)
+            posAcqs.append(acq)
+        }
+
+        var negAcqs: [TrainingAcquisition] = []
+        for item in negativeItems {
+            guard let feat = item.measuredFeatures else { continue }
+            let vec = AcousticFeatureVector.from(features: feat)
+            let qual = AcquisitionQualitySnapshot.from(scanItem: item)
+            let eval = AcquisitionQualityGate.evaluate(features: vec, quality: qual)
+            let acq = TrainingAcquisition(
+                rawRecordingID: item.id,
+                rawFeatures: vec,
+                chemicalRecordID: negativeChemicalRecordID,
+                context: negCtx,
+                qualitySnapshot: qual,
+                qualityDecision: eval.decision,
+                qualityReasons: eval.reasonCodes,
+                operatorConfirmedIdentity: true
+            )
+            try? compilerStore.saveAcquisition(acq)
+            negAcqs.append(acq)
+        }
+
+        do {
+            let report = try enrollmentService.validateAndActivate(
+                signatureID: signatureID,
+                heldOutTargetScans: posAcqs,
+                negativeControlScans: negAcqs
+            )
+            reloadCompilerState()
+            triggerLightHaptic()
+            return (report, nil)
+        } catch {
+            reloadCompilerState()
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    public func retireCompilerSignature(id: UUID) {
+        try? enrollmentService.retireSignature(id: id)
+        reloadCompilerState()
+    }
+
+    public func deleteCompilerSignature(id: UUID) {
+        try? compilerStore.deleteSignature(id: id)
+        reloadCompilerState()
+    }
+
+    public func clearAllCompilerModels() {
+        try? compilerStore.clearAllCompilerData()
+        reloadCompilerState()
     }
 
     public func openCameraAiming(graceDelaySeconds: Double = 0.9) {

@@ -827,6 +827,10 @@ public struct ConsumerScanFlowView: View {
             )
         }()
         let isCurrentScanBaseline = (coordinator.activeReferenceBaseline?.id == item.id)
+        let compilerResult = coordinator.classifyWithCompiler(scanItem: item)
+        let matchedChemicalRecord: ChemicalRecord? = compilerResult.acceptedChemicalRecordID.flatMap {
+            coordinator.compilerStore.chemicalRecord(id: $0)
+        }
 
         return VStack(spacing: 0) {
             topBrandHeader(showBackButton: true, showSettingsGear: true) {
@@ -909,6 +913,14 @@ public struct ConsumerScanFlowView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.top, 14)
                             }
+
+                            CompilerTranslationCardView(
+                                compilerResult: compilerResult,
+                                chemicalRecord: matchedChemicalRecord,
+                                onOpenTrainLab: {
+                                    coordinator.selectedTab = .library
+                                }
+                            )
 
                             AcousticResponseDashboardView(
                                 result: response,

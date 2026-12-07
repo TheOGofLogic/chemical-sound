@@ -1,0 +1,712 @@
+import Foundation
+
+// MARK: - Layer 3: Static Chemical Knowledge Base Record (Zero Acoustic Knowledge)
+
+/// Static chemical/substance knowledge entry stored in the Chemical Library.
+/// Knows substance metadata (name, formula, properties) but never contains invented acoustic values.
+public struct ChemicalRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var commonName: String
+    public var formula: String?
+    public var category: String?
+    public var description: String?
+    public var aliases: [String]
+    public var properties: [String: String]
+    public var sourceNotes: String?
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: String,
+        commonName: String,
+        formula: String? = nil,
+        category: String? = nil,
+        description: String? = nil,
+        aliases: [String] = [],
+        properties: [String: String] = [:],
+        sourceNotes: String? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.commonName = commonName
+        self.formula = formula
+        self.category = category
+        self.description = description
+        self.aliases = aliases
+        self.properties = properties
+        self.sourceNotes = sourceNotes
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Layer 1: Scanner Language (Physical Context + Named Acoustic Feature Vector)
+
+/// Physical operating conditions captured alongside every training, validation, and evaluation scan.
+public struct AcquisitionContext: Codable, Equatable, Sendable {
+    public static let defaultFeatureSchemaVersion = "AFV-1.0"
+    public static let defaultExtractorVersion = "OnDeviceAcousticClassifier-v0.9"
+    public static let defaultExcitationProtocolID = "SIG_ESS_v1_48kHz"
+
+    public var deviceModel: String
+    public var appBuild: String
+    public var extractorVersion: String
+    public var featureSchemaVersion: String
+    public var vesselID: String?
+    public var vesselType: String?
+    public var fillVolumeML: Double?
+    public var temperatureC: Double?
+    public var placementID: String?
+    public var couplingMode: String?
+    public var excitationProtocolID: String
+    public var sessionID: UUID
+    public var acquiredAt: Date
+
+    public init(
+        deviceModel: String = "iPhone",
+        appBuild: String = "0.9.0-b41",
+        extractorVersion: String = AcquisitionContext.defaultExtractorVersion,
+        featureSchemaVersion: String = AcquisitionContext.defaultFeatureSchemaVersion,
+        vesselID: String? = nil,
+        vesselType: String? = nil,
+        fillVolumeML: Double? = nil,
+        temperatureC: Double? = nil,
+        placementID: String? = nil,
+        couplingMode: String? = "DRY_CONTACT_SIDEWALL",
+        excitationProtocolID: String = AcquisitionContext.defaultExcitationProtocolID,
+        sessionID: UUID = UUID(),
+        acquiredAt: Date = Date()
+    ) {
+        self.deviceModel = deviceModel
+        self.appBuild = appBuild
+        self.extractorVersion = extractorVersion
+        self.featureSchemaVersion = featureSchemaVersion
+        self.vesselID = vesselID
+        self.vesselType = vesselType
+        self.fillVolumeML = fillVolumeML
+        self.temperatureC = temperatureC
+        self.placementID = placementID
+        self.couplingMode = couplingMode
+        self.excitationProtocolID = excitationProtocolID
+        self.sessionID = sessionID
+        self.acquiredAt = acquiredAt
+    }
+}
+
+/// Named, schema-versioned acoustic measurement vector (`AFV-1.0`).
+/// Keeps 11 always-present broadband/sub-band dimensions plus 4 mask-aware optional modal peaks (`nil` when masked—never zero-padded).
+public struct AcousticFeatureVector: Codable, Equatable, Sendable {
+    public static let schemaVersion = "AFV-1.0"
+    public static let dimensionCount = 15
+
+    public static let featureNames: [String] = [
+        "dominantPeakHz",
+        "decaySlopeDBPerSecond",
+        "spectralCentroidHz",
+        "midToHighBandDB",
+        "highFreqScatterDB",
+        "subBandEnergy1",
+        "subBandEnergy2",
+        "subBandEnergy3",
+        "subBandEnergy4",
+        "subBandEnergy5",
+        "subBandEnergy6",
+        "modalPeak1Hz",
+        "modalPeak2Hz",
+        "modalPeak3Hz",
+        "modalPeak4Hz"
+    ]
+
+    /// Frozen per-dimension variance floors preventing zero-variance collapse on tight stationary sessions.
+    public static let defaultVarianceFloors: [Double] = [
+        45.0,   // dominantPeakHz (Hz)
+        60.0,   // decaySlopeDBPerSecond (dB/s)
+        55.0,   // spectralCentroidHz (Hz)
+        0.75,   // midToHighBandDB (dB)
+        1.00,   // highFreqScatterDB (dB)
+        1.00,   // subBandEnergy1 (dB)
+        1.00,   // subBandEnergy2 (dB)
+        1.00,   // subBandEnergy3 (dB)
+        1.00,   // subBandEnergy4 (dB)
+        1.00,   // subBandEnergy5 (dB)
+        1.00,   // subBandEnergy6 (dB)
+        45.0,   // modalPeak1Hz (Hz)
+        55.0,   // modalPeak2Hz (Hz)
+        65.0,   // modalPeak3Hz (Hz)
+        75.0    // modalPeak4Hz (Hz)
+    ]
+
+    public var dominantPeakHz: Double
+    public var decaySlopeDBPerSecond: Double
+    public var spectralCentroidHz: Double
+    public var midToHighBandDB: Double
+    public var highFreqScatterDB: Double
+    public var subBandEnergy1: Double
+    public var subBandEnergy2: Double
+    public var subBandEnergy3: Double
+    public var subBandEnergy4: Double
+    public var subBandEnergy5: Double
+    public var subBandEnergy6: Double
+    public var modalPeak1Hz: Double?
+    public var modalPeak2Hz: Double?
+    public var modalPeak3Hz: Double?
+    public var modalPeak4Hz: Double?
+
+    public init(
+        dominantPeakHz: Double,
+        decaySlopeDBPerSecond: Double,
+        spectralCentroidHz: Double,
+        midToHighBandDB: Double,
+        highFreqScatterDB: Double,
+        subBandEnergy1: Double,
+        subBandEnergy2: Double,
+        subBandEnergy3: Double,
+        subBandEnergy4: Double,
+        subBandEnergy5: Double,
+        subBandEnergy6: Double,
+        modalPeak1Hz: Double? = nil,
+        modalPeak2Hz: Double? = nil,
+        modalPeak3Hz: Double? = nil,
+        modalPeak4Hz: Double? = nil
+    ) {
+        self.dominantPeakHz = dominantPeakHz
+        self.decaySlopeDBPerSecond = decaySlopeDBPerSecond
+        self.spectralCentroidHz = spectralCentroidHz
+        self.midToHighBandDB = midToHighBandDB
+        self.highFreqScatterDB = highFreqScatterDB
+        self.subBandEnergy1 = subBandEnergy1
+        self.subBandEnergy2 = subBandEnergy2
+        self.subBandEnergy3 = subBandEnergy3
+        self.subBandEnergy4 = subBandEnergy4
+        self.subBandEnergy5 = subBandEnergy5
+        self.subBandEnergy6 = subBandEnergy6
+        self.modalPeak1Hz = modalPeak1Hz
+        self.modalPeak2Hz = modalPeak2Hz
+        self.modalPeak3Hz = modalPeak3Hz
+        self.modalPeak4Hz = modalPeak4Hz
+    }
+
+    public func orderedOptionalValues() -> [Double?] {
+        [
+            dominantPeakHz.isFinite ? dominantPeakHz : nil,
+            decaySlopeDBPerSecond.isFinite ? decaySlopeDBPerSecond : nil,
+            spectralCentroidHz.isFinite ? spectralCentroidHz : nil,
+            midToHighBandDB.isFinite ? midToHighBandDB : nil,
+            highFreqScatterDB.isFinite ? highFreqScatterDB : nil,
+            subBandEnergy1.isFinite ? subBandEnergy1 : nil,
+            subBandEnergy2.isFinite ? subBandEnergy2 : nil,
+            subBandEnergy3.isFinite ? subBandEnergy3 : nil,
+            subBandEnergy4.isFinite ? subBandEnergy4 : nil,
+            subBandEnergy5.isFinite ? subBandEnergy5 : nil,
+            subBandEnergy6.isFinite ? subBandEnergy6 : nil,
+            modalPeak1Hz.flatMap { $0.isFinite ? $0 : nil },
+            modalPeak2Hz.flatMap { $0.isFinite ? $0 : nil },
+            modalPeak3Hz.flatMap { $0.isFinite ? $0 : nil },
+            modalPeak4Hz.flatMap { $0.isFinite ? $0 : nil }
+        ]
+    }
+
+    /// Maps real on-device `ExtractedConsumerFeatures` (preserving `ModalVector4` validity masks without zero-padding).
+    public static func from(features: ExtractedConsumerFeatures) -> AcousticFeatureVector {
+        let sb = features.subBandShapeDB
+        func sbAt(_ idx: Int) -> Double {
+            idx < sb.count && sb[idx].isFinite ? sb[idx] : 0.0
+        }
+        func modalAt(_ idx: Int) -> Double? {
+            guard let mv = features.modalVector,
+                  idx < mv.validityMask.count,
+                  mv.validityMask[idx] == 1,
+                  idx < mv.frequenciesHz.count,
+                  let hz = mv.frequenciesHz[idx],
+                  hz.isFinite,
+                  hz > 0.0 else {
+                return nil
+            }
+            return hz
+        }
+
+        let hfScatter = features.modalVector?.bubbleScatter55to85DB ?? features.highFreqBubbleScatterDB
+
+        return AcousticFeatureVector(
+            dominantPeakHz: features.dominantPeakHz,
+            decaySlopeDBPerSecond: features.decaySlopeDBPerSec,
+            spectralCentroidHz: features.spectralCentroidHz,
+            midToHighBandDB: features.midToHighBandDB,
+            highFreqScatterDB: hfScatter,
+            subBandEnergy1: sbAt(0),
+            subBandEnergy2: sbAt(1),
+            subBandEnergy3: sbAt(2),
+            subBandEnergy4: sbAt(3),
+            subBandEnergy5: sbAt(4),
+            subBandEnergy6: sbAt(5),
+            modalPeak1Hz: modalAt(0),
+            modalPeak2Hz: modalAt(1),
+            modalPeak3Hz: modalAt(2),
+            modalPeak4Hz: modalAt(3)
+        )
+    }
+}
+
+// MARK: - Layer 2: Compiler Evidence, Statistics, Signatures & Validation Governance
+
+public enum QualityDecision: String, Codable, Equatable, Sendable {
+    case accepted
+    case rejected
+    case reviewRequired
+}
+
+public struct AcquisitionQualitySnapshot: Codable, Equatable, Sendable {
+    public let activeSNRDB: Double
+    public let tailSNRDB: Double
+    public let clippedSamples: Int
+    public let isConditioningCycle: Bool
+
+    public init(
+        activeSNRDB: Double,
+        tailSNRDB: Double,
+        clippedSamples: Int,
+        isConditioningCycle: Bool = false
+    ) {
+        self.activeSNRDB = activeSNRDB
+        self.tailSNRDB = tailSNRDB
+        self.clippedSamples = clippedSamples
+        self.isConditioningCycle = isConditioningCycle
+    }
+
+    public static func from(scanItem: ConsumerScanItem) -> AcquisitionQualitySnapshot {
+        AcquisitionQualitySnapshot(
+            activeSNRDB: scanItem.measuredFeatures?.activeSNRDB ?? 0.0,
+            tailSNRDB: scanItem.measuredFeatures?.tailSNRDB ?? 0.0,
+            clippedSamples: scanItem.measuredFeatures?.clippedSamples ?? 0,
+            isConditioningCycle: scanItem.isConditioningCycle
+        )
+    }
+}
+
+/// Preserved labeled acquisition (including rejected scans and their rejection reasons).
+public struct TrainingAcquisition: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let rawRecordingID: UUID
+    public let rawFeatures: AcousticFeatureVector
+    public let chemicalRecordID: String
+    public let context: AcquisitionContext
+    public let qualitySnapshot: AcquisitionQualitySnapshot
+    public let qualityDecision: QualityDecision
+    public let qualityReasons: [String]
+    public let operatorConfirmedIdentity: Bool
+
+    public init(
+        id: UUID = UUID(),
+        rawRecordingID: UUID,
+        rawFeatures: AcousticFeatureVector,
+        chemicalRecordID: String,
+        context: AcquisitionContext,
+        qualitySnapshot: AcquisitionQualitySnapshot,
+        qualityDecision: QualityDecision,
+        qualityReasons: [String],
+        operatorConfirmedIdentity: Bool
+    ) {
+        self.id = id
+        self.rawRecordingID = rawRecordingID
+        self.rawFeatures = rawFeatures
+        self.chemicalRecordID = chemicalRecordID
+        self.context = context
+        self.qualitySnapshot = qualitySnapshot
+        self.qualityDecision = qualityDecision
+        self.qualityReasons = qualityReasons
+        self.operatorConfirmedIdentity = operatorConfirmedIdentity
+    }
+}
+
+/// Mask-aware per-dimension statistical profile compiled from accepted training acquisitions.
+public struct FeatureStatistics: Codable, Equatable, Sendable {
+    public var mean: [Double?]
+    public var standardDeviation: [Double?]
+    public var median: [Double?]
+    public var minimum: [Double?]
+    public var maximum: [Double?]
+    public var validCounts: [Int]
+    public var featureWeights: [Double]
+    public var varianceFloors: [Double]
+
+    public init(
+        mean: [Double?],
+        standardDeviation: [Double?],
+        median: [Double?],
+        minimum: [Double?],
+        maximum: [Double?],
+        validCounts: [Int],
+        featureWeights: [Double],
+        varianceFloors: [Double]
+    ) {
+        self.mean = mean
+        self.standardDeviation = standardDeviation
+        self.median = median
+        self.minimum = minimum
+        self.maximum = maximum
+        self.validCounts = validCounts
+        self.featureWeights = featureWeights
+        self.varianceFloors = varianceFloors
+    }
+}
+
+public enum SignatureStatus: String, Codable, Equatable, CaseIterable, Sendable {
+    case draft
+    case training
+    case compiled
+    case validationPending
+    case validated
+    case rejected
+    case retired
+
+    public var displayLabel: String {
+        switch self {
+        case .draft: return "Draft"
+        case .training: return "Training"
+        case .compiled: return "Compiled"
+        case .validationPending: return "Validation Pending"
+        case .validated: return "Validated"
+        case .rejected: return "Rejected"
+        case .retired: return "Retired"
+        }
+    }
+}
+
+public struct ValidationReport: Codable, Equatable, Sendable {
+    public let targetAccepted: Bool
+    public let requiredControlsPassed: Bool
+    public let positiveCount: Int
+    public let negativeCount: Int
+    public let trueAcceptCount: Int
+    public let falseRejectCount: Int
+    public let falseAcceptCount: Int
+    public let trueRejectCount: Int
+    public let medianPositiveDistance: Double
+    public let medianNegativeDistance: Double
+    public let separationRatio: Double
+    public let reasonCodes: [String]
+    public let evaluatedAt: Date
+
+    public var positiveRecall: Double {
+        guard positiveCount > 0 else { return 0.0 }
+        return Double(trueAcceptCount) / Double(positiveCount)
+    }
+
+    public var negativeFalseAcceptRate: Double {
+        guard negativeCount > 0 else { return 0.0 }
+        return Double(falseAcceptCount) / Double(negativeCount)
+    }
+
+    public init(
+        targetAccepted: Bool,
+        requiredControlsPassed: Bool,
+        positiveCount: Int,
+        negativeCount: Int,
+        trueAcceptCount: Int,
+        falseRejectCount: Int,
+        falseAcceptCount: Int,
+        trueRejectCount: Int,
+        medianPositiveDistance: Double,
+        medianNegativeDistance: Double,
+        separationRatio: Double,
+        reasonCodes: [String],
+        evaluatedAt: Date = Date()
+    ) {
+        self.targetAccepted = targetAccepted
+        self.requiredControlsPassed = requiredControlsPassed
+        self.positiveCount = positiveCount
+        self.negativeCount = negativeCount
+        self.trueAcceptCount = trueAcceptCount
+        self.falseRejectCount = falseRejectCount
+        self.falseAcceptCount = falseAcceptCount
+        self.trueRejectCount = trueRejectCount
+        self.medianPositiveDistance = medianPositiveDistance
+        self.medianNegativeDistance = medianNegativeDistance
+        self.separationRatio = separationRatio
+        self.reasonCodes = reasonCodes
+        self.evaluatedAt = evaluatedAt
+    }
+}
+
+/// Learned translation entry mapping a statistical region in acoustic feature space to a Chemical Library ID.
+public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let chemicalRecordID: String
+    public var displayLabel: String
+    public var statistics: FeatureStatistics
+    public var featureSchemaVersion: String
+    public var normalizationProfileID: String
+    public var supportedDeviceModels: [String]
+    public var supportedVesselTypes: [String]
+    public var supportedCouplingModes: [String]
+    public var temperatureRangeMinC: Double?
+    public var temperatureRangeMaxC: Double?
+    public var volumeRangeMinML: Double?
+    public var volumeRangeMaxML: Double?
+    public var excitationProtocolID: String
+    public var trainingAcquisitionIDs: [UUID]
+    public var validationAcquisitionIDs: [UUID]
+    public var trainingSampleCount: Int
+    public var validationSampleCount: Int
+    public var status: SignatureStatus
+    public var isActive: Bool
+    public var lastValidationReport: ValidationReport?
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        chemicalRecordID: String,
+        displayLabel: String,
+        statistics: FeatureStatistics,
+        featureSchemaVersion: String = AcousticFeatureVector.schemaVersion,
+        normalizationProfileID: String = "DIAG_ZSCORE_FLOOR_V1",
+        supportedDeviceModels: [String],
+        supportedVesselTypes: [String],
+        supportedCouplingModes: [String],
+        temperatureRangeMinC: Double? = nil,
+        temperatureRangeMaxC: Double? = nil,
+        volumeRangeMinML: Double? = nil,
+        volumeRangeMaxML: Double? = nil,
+        excitationProtocolID: String,
+        trainingAcquisitionIDs: [UUID],
+        validationAcquisitionIDs: [UUID] = [],
+        trainingSampleCount: Int,
+        validationSampleCount: Int = 0,
+        status: SignatureStatus = .validationPending,
+        isActive: Bool = false,
+        lastValidationReport: ValidationReport? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.chemicalRecordID = chemicalRecordID
+        self.displayLabel = displayLabel
+        self.statistics = statistics
+        self.featureSchemaVersion = featureSchemaVersion
+        self.normalizationProfileID = normalizationProfileID
+        self.supportedDeviceModels = supportedDeviceModels
+        self.supportedVesselTypes = supportedVesselTypes
+        self.supportedCouplingModes = supportedCouplingModes
+        self.temperatureRangeMinC = temperatureRangeMinC
+        self.temperatureRangeMaxC = temperatureRangeMaxC
+        self.volumeRangeMinML = volumeRangeMinML
+        self.volumeRangeMaxML = volumeRangeMaxML
+        self.excitationProtocolID = excitationProtocolID
+        self.trainingAcquisitionIDs = trainingAcquisitionIDs
+        self.validationAcquisitionIDs = validationAcquisitionIDs
+        self.trainingSampleCount = trainingSampleCount
+        self.validationSampleCount = validationSampleCount
+        self.status = status
+        self.isActive = isActive
+        self.lastValidationReport = lastValidationReport
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Classification Results & Preregistered Governance Policy
+
+public enum ClassificationStatus: String, Codable, Equatable, Sendable {
+    case recognized
+    case ambiguous
+    case unknown
+    case poorQuality
+    case outOfOperatingDomain
+    case noValidatedModels
+
+    public var displayLabel: String {
+        switch self {
+        case .recognized: return "Recognized (Validated Association)"
+        case .ambiguous: return "Ambiguous"
+        case .unknown: return "Unknown"
+        case .poorQuality: return "Poor Signal Quality"
+        case .outOfOperatingDomain: return "Outside Trained Conditions"
+        case .noValidatedModels: return "No Validated Models"
+        }
+    }
+}
+
+public struct CandidateMatch: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID { signatureID }
+    public let signatureID: UUID
+    public let chemicalRecordID: String
+    public let displayLabel: String
+    public let distance: Double
+    public let similarity: Double
+    public let passedAcceptanceGate: Bool
+    public let comparedDimensionCount: Int
+
+    public init(
+        signatureID: UUID,
+        chemicalRecordID: String,
+        displayLabel: String,
+        distance: Double,
+        similarity: Double,
+        passedAcceptanceGate: Bool,
+        comparedDimensionCount: Int
+    ) {
+        self.signatureID = signatureID
+        self.chemicalRecordID = chemicalRecordID
+        self.displayLabel = displayLabel
+        self.distance = distance
+        self.similarity = similarity
+        self.passedAcceptanceGate = passedAcceptanceGate
+        self.comparedDimensionCount = comparedDimensionCount
+    }
+}
+
+public struct CompilerResult: Codable, Equatable, Sendable {
+    public static let nonProofDisclaimer =
+        "Accepted by a validated acoustic signature linked to this Library record under tested conditions—acoustic similarity is not chemical proof."
+
+    public let status: ClassificationStatus
+    public let acceptedChemicalRecordID: String?
+    public let acceptedSignatureID: UUID?
+    public let candidates: [CandidateMatch]
+    public let reasonCodes: [String]
+
+    public init(
+        status: ClassificationStatus,
+        acceptedChemicalRecordID: String? = nil,
+        acceptedSignatureID: UUID? = nil,
+        candidates: [CandidateMatch] = [],
+        reasonCodes: [String] = []
+    ) {
+        self.status = status
+        self.acceptedChemicalRecordID = acceptedChemicalRecordID
+        self.acceptedSignatureID = acceptedSignatureID
+        self.candidates = candidates
+        self.reasonCodes = reasonCodes
+    }
+}
+
+public enum EnrollmentSessionState: String, Codable, Equatable, Sendable {
+    case collecting
+    case awaitingValidation
+    case completed
+    case cancelled
+}
+
+public struct EnrollmentSession: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let chemicalRecordID: String
+    public var baseContext: AcquisitionContext
+    public var acquisitionIDs: [UUID]
+    public var compiledSignatureID: UUID?
+    public var state: EnrollmentSessionState
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        chemicalRecordID: String,
+        baseContext: AcquisitionContext,
+        acquisitionIDs: [UUID] = [],
+        compiledSignatureID: UUID? = nil,
+        state: EnrollmentSessionState = .collecting,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.chemicalRecordID = chemicalRecordID
+        self.baseContext = baseContext
+        self.acquisitionIDs = acquisitionIDs
+        self.compiledSignatureID = compiledSignatureID
+        self.state = state
+        self.createdAt = createdAt
+    }
+}
+
+/// Preregistered thresholds locked prior to live Build 41 testing (`BUILD41_COMPILER_VALIDATION_PLAN.md`).
+public struct CompilerValidationPolicy: Codable, Equatable, Sendable {
+    public let maxClippedSamples: Int
+    public let minActiveSNRDB: Double
+    public let minTailSNRDB: Double
+    public let minimumAcceptedTrainingScans: Int
+    public let minimumPositiveValidationScans: Int
+    public let minimumNegativeValidationScans: Int
+    public let acceptanceDistanceThreshold: Double
+    public let ambiguityMarginThreshold: Double
+    public let ambiguityRunnerUpCeiling: Double
+    public let minimumPositiveRecall: Double
+    public let maxNegativeFalseAccepts: Int
+    public let minimumSeparationRatio: Double
+
+    public static let frozen = CompilerValidationPolicy(
+        maxClippedSamples: 8,
+        minActiveSNRDB: 6.0,
+        minTailSNRDB: 2.2,
+        minimumAcceptedTrainingScans: 10,
+        minimumPositiveValidationScans: 5,
+        minimumNegativeValidationScans: 5,
+        acceptanceDistanceThreshold: 2.50,
+        ambiguityMarginThreshold: 0.50,
+        ambiguityRunnerUpCeiling: 3.25,
+        minimumPositiveRecall: 0.80,
+        maxNegativeFalseAccepts: 0,
+        minimumSeparationRatio: 1.50
+    )
+
+    public init(
+        maxClippedSamples: Int,
+        minActiveSNRDB: Double,
+        minTailSNRDB: Double,
+        minimumAcceptedTrainingScans: Int,
+        minimumPositiveValidationScans: Int,
+        minimumNegativeValidationScans: Int,
+        acceptanceDistanceThreshold: Double,
+        ambiguityMarginThreshold: Double,
+        ambiguityRunnerUpCeiling: Double,
+        minimumPositiveRecall: Double,
+        maxNegativeFalseAccepts: Int,
+        minimumSeparationRatio: Double
+    ) {
+        self.maxClippedSamples = maxClippedSamples
+        self.minActiveSNRDB = minActiveSNRDB
+        self.minTailSNRDB = minTailSNRDB
+        self.minimumAcceptedTrainingScans = minimumAcceptedTrainingScans
+        self.minimumPositiveValidationScans = minimumPositiveValidationScans
+        self.minimumNegativeValidationScans = minimumNegativeValidationScans
+        self.acceptanceDistanceThreshold = acceptanceDistanceThreshold
+        self.ambiguityMarginThreshold = ambiguityMarginThreshold
+        self.ambiguityRunnerUpCeiling = ambiguityRunnerUpCeiling
+        self.minimumPositiveRecall = minimumPositiveRecall
+        self.maxNegativeFalseAccepts = maxNegativeFalseAccepts
+        self.minimumSeparationRatio = minimumSeparationRatio
+    }
+}
+
+public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable {
+    case missingChemicalRecord(String)
+    case sessionNotCollecting
+    case insufficientAcceptedTrainingData(have: Int, required: Int)
+    case incompatibleAcquisitionConditions(String)
+    case signatureNotFound(UUID)
+    case signatureNotAwaitingValidation(SignatureStatus)
+    case validationLeakageDetected(Int)
+    case insufficientPositiveControls(have: Int, required: Int)
+    case insufficientNegativeControls(have: Int, required: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingChemicalRecord(let id):
+            return "Chemical Library record '\(id)' was not found."
+        case .sessionNotCollecting:
+            return "Enrollment session is no longer collecting scans."
+        case .insufficientAcceptedTrainingData(let have, let req):
+            return "Need at least \(req) accepted training scans to compile (currently \(have))."
+        case .incompatibleAcquisitionConditions(let reason):
+            return "Training acquisitions have incompatible test conditions: \(reason)."
+        case .signatureNotFound(let id):
+            return "Acoustic signature '\(id.uuidString)' was not found."
+        case .signatureNotAwaitingValidation(let status):
+            return "Signature is in state '\(status.displayLabel)' and cannot be validated."
+        case .validationLeakageDetected(let count):
+            return "Validation rejected: \(count) scan(s) overlap with training acquisitions."
+        case .insufficientPositiveControls(let have, let req):
+            return "Need at least \(req) held-out positive scans to validate (currently \(have))."
+        case .insufficientNegativeControls(let have, let req):
+            return "Need at least \(req) negative-control scans from another class to validate (currently \(have))."
+        }
+    }
+}

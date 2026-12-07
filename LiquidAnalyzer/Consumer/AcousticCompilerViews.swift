@@ -1,0 +1,859 @@
+import SwiftUI
+
+// MARK: - 1. Result Screen Compiler Translation Card (Phase H: Analyze)
+
+/// Displays the 4-layer compiler's translation verdict on any captured scan.
+/// Retrieves Chemical Library metadata ONLY after a validated acoustic signature accepts the scan.
+public struct CompilerTranslationCardView: View {
+    public let compilerResult: CompilerResult
+    public let chemicalRecord: ChemicalRecord?
+    public let onOpenTrainLab: () -> Void
+
+    public init(
+        compilerResult: CompilerResult,
+        chemicalRecord: ChemicalRecord?,
+        onOpenTrainLab: @escaping () -> Void
+    ) {
+        self.compilerResult = compilerResult
+        self.chemicalRecord = chemicalRecord
+        self.onOpenTrainLab = onOpenTrainLab
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("Compiler Translation", systemImage: statusIcon)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                Spacer()
+                Text(compilerResult.status.displayLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(statusColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(statusColor.opacity(0.14))
+                    )
+            }
+
+            Divider()
+
+            switch compilerResult.status {
+            case .recognized:
+                if let rec = chemicalRecord {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(rec.commonName)
+                                .font(.title3.weight(.heavy))
+                                .foregroundStyle(Color(red: 0.06, green: 0.12, blue: 0.24))
+                            if let formula = rec.formula, !formula.isEmpty {
+                                Text("• \(formula)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                            }
+                        }
+                        if let best = compilerResult.candidates.first {
+                            Text(String(format: "Validated signature distance d = %.2f (threshold ≤ %.2f • %d features)", best.distance, CompilerValidationPolicy.frozen.acceptanceDistanceThreshold, best.comparedDimensionCount))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        if let desc = rec.description, !desc.isEmpty {
+                            Text(desc)
+                                .font(.caption)
+                                .foregroundStyle(Color(red: 0.20, green: 0.26, blue: 0.36))
+                        }
+                        Text(CompilerResult.nonProofDisclaimer)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            case .noValidatedModels:
+                Text("Compiler reservoir has 0 active validated signatures. Acoustic measurements and the Chemical Library are unconnected until a signature is trained, compiled, and passes held-out validation.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                trainActionButton(title: "Open Train & Library Compiler")
+            case .unknown:
+                Text("Unknown. No validated acoustic signature accepted this measurement under the active test conditions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                candidateDistanceList
+                trainActionButton(title: "Teach This Input in Compiler")
+            case .ambiguous:
+                Text("Ambiguous. Multiple validated signatures fell within the acceptance or ambiguity margin, so no Chemical Library record was retrieved.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                candidateDistanceList
+            case .outOfOperatingDomain:
+                Text("Outside trained operating conditions. Recorded vessel or device context does not match any active validated signature.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                trainActionButton(title: "Train for This Setup")
+            case .poorQuality:
+                Text("Signal quality did not pass compiler intake gate (\(compilerResult.reasonCodes.joined(separator: ", "))).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(statusColor.opacity(0.28), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
+        )
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var candidateDistanceList: some View {
+        if !compilerResult.candidates.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(compilerResult.candidates.prefix(3)) { cand in
+                    HStack {
+                        Text(cand.displayLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "d = %.2f", cand.distance))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func trainActionButton(title: String) -> some View {
+        Button(action: onOpenTrainLab) {
+            Label(title, systemImage: "plus.circle.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.11))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var statusColor: Color {
+        switch compilerResult.status {
+        case .recognized:
+            return LiquidAnalyzerPalette.resultGreenStart
+        case .ambiguous, .poorQuality, .outOfOperatingDomain:
+            return LiquidAnalyzerPalette.compositionOrange
+        case .unknown, .noValidatedModels:
+            return LiquidAnalyzerPalette.scanBlue
+        }
+    }
+
+    private var statusIcon: String {
+        switch compilerResult.status {
+        case .recognized:
+            return "checkmark.circle.fill"
+        case .ambiguous, .poorQuality, .outOfOperatingDomain:
+            return "exclamationmark.triangle.fill"
+        case .unknown, .noValidatedModels:
+            return "questionmark.circle.fill"
+        }
+    }
+}
+
+// MARK: - 2. Dual-Status Chemical Library & Compiler Workflow View
+
+private struct RecordedBatchOption: Identifiable {
+    let id: String
+    let label: String
+    let items: [ConsumerScanItem]
+}
+
+public struct AcousticCompilerLabView: View {
+    @ObservedObject var coordinator: ConsumerScanCoordinator
+    @State private var searchText: String = ""
+    @State private var trainRecord: ChemicalRecord?
+    @State private var validateSignature: AcousticSignature?
+
+    public init(coordinator: ConsumerScanCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    private var activeValidatedCount: Int {
+        coordinator.compilerSignatures.filter { $0.status == .validated && $0.isActive }.count
+    }
+
+    private var pendingCount: Int {
+        coordinator.compilerSignatures.filter { $0.status == .validationPending }.count
+    }
+
+    private var rejectedCount: Int {
+        coordinator.compilerSignatures.filter { $0.status == .rejected }.count
+    }
+
+    private var filteredRecords: [ChemicalRecord] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return coordinator.compilerChemicalRecords }
+        return coordinator.compilerChemicalRecords.filter { rec in
+            rec.commonName.lowercased().contains(q)
+                || rec.id.lowercased().contains(q)
+                || (rec.formula?.lowercased().contains(q) ?? false)
+                || (rec.category?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            compilerStatusSummaryCard
+            signaturesReservoirCard
+            dualStatusChemicalLibraryCard
+        }
+        .sheet(item: $trainRecord) { rec in
+            CompilerTrainSubstanceSheet(
+                coordinator: coordinator,
+                record: rec,
+                onDismiss: { trainRecord = nil }
+            )
+        }
+        .sheet(item: $validateSignature) { sig in
+            CompilerValidateSignatureSheet(
+                coordinator: coordinator,
+                signature: sig,
+                onDismiss: { validateSignature = nil }
+            )
+        }
+    }
+
+    // MARK: Reservoir Summary & Quick Capture
+
+    private var compilerStatusSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Acoustic Compiler Reservoir", systemImage: "lock.shield.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                Spacer()
+                if !coordinator.compilerSignatures.isEmpty || !coordinator.compilerAcquisitions.isEmpty {
+                    Button(role: .destructive) {
+                        coordinator.clearAllCompilerModels()
+                    } label: {
+                        Text("Reset All")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
+                statChip(label: "Validated", value: "\(activeValidatedCount)", accent: LiquidAnalyzerPalette.resultGreenStart)
+                statChip(label: "Pending", value: "\(pendingCount)", accent: LiquidAnalyzerPalette.compositionOrange)
+                statChip(label: "Rejected", value: "\(rejectedCount)", accent: .red)
+                statChip(label: "Scans", value: "\(coordinator.compilerAcquisitions.count)", accent: LiquidAnalyzerPalette.scanBlue)
+            }
+
+            Text("Workflow: 1) Capture a 20× training batch → 2) Tap a substance below to Compile (stays Pending) → 3) Capture held-out positive + negative-control batches and Run Validation.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button(action: {
+                    coordinator.selectedTab = .scan
+                    coordinator.startRepeatabilityGateR1Batch(count: 20)
+                }) {
+                    Label("Capture 20× Train", systemImage: "repeat.circle.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(LiquidAnalyzerPalette.scanBlue)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button(action: {
+                    coordinator.selectedTab = .scan
+                    coordinator.startRepeatabilityGateR1Batch(count: 8)
+                }) {
+                    Label("Capture 8× Control", systemImage: "waveform")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(LiquidAnalyzerPalette.resultGreenStart)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .background(cardBackground)
+    }
+
+    // MARK: Compiled / Pending / Validated / Rejected Signatures
+
+    private var signaturesReservoirCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Compiled Signatures", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                Spacer()
+                Text("\(coordinator.compilerSignatures.count) total")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            if coordinator.compilerSignatures.isEmpty {
+                Text("No acoustic signatures compiled yet. Select any substance in the Chemical Library below to enroll training scans and compile a candidate signature.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(coordinator.compilerSignatures.sorted { $0.updatedAt > $1.updatedAt }) { sig in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(sig.displayLabel)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                            Spacer()
+                            signatureStatusPill(sig.status)
+                        }
+
+                        Text(
+                            "Train: \(sig.trainingSampleCount) scans • Vessel: \(sig.supportedVesselTypes.first ?? "Any") • Active: \(sig.isActive ? "YES" : "NO")"
+                        )
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                        if let rep = sig.lastValidationReport {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(
+                                    String(
+                                        format: "Validation: Pos %d/%d accepted (%.0f%%) • Neg false accepts: %d/%d",
+                                        rep.trueAcceptCount,
+                                        rep.positiveCount,
+                                        rep.positiveRecall * 100.0,
+                                        rep.falseAcceptCount,
+                                        rep.negativeCount
+                                    )
+                                )
+                                Text(
+                                    String(
+                                        format: "Median d_pos = %.2f • d_neg = %.2f • Sep = %.2f× • %@",
+                                        rep.medianPositiveDistance,
+                                        rep.medianNegativeDistance,
+                                        rep.separationRatio,
+                                        rep.reasonCodes.joined(separator: ", ")
+                                    )
+                                )
+                            }
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(sig.status == .validated ? LiquidAnalyzerPalette.resultGreenStart : LiquidAnalyzerPalette.compositionOrange)
+                        }
+
+                        HStack(spacing: 8) {
+                            if sig.status == .validationPending {
+                                Button(action: {
+                                    validateSignature = sig
+                                }) {
+                                    Label("Validate & Activate...", systemImage: "checkmark.circle.fill")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(LiquidAnalyzerPalette.scanBlue)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if sig.status == .validated && sig.isActive {
+                                Button("Retire") {
+                                    coordinator.retireCompilerSignature(id: sig.id)
+                                }
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(LiquidAnalyzerPalette.compositionOrange.opacity(0.14))
+                                )
+                                .buttonStyle(.plain)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                coordinator.deleteCompilerSignature(id: sig.id)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundStyle(.red.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    if sig.id != coordinator.compilerSignatures.sorted(by: { $0.updatedAt > $1.updatedAt }).last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(cardBackground)
+    }
+
+    // MARK: Dual-Status 108-Entry Chemical Library
+
+    private var dualStatusChemicalLibraryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Chemical Library (\(coordinator.compilerChemicalRecords.count))", systemImage: "books.vertical.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                Spacer()
+                Text("Tap to Train")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search Water, Oil, Saline, Vinegar...", text: $searchText)
+                    .font(.caption)
+                    .textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(red: 0.96, green: 0.97, blue: 0.99))
+            )
+
+            ForEach(filteredRecords.prefix(40)) { rec in
+                let acqs = coordinator.compilerAcquisitions.filter { $0.chemicalRecordID == rec.id }
+                let acceptedCount = acqs.filter { $0.qualityDecision == .accepted }.count
+                let sigs = coordinator.compilerSignatures.filter { $0.chemicalRecordID == rec.id }
+                let latestSig = sigs.sorted { $0.updatedAt > $1.updatedAt }.first
+
+                Button(action: {
+                    trainRecord = rec
+                }) {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(rec.commonName)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                                if let f = rec.formula, !f.isEmpty {
+                                    Text("| \(f)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                }
+                            }
+                            Text("Chemical information: Present")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(
+                                acceptedCount > 0
+                                    ? "Acoustic training: \(acceptedCount) accepted (\(acqs.count) total)"
+                                    : "Acoustic training: Not trained"
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(acceptedCount > 0 ? Color(red: 0.12, green: 0.22, blue: 0.36) : .secondary)
+                            HStack(spacing: 6) {
+                                Text("Translation:")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                if let sig = latestSig {
+                                    signatureStatusPill(sig.status)
+                                } else {
+                                    Text("None")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+
+                if rec.id != filteredRecords.prefix(40).last?.id {
+                    Divider()
+                }
+            }
+        }
+        .padding(14)
+        .background(cardBackground)
+    }
+
+    // MARK: Helpers
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color.white)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.black.opacity(0.06), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
+    }
+
+    private func statChip(label: String, value: String, accent: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.subheadline.weight(.heavy).monospacedDigit())
+                .foregroundStyle(accent)
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(accent.opacity(0.09))
+        )
+    }
+
+    private func signatureStatusPill(_ status: SignatureStatus) -> some View {
+        let color: Color = {
+            switch status {
+            case .validated: return LiquidAnalyzerPalette.resultGreenStart
+            case .validationPending, .compiled, .training, .draft: return LiquidAnalyzerPalette.compositionOrange
+            case .rejected: return .red
+            case .retired: return .secondary
+            }
+        }()
+        return Text(status.displayLabel)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(color.opacity(0.14))
+            )
+    }
+}
+
+// MARK: - 3. Train & Compile Substance Sheet (Phases A–E)
+
+private struct CompilerTrainSubstanceSheet: View {
+    @ObservedObject var coordinator: ConsumerScanCoordinator
+    let record: ChemicalRecord
+    let onDismiss: () -> Void
+
+    @State private var vesselType: String = ""
+    @State private var fillVolumeText: String = "100"
+    @State private var tempText: String = "20"
+    @State private var placementID: String = "P1"
+    @State private var selectedBatchID: String = ""
+    @State private var statusMessage: String?
+    @State private var didCompileSuccess: Bool = false
+
+    private var availableBatches: [RecordedBatchOption] {
+        var options: [RecordedBatchOption] = []
+        var seen: Set<String> = []
+        for item in coordinator.history {
+            if let bID = item.batchRunID, !bID.isEmpty, !seen.contains(bID) {
+                seen.insert(bID)
+                let members = coordinator.history.filter { $0.batchRunID == bID }
+                options.append(
+                    RecordedBatchOption(
+                        id: bID,
+                        label: "\(bID) (\(members.count) scans)",
+                        items: members
+                    )
+                )
+            }
+        }
+        if coordinator.history.count >= 10 {
+            let latest20 = Array(coordinator.history.prefix(20))
+            options.append(
+                RecordedBatchOption(
+                    id: "LATEST_20",
+                    label: "Latest \(latest20.count) Recorded Scans",
+                    items: latest20
+                )
+            )
+        }
+        return options
+    }
+
+    private var activeBatch: RecordedBatchOption? {
+        availableBatches.first(where: { $0.id == selectedBatchID }) ?? availableBatches.first
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Known Identity (Operator-Labeled)") {
+                    HStack {
+                        Text(record.commonName)
+                            .font(.headline)
+                        Spacer()
+                        if let f = record.formula {
+                            Text(f)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                        }
+                    }
+                    Text("Selecting \(record.commonName) tells the compiler these recordings came from a sample independently known to you as \(record.commonName). Compiled signatures stay Validation Pending (inactive) until held-out validation passes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Physical Operating Context") {
+                    TextField("Vessel type (e.g., Plastic Beaker)", text: $vesselType)
+                    HStack {
+                        Text("Fill Volume (mL)")
+                        Spacer()
+                        TextField("100", text: $fillVolumeText)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("Temperature (°C)")
+                        Spacer()
+                        TextField("20", text: $tempText)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    TextField("Placement ID (e.g., P1)", text: $placementID)
+                }
+
+                Section("Training Acquisitions (Min \(CompilerValidationPolicy.frozen.minimumAcceptedTrainingScans) Accepted)") {
+                    if availableBatches.isEmpty {
+                        Text("No multi-scan batches recorded yet. Capture a 20× training batch in the Scan tab first.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Source Batch", selection: Binding<String>(
+                            get: { activeBatch?.id ?? "" },
+                            set: { selectedBatchID = $0 }
+                        )) {
+                            ForEach(availableBatches) { b in
+                                Text(b.label).tag(b.id)
+                            }
+                        }
+
+                        Button(action: runCompile) {
+                            Label("Enroll & Compile Signature", systemImage: "slider.horizontal.3")
+                                .font(.subheadline.weight(.bold))
+                        }
+                        .disabled(activeBatch == nil)
+                    }
+                }
+
+                if let msg = statusMessage {
+                    Section("Compiler Output") {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(didCompileSuccess ? LiquidAnalyzerPalette.resultGreenStart : .red)
+                    }
+                }
+            }
+            .navigationTitle("Train Signature")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", action: onDismiss)
+                }
+            }
+            .onAppear {
+                vesselType = coordinator.compilerVesselType
+                fillVolumeText = String(format: "%.0f", coordinator.compilerFillVolumeML)
+                tempText = String(format: "%.1f", coordinator.compilerTemperatureC)
+                placementID = coordinator.compilerPlacementID
+                if let first = availableBatches.first {
+                    selectedBatchID = first.id
+                }
+            }
+        }
+    }
+
+    private func runCompile() {
+        guard let batch = activeBatch else { return }
+        let vol = Double(fillVolumeText) ?? 100.0
+        let temp = Double(tempText) ?? 20.0
+        let res = coordinator.enrollAndCompileScans(
+            items: batch.items,
+            chemicalRecordID: record.id,
+            vesselType: vesselType,
+            fillVolumeML: vol,
+            temperatureC: temp,
+            placementID: placementID
+        )
+        if let sig = res.signature {
+            didCompileSuccess = true
+            statusMessage = "Compiled '\(sig.displayLabel)' from \(res.acceptedCount) accepted scans (\(res.rejectedCount) rejected & preserved). Status: Validation Pending (isActive = false). Proceed to Validate with held-out positive + negative controls."
+        } else {
+            didCompileSuccess = false
+            statusMessage = res.errorMessage ?? "Compilation failed."
+        }
+    }
+}
+
+// MARK: - 4. Validate & Activate Signature Sheet (Phase F–G)
+
+private struct CompilerValidateSignatureSheet: View {
+    @ObservedObject var coordinator: ConsumerScanCoordinator
+    let signature: AcousticSignature
+    let onDismiss: () -> Void
+
+    @State private var positiveBatchID: String = ""
+    @State private var negativeBatchID: String = ""
+    @State private var negativeChemicalID: String = "EMPTY_VESSEL_CTRL"
+    @State private var report: ValidationReport?
+    @State private var errorMessage: String?
+
+    private var availableBatches: [RecordedBatchOption] {
+        var options: [RecordedBatchOption] = []
+        var seen: Set<String> = []
+        for item in coordinator.history {
+            if let bID = item.batchRunID, !bID.isEmpty, !seen.contains(bID) {
+                seen.insert(bID)
+                let members = coordinator.history.filter { $0.batchRunID == bID }
+                options.append(
+                    RecordedBatchOption(
+                        id: bID,
+                        label: "\(bID) (\(members.count) scans)",
+                        items: members
+                    )
+                )
+            }
+        }
+        return options
+    }
+
+    private var negativeRecordChoices: [ChemicalRecord] {
+        coordinator.compilerChemicalRecords.filter { $0.id != signature.chemicalRecordID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Candidate Signature") {
+                    Text("\(signature.displayLabel) • \(signature.trainingSampleCount) training scans")
+                        .font(.headline)
+                    Text("Preregistered gate: ≥ \(CompilerValidationPolicy.frozen.minimumPositiveValidationScans) held-out positives (≥ 80% recall at d ≤ 2.50), ≥ \(CompilerValidationPolicy.frozen.minimumNegativeValidationScans) negative controls (0 false accepts, median d_neg ≥ 1.5× d_pos). Reusing training scans is blocked.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Held-Out Validation Batches") {
+                    if availableBatches.count < 2 {
+                        Text("Capture at least two held-out batches (one held-out positive batch of \(signature.displayLabel) after reseating, and one negative-control batch of Empty Container or another liquid).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Positive Control Batch (\(signature.displayLabel))", selection: $positiveBatchID) {
+                            ForEach(availableBatches) { b in
+                                Text(b.label).tag(b.id)
+                            }
+                        }
+
+                        Picker("Negative Control Substance", selection: $negativeChemicalID) {
+                            ForEach(negativeRecordChoices.prefix(20)) { rec in
+                                Text(rec.commonName).tag(rec.id)
+                            }
+                        }
+
+                        Picker("Negative Control Batch", selection: $negativeBatchID) {
+                            ForEach(availableBatches) { b in
+                                Text(b.label).tag(b.id)
+                            }
+                        }
+
+                        Button(action: runValidation) {
+                            Label("Run Preregistered Validation", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.weight(.bold))
+                        }
+                    }
+                }
+
+                if let err = errorMessage {
+                    Section("Validation Blocked") {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                if let rep = report {
+                    let passed = rep.targetAccepted && rep.requiredControlsPassed
+                    Section("Validation Result") {
+                        Text(passed ? "VALIDATED & ACTIVATED (isActive = true)" : "REJECTED — NOT ACTIVATED (isActive = false)")
+                            .font(.subheadline.weight(.heavy))
+                            .foregroundStyle(passed ? LiquidAnalyzerPalette.resultGreenStart : .red)
+                        Text(String(format: "Held-out positives accepted: %d / %d (%.0f%%)", rep.trueAcceptCount, rep.positiveCount, rep.positiveRecall * 100.0))
+                            .font(.caption.monospacedDigit())
+                        Text(String(format: "Negative controls falsely accepted: %d / %d (%.0f%%)", rep.falseAcceptCount, rep.negativeCount, rep.negativeFalseAcceptRate * 100.0))
+                            .font(.caption.monospacedDigit())
+                        Text(String(format: "Median distance: d_pos = %.2f • d_neg = %.2f (%.2f×)", rep.medianPositiveDistance, rep.medianNegativeDistance, rep.separationRatio))
+                            .font(.caption.monospacedDigit())
+                        Text("Reason codes: \(rep.reasonCodes.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Validate Signature")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", action: onDismiss)
+                }
+            }
+            .onAppear {
+                if let first = availableBatches.first {
+                    positiveBatchID = first.id
+                }
+                if availableBatches.count >= 2 {
+                    negativeBatchID = availableBatches[1].id
+                }
+                if let emptyCtrl = negativeRecordChoices.first(where: { $0.id == "EMPTY_VESSEL_CTRL" }) {
+                    negativeChemicalID = emptyCtrl.id
+                } else if let firstNeg = negativeRecordChoices.first {
+                    negativeChemicalID = firstNeg.id
+                }
+            }
+        }
+    }
+
+    private func runValidation() {
+        guard let posBatch = availableBatches.first(where: { $0.id == positiveBatchID }),
+              let negBatch = availableBatches.first(where: { $0.id == negativeBatchID }) else {
+            errorMessage = "Select both a positive and negative validation batch."
+            return
+        }
+        let outcome = coordinator.validateCompilerSignature(
+            signatureID: signature.id,
+            positiveItems: posBatch.items,
+            negativeItems: negBatch.items,
+            negativeChemicalRecordID: negativeChemicalID
+        )
+        self.report = outcome.report
+        self.errorMessage = outcome.errorMessage
+    }
+}
