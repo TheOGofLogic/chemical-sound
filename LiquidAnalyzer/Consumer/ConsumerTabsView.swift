@@ -196,13 +196,10 @@ public struct ConsumerHistoryView: View {
                                     items: cohort.items,
                                     copyStatusBanner: copyStatusBanner,
                                     onOpenLibraryToPair: {
-                                        showLibraryBrowser = true
+                                        coordinator.selectedTab = .library
                                     },
-                                    onSaveBatchBaseline: { targetID, targetLabel in
-                                        if let saved = coordinator.teachCalibratedBatchBaseline(items: cohort.items, targetID: targetID) {
-                                            let nSweeps = saved.steadyStateSweepCount ?? cohort.items.count
-                                            copyStatusBanner = "Saved \(targetLabel) baseline (\(nSweeps) steady-state sweeps) & updated shifts ✓"
-                                        }
+                                    onSaveBatchBaseline: { _, _ in
+                                        coordinator.selectedTab = .library
                                     },
                                     onSaveCohortToFiles: {
                                         _ = coordinator.exportRepeatabilityCSVURL(items: cohort.items, filenameSuffix: cohort.id)
@@ -230,16 +227,6 @@ public struct ConsumerHistoryView: View {
                                 )
                             }
 
-                            if !cohort.items.isEmpty {
-                                Section("Active Library Comparison (Sweeps 3–20 Median)") {
-                                    BurstLibraryComparisonCard(
-                                        items: cohort.items,
-                                        prototypes: coordinator.calibratedPrototypes,
-                                        onOpenLibrary: { showLibraryBrowser = true }
-                                    )
-                                }
-                            }
-
                             if cohort.items.count >= 2 {
                                 Section("Peak-Stability Test (\(cohort.items.count) Scans • Modal Only)") {
                                     PeakStabilitySummaryCard(
@@ -248,23 +235,6 @@ public struct ConsumerHistoryView: View {
                                 }
                             }
                         } else if !coordinator.history.isEmpty {
-                            Section("Pair Scan with Library") {
-                                Button {
-                                    showLibraryBrowser = true
-                                } label: {
-                                    Label("Pair Latest Scan with Library (Empty / Water / Oil...)", systemImage: "link.badge.plus")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 10)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(LiquidAnalyzerPalette.resultGreenStart)
-                                        )
-                                }
-                                .buttonStyle(.borderless)
-                            }
-
                             Section("Export Repeatability Gate R1 CSV") {
                                 Button {
                                     _ = coordinator.exportRepeatabilityCSVURL(items: nil, filenameSuffix: "single_scan")
@@ -566,40 +536,16 @@ private struct RepeatabilityGateSummaryCard: View {
                         .fontWeight(.medium)
                 }
             }
-            if let dom = dominantTop {
-                HStack {
-                    Text("Top Raw Candidate")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(dom.key) (\(dom.value)/\(statSource.count) valid)")
-                        .fontWeight(.semibold)
-                }
-            }
             VStack(spacing: 6) {
                 Button(action: onOpenLibraryToPair) {
-                    Label("Pair This Batch with Library (108 Liquids)", systemImage: "link.badge.plus")
+                    Label("Open in Train & Library Compiler", systemImage: "slider.horizontal.3")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(LiquidAnalyzerPalette.resultGreenStart)
-                        )
-                }
-                .buttonStyle(.borderless)
-
-                Button {
-                    onSaveBatchBaseline(CalibratedAcousticPrototype.emptyContainerTargetID, "Empty Container")
-                } label: {
-                    Label("Quick Pair: Empty Container (ΔH Baseline)", systemImage: "cup.and.saucer")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
+                                .fill(LiquidAnalyzerPalette.tunePurple)
                         )
                 }
                 .buttonStyle(.borderless)

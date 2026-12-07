@@ -184,6 +184,7 @@ public struct AcousticCompilerLabView: View {
     @State private var searchText: String = ""
     @State private var trainRecord: ChemicalRecord?
     @State private var validateSignature: AcousticSignature?
+    @State private var showQuickTrainSheet: Bool = false
 
     public init(coordinator: ConsumerScanCoordinator) {
         self.coordinator = coordinator
@@ -214,9 +215,38 @@ public struct AcousticCompilerLabView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if let banner = coordinator.lastCompilerStatusBanner {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
+                        .padding(.top, 2)
+                    Text(banner)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.08, green: 0.16, blue: 0.28))
+                    Spacer()
+                    Button {
+                        coordinator.lastCompilerStatusBanner = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LiquidAnalyzerPalette.resultGreenStart.opacity(0.12))
+                )
+            }
             compilerStatusSummaryCard
             signaturesReservoirCard
             dualStatusChemicalLibraryCard
+        }
+        .sheet(isPresented: $showQuickTrainSheet) {
+            QuickCompilerTrainSheet(
+                coordinator: coordinator,
+                onDismiss: { showQuickTrainSheet = false }
+            )
         }
         .sheet(item: $trainRecord) { rec in
             CompilerTrainSubstanceSheet(
@@ -269,17 +299,16 @@ public struct AcousticCompilerLabView: View {
 
             HStack(spacing: 8) {
                 Button(action: {
-                    coordinator.selectedTab = .scan
-                    coordinator.startRepeatabilityGateR1Batch(count: 20)
+                    showQuickTrainSheet = true
                 }) {
-                    Label("Capture 20× Train", systemImage: "repeat.circle.fill")
+                    Label("Train Substance (20×)", systemImage: "slider.horizontal.3")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(LiquidAnalyzerPalette.scanBlue)
+                                .fill(LiquidAnalyzerPalette.tunePurple)
                         )
                 }
                 .buttonStyle(.plain)
@@ -855,5 +884,125 @@ private struct CompilerValidateSignatureSheet: View {
         )
         self.report = outcome.report
         self.errorMessage = outcome.errorMessage
+    }
+}
+
+// MARK: - 5. Quick 1-Tap Front-Page Training Sheet (Auto-Captures 20x & Compiles)
+
+public struct QuickCompilerTrainSheet: View {
+    @ObservedObject var coordinator: ConsumerScanCoordinator
+    let onDismiss: () -> Void
+
+    @State private var selectedChemicalID: String = "EMPTY_VESSEL_CTRL"
+    @State private var vesselType: String = ""
+    @State private var fillVolumeText: String = "100"
+    @State private var tempText: String = "20"
+    @State private var placementID: String = "P1"
+
+    public init(
+        coordinator: ConsumerScanCoordinator,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.coordinator = coordinator
+        self.onDismiss = onDismiss
+    }
+
+    private var quickPickIDs: [(id: String, label: String)] {
+        [
+            ("EMPTY_VESSEL_CTRL", "Empty Cup"),
+            ("H2O_DIST", "Water"),
+            ("OIL_VEG_SOY", "Cooking Oil")
+        ]
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("1. Select Known Sample on Scanner") {
+                    HStack(spacing: 8) {
+                        ForEach(quickPickIDs, id: \.id) { pick in
+                            let isSelected = (selectedChemicalID == pick.id)
+                            Button(pick.label) {
+                                selectedChemicalID = pick.id
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(isSelected ? .white : LiquidAnalyzerPalette.scanBlue)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? LiquidAnalyzerPalette.tunePurple : LiquidAnalyzerPalette.scanBlue.opacity(0.12))
+                            )
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Picker("All Library Substances (\(coordinator.compilerChemicalRecords.count))", selection: $selectedChemicalID) {
+                        ForEach(coordinator.compilerChemicalRecords) { rec in
+                            Text(rec.commonName).tag(rec.id)
+                        }
+                    }
+                }
+
+                Section("2. Setup Conditions") {
+                    TextField("Vessel (e.g., Drinking Glass)", text: $vesselType)
+                    HStack {
+                        Text("Fill Volume (mL)")
+                        Spacer()
+                        TextField("100", text: $fillVolumeText)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    HStack {
+                        Text("Temperature (°C)")
+                        Spacer()
+                        TextField("20", text: $tempText)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    TextField("Placement (e.g., P1)", text: $placementID)
+                }
+
+                Section {
+                    Button(action: launchTraining) {
+                        HStack {
+                            Spacer()
+                            Label("START 20× TRAINING & COMPILE", systemImage: "waveform.circle.fill")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .listRowBackground(LiquidAnalyzerPalette.tunePurple)
+                } footer: {
+                    Text("Records 20 sweeps (~30 seconds), excludes 2 warm-up sweeps, automatically compiles a Validation Pending signature, and opens Train & Library.")
+                }
+            }
+            .navigationTitle("Train Substance")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onDismiss)
+                }
+            }
+            .onAppear {
+                vesselType = coordinator.compilerVesselType
+                fillVolumeText = String(format: "%.0f", coordinator.compilerFillVolumeML)
+                tempText = String(format: "%.1f", coordinator.compilerTemperatureC)
+                placementID = coordinator.compilerPlacementID
+            }
+        }
+    }
+
+    private func launchTraining() {
+        let vol = Double(fillVolumeText) ?? 100.0
+        let temp = Double(tempText) ?? 20.0
+        onDismiss()
+        coordinator.startCompilerTrainingBatch(
+            chemicalRecordID: selectedChemicalID,
+            vesselType: vesselType,
+            fillVolumeML: vol,
+            temperatureC: temp,
+            placementID: placementID,
+            count: 20
+        )
     }
 }

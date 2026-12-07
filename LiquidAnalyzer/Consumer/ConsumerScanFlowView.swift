@@ -9,12 +9,14 @@ public struct ConsumerScanFlowView: View {
         case calibration(ConsumerScanItem)
         case libraryPairing([ConsumerScanItem])
         case comparator
+        case quickTrain
 
         var id: String {
             switch self {
             case .calibration(let item): return "calibration-\(item.id.uuidString)"
             case .libraryPairing(let items): return "library-pair-\(items.first?.id.uuidString ?? "latest")"
             case .comparator: return "comparator"
+            case .quickTrain: return "quick-train"
             }
         }
     }
@@ -107,6 +109,11 @@ public struct ConsumerScanFlowView: View {
                 )
             case .comparator:
                 LiquidComparatorWizardView(coordinator: coordinator)
+            case .quickTrain:
+                QuickCompilerTrainSheet(
+                    coordinator: coordinator,
+                    onDismiss: { activeSheet = nil }
+                )
             }
         }
     }
@@ -130,26 +137,38 @@ public struct ConsumerScanFlowView: View {
     }
 
     private var homeDashboardScreen: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                // Clean Acoustic Header
-                HStack(spacing: 14) {
-                    WaterDropSoundLogoView(size: 56)
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.95, green: 0.98, blue: 1.00),
+                    Color.white,
+                    Color(red: 0.91, green: 0.96, blue: 1.00)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Liquid Analyzer")
-                            .font(.system(size: 28, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Clean Acoustic Header (safe-area compliant, zero status-bar overlap)
+                    HStack(spacing: 14) {
+                        WaterDropSoundLogoView(size: 52)
 
-                        Text("Acoustic Lab • Coupled Response")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Liquid Analyzer")
+                                .font(.system(size: 26, weight: .heavy, design: .rounded))
+                                .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
+
+                            Text("Acoustic Lab • Coupled Response")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
+                        }
+
+                        Spacer()
                     }
-
-                    Spacer()
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 20)
+                    .padding(.top, 16)
+                    .padding(.horizontal, 20)
 
                 // Reference Baseline Status Pill (Tap to open Compare / Baselines tab)
                 Button(action: {
@@ -294,6 +313,42 @@ public struct ConsumerScanFlowView: View {
                         .shadow(color: LiquidAnalyzerPalette.resultGreenStart.opacity(0.28), radius: 10, y: 4)
                     }
                     .buttonStyle(.plain)
+
+                    // Big Front-Page Hero TRAIN Button (Right underneath 20x Repeatability)
+                    Button(action: {
+                        activeSheet = .quickTrain
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 20, weight: .bold))
+                            Text("TRAIN SUBSTANCE (20×)")
+                                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            Spacer()
+                            Text("Auto Compile")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            LiquidAnalyzerPalette.tunePurple,
+                                            LiquidAnalyzerPalette.scanBlue
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        )
+                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.32), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(20)
                 .background(
@@ -361,19 +416,8 @@ public struct ConsumerScanFlowView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 84)
             }
+            }
         }
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.95, green: 0.98, blue: 1.00),
-                    Color.white,
-                    Color(red: 0.91, green: 0.96, blue: 1.00)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-        )
     }
 
     private func openLatestResultOrHistory() {

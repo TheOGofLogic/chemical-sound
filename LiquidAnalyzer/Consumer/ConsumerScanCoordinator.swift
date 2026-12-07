@@ -152,6 +152,29 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var compilerTemperatureC: Double = 20.0
     @Published public var compilerPlacementID: String = "P1"
     @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
+    @Published public var lastCompilerStatusBanner: String? = nil
+
+    public struct CompilerTrainingRequest: Sendable {
+        public let chemicalRecordID: String
+        public let vesselType: String
+        public let fillVolumeML: Double
+        public let temperatureC: Double
+        public let placementID: String
+
+        public init(
+            chemicalRecordID: String,
+            vesselType: String,
+            fillVolumeML: Double,
+            temperatureC: Double,
+            placementID: String
+        ) {
+            self.chemicalRecordID = chemicalRecordID
+            self.vesselType = vesselType
+            self.fillVolumeML = fillVolumeML
+            self.temperatureC = temperatureC
+            self.placementID = placementID
+        }
+    }
 
     private let researchCoordinator: AcquisitionCoordinator
     private let classifier: OnDeviceAcousticClassifier
@@ -375,7 +398,65 @@ public final class ConsumerScanCoordinator: ObservableObject {
 
     public func clearAllCompilerModels() {
         try? compilerStore.clearAllCompilerData()
+        lastCompilerStatusBanner = nil
         reloadCompilerState()
+    }
+
+    /// Launches a 20x acoustic capture that automatically enrolls & compiles all accepted scans
+    /// into the selected Chemical Library record and opens the Train & Library tab when complete.
+    public func startCompilerTrainingBatch(
+        chemicalRecordID: String,
+        vesselType: String,
+        fillVolumeML: Double,
+        temperatureC: Double,
+        placementID: String,
+        count: Int = 20
+    ) {
+        guard activeScanTask == nil else { return }
+        stopVoiceAnnouncement()
+        tunePlayer.stop()
+        cameraService.stopCamera()
+        consumerAlertMessage = nil
+        lastCompilerStatusBanner = nil
+        triggerLightHaptic()
+
+        compilerVesselType = vesselType
+        compilerFillVolumeML = fillVolumeML
+        compilerTemperatureC = temperatureC
+        compilerPlacementID = placementID
+
+        let targetN = max(12, min(30, count))
+        let geometryTag = selectedGeometryCondition.rawValue
+        let controlTag = ControlSeriesTag.unlabeledBlind.rawValue
+        let recordName = compilerStore.chemicalRecord(id: chemicalRecordID)?.commonName ?? chemicalRecordID
+        let req = CompilerTrainingRequest(
+            chemicalRecordID: chemicalRecordID,
+            vesselType: vesselType,
+            fillVolumeML: fillVolumeML,
+            temperatureC: temperatureC,
+            placementID: placementID
+        )
+
+        selectedTab = .scan
+        scanProgress = 0.04
+        scanningStatusTitle = "Training \(recordName) (1/\(targetN))…"
+        scanningStatusSubtitle = "48 kHz Acoustic Capture • Auto-Compiles into Compiler"
+        flowStep = .scanning
+
+        let lockSnap = CameraLockSnapshot(aeLocked: false, afLocked: false, wbLocked: false, stateCode: "AUDIO_ONLY")
+        activeScanTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runAutomatedConsumerScan(
+                thumbnailData: nil,
+                sceneContextData: nil,
+                lockSnapshot: lockSnap,
+                geometryCondition: geometryTag,
+                controlSeriesTag: controlTag,
+                batchTotalCount: targetN,
+                autoEnrollCompilerRequest: req
+            )
+            self.activeScanTask = nil
+        }
     }
 
     public func openCameraAiming(graceDelaySeconds: Double = 0.9) {
@@ -1293,7 +1374,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         batchTotalCount: Int,
         autoSaveBaselineTargetID: String? = nil,
         comparatorFollowUpStep: GuidedComparatorStep? = nil,
-        stayOnResultAfterBatch: Bool = false
+        stayOnResultAfterBatch: Bool = false,
+        autoEnrollCompilerRequest: CompilerTrainingRequest? = nil
     ) async {
         let protocolConfig = researchCoordinator.protocolConfiguration
         let waveformRepo = researchCoordinator.waveformRepository
@@ -1486,7 +1568,25 @@ public final class ConsumerScanCoordinator: ObservableObject {
             if Task.isCancelled { return }
             scanProgress = 1.0
 
-            if let calErr = calibrationFailureError {
+            if let req = autoEnrollCompilerRequest {
+                let batchMembers = history.filter { $0.batchRunID == batchRunID }
+                let outcome = enrollAndCompileScans(
+                    items: batchMembers,
+                    chemicalRecordID: req.chemicalRecordID,
+                    vesselType: req.vesselType,
+                    fillVolumeML: req.fillVolumeML,
+                    temperatureC: req.temperatureC,
+                    placementID: req.placementID
+                )
+                selectedTab = .library
+                flowStep = .home
+                if let sig = outcome.signature {
+                    lastCompilerStatusBanner = "Compiled '\(sig.displayLabel)' from \(outcome.acceptedCount) accepted scans (\(outcome.rejectedCount) rejected). Status: Validation Pending — tap Validate & Activate to test held-out controls."
+                } else {
+                    lastCompilerStatusBanner = nil
+                    consumerAlertMessage = outcome.errorMessage ?? "Training batch captured, but signature compilation did not pass minimum accepted scans."
+                }
+            } else if let calErr = calibrationFailureError {
                 selectedTab = .scan
                 flowStep = .home
                 if autoSaveBaselineTargetID == CalibratedAcousticPrototype.emptyContainerTargetID {
