@@ -584,8 +584,8 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
     }
 
     func testBlindStudyAcceptanceEvaluatorEnforcesEightGates() {
-        let waterRec = makeSampleBlindRecord(testID: "LA-VAL-ST-W1", bestID: "WATER", trueID: "WATER")
-        let milkRec = makeSampleBlindRecord(testID: "LA-VAL-ST-M1", bestID: "WHOLE_MILK", trueID: "WHOLE_MILK")
+        let waterRec = makeSampleBlindRecord(testID: "LA-VAL-ST-W1", bestID: "WATER", secondID: "WHOLE_MILK", trueID: "WATER")
+        let milkRec = makeSampleBlindRecord(testID: "LA-VAL-ST-M1", bestID: "WHOLE_MILK", secondID: "WATER", trueID: "WHOLE_MILK")
         let passReport = LABlindStudyAcceptanceEvaluator.evaluate(
             records: [waterRec, milkRec],
             expectedLibrarySamples: ["WATER", "WHOLE_MILK"]
@@ -599,6 +599,23 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
         )
         XCTAssertFalse(leakReport.studyPass)
         XCTAssertTrue(leakReport.failedGates.contains("zero_train_test_acquisition_leakage"))
+    }
+
+    func testMalformedDuplicateCandidateIdFailsCleanlyWithoutTrapping() {
+        // Deliberately construct duplicate candidate_sample_id ("WHOLE_MILK" twice)
+        let duplicateRecord = makeSampleBlindRecord(
+            testID: "LA-VAL-DUP-CID-01",
+            bestID: "WHOLE_MILK",
+            secondID: "WHOLE_MILK",
+            trueID: "WHOLE_MILK"
+        )
+        let report = LABlindSemanticValidator.validate(duplicateRecord)
+        XCTAssertFalse(report.semanticPass)
+        XCTAssertFalse(report.scientificIdentificationPass)
+        XCTAssertTrue(
+            report.errors.contains { $0.contains("Duplicate candidate_sample_id") },
+            "Expected duplicate candidate_sample_id error, got: \(report.errors)"
+        )
     }
 
     private func makeSampleBlindRecord(

@@ -949,8 +949,14 @@ public enum LABlindSemanticValidator {
             errors.append("validation_result does not match recalculated blind outcome.")
         }
 
-        let scoresByID = Dictionary(uniqueKeysWithValues: sorted.map { ($0.candidateSampleID, $0.overallMatchScore) })
-        let hardByID = Dictionary(uniqueKeysWithValues: sorted.map { ($0.candidateSampleID, $0.hardFeatureFailures) })
+        let scoresByID = Dictionary(
+            sorted.map { ($0.candidateSampleID, $0.overallMatchScore) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let hardByID = Dictionary(
+            sorted.map { ($0.candidateSampleID, $0.hardFeatureFailures) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let semPass = errors.isEmpty
         return LABlindSemanticValidationReport(
             semanticPass: semPass,
