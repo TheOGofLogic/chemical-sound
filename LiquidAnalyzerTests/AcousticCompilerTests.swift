@@ -441,12 +441,14 @@ final class AcousticCompilerTests: XCTestCase {
         XCTAssertEqual(water.referenceTemperatureC, 20.0, accuracy: 1e-6)
         XCTAssertEqual(water.soundSpeedMPerS ?? 0.0, 1_482.3, accuracy: 0.5)
         XCTAssertEqual(water.acousticImpedanceMRayl ?? 0.0, 1.480, accuracy: 0.01)
-        XCTAssertEqual(water.nonlinearParameterBOverA ?? 0.0, 5.0, accuracy: 0.1)
-        XCTAssertEqual(water.surfaceTensionMNPerM ?? 0.0, 72.8, accuracy: 0.5)
+        // LA-MDMP-1 Citation Audit: uncited B/A, surface tension, and thermal slopes MUST remain nil
+        XCTAssertNil(water.nonlinearParameterBOverA)
+        XCTAssertNil(water.surfaceTensionMNPerM)
+        XCTAssertNil(water.thermalVelocitySlopeMPerSK)
 
         let oil = try XCTUnwrap(store.chemicalRecord(id: "OIL_VEG_SOY")?.referencePhysics)
         XCTAssertEqual(oil.soundSpeedMPerS ?? 0.0, 1_460.0, accuracy: 1.0)
-        XCTAssertEqual(oil.nonlinearParameterBOverA ?? 0.0, 9.6, accuracy: 0.2)
+        XCTAssertNil(oil.nonlinearParameterBOverA)
 
         let empty = try XCTUnwrap(store.chemicalRecord(id: "EMPTY_VESSEL_CTRL")?.referencePhysics)
         XCTAssertEqual(empty.soundSpeedMPerS ?? 0.0, 343.2, accuracy: 0.5)

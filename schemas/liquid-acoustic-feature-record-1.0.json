@@ -1,0 +1,626 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geraldclerge.com/schemas/liquid-acoustic-feature-record-1.0.json",
+  "title": "Liquid Acoustic Feature Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordID",
+    "sessionID",
+    "placementID",
+    "sweepID",
+    "classLabel",
+    "acquisition",
+    "quality",
+    "featureDomains"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "LA-FEATURES/1.0"
+    },
+    "recordID": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sessionID": {
+      "type": "string",
+      "minLength": 1
+    },
+    "placementID": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sweepID": {
+      "type": "string",
+      "minLength": 1
+    },
+    "classLabel": {
+      "type": "string",
+      "enum": [
+        "EMPTY_CONTAINER",
+        "WATER",
+        "WHOLE_MILK",
+        "UNKNOWN"
+      ]
+    },
+    "groundTruthStatus": {
+      "type": "string",
+      "enum": [
+        "LABELED_CONTROL",
+        "BLINDED",
+        "UNLABELED"
+      ]
+    },
+    "acquisition": {
+      "$ref": "#/$defs/acquisition"
+    },
+    "quality": {
+      "$ref": "#/$defs/quality"
+    },
+    "featureDomains": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attenuationAndDecay",
+        "propagation",
+        "dispersion",
+        "resonance",
+        "nonlinearity",
+        "impedanceAndReflection",
+        "surfaceAndInterface",
+        "spectralShape"
+      ],
+      "properties": {
+        "attenuationAndDecay": {
+          "$ref": "#/$defs/attenuationAndDecay"
+        },
+        "propagation": {
+          "$ref": "#/$defs/propagation"
+        },
+        "dispersion": {
+          "$ref": "#/$defs/dispersion"
+        },
+        "resonance": {
+          "$ref": "#/$defs/resonance"
+        },
+        "nonlinearity": {
+          "$ref": "#/$defs/nonlinearity"
+        },
+        "impedanceAndReflection": {
+          "$ref": "#/$defs/impedanceAndReflection"
+        },
+        "surfaceAndInterface": {
+          "$ref": "#/$defs/surfaceAndInterface"
+        },
+        "spectralShape": {
+          "$ref": "#/$defs/spectralShape"
+        }
+      }
+    },
+    "referenceProperties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/referenceProperty"
+      }
+    },
+    "processing": {
+      "$ref": "#/$defs/processing"
+    }
+  },
+  "$defs": {
+    "measurementStatus": {
+      "type": "string",
+      "enum": [
+        "DIRECTLY_MEASURED",
+        "DERIVED_CALIBRATED",
+        "EXPERIMENTAL_PROXY",
+        "REFERENCE_ONLY",
+        "UNAVAILABLE",
+        "INVALID"
+      ]
+    },
+    "validity": {
+      "type": "string",
+      "enum": [
+        "VALID",
+        "LOW_SIGNAL",
+        "CLIPPED",
+        "AMBIGUOUS_PEAK",
+        "POOR_FIT",
+        "INSUFFICIENT_COHERENCE",
+        "CALIBRATION_REQUIRED",
+        "NOT_MEASURED",
+        "INVALID"
+      ]
+    },
+    "scalarFeature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status",
+        "validity"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": ["number", "null"]
+        },
+        "unit": {
+          "type": ["string", "null"]
+        },
+        "status": {
+          "$ref": "#/$defs/measurementStatus"
+        },
+        "validity": {
+          "$ref": "#/$defs/validity"
+        },
+        "uncertainty": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "uncertaintyUnit": {
+          "type": ["string", "null"]
+        },
+        "frequencyHz": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0
+        },
+        "frequencyBandHz": {
+          "type": ["array", "null"],
+          "prefixItems": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "fitRSquared": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "method": {
+          "type": ["string", "null"]
+        },
+        "calibrationID": {
+          "type": ["string", "null"]
+        },
+        "notes": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "acquisition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timestamp",
+        "deviceModel",
+        "appBuild",
+        "sampleRateHz",
+        "channelCount",
+        "containerID",
+        "geometryID",
+        "temperatureC",
+        "fillVolumeMl"
+      ],
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "deviceModel": {
+          "type": "string"
+        },
+        "appBuild": {
+          "type": "string"
+        },
+        "sampleRateHz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "channelCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "containerID": {
+          "type": "string"
+        },
+        "geometryID": {
+          "type": "string"
+        },
+        "temperatureC": {
+          "type": ["number", "null"]
+        },
+        "fillVolumeMl": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "fillHeightMm": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "settlingTimeSec": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "sourceProductID": {
+          "type": ["string", "null"]
+        },
+        "bubbleCondition": {
+          "type": "string",
+          "enum": [
+            "NONE_VISIBLE",
+            "VISIBLE",
+            "UNKNOWN"
+          ]
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attemptedBursts",
+        "acceptedBursts",
+        "clippedSamples",
+        "activeSNRDb",
+        "alignmentCorrelation",
+        "acquisitionValidity"
+      ],
+      "properties": {
+        "attemptedBursts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acceptedBursts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clippedSamples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeSNRDb": {
+          "type": ["number", "null"]
+        },
+        "alignmentCorrelation": {
+          "type": ["number", "null"],
+          "minimum": -1,
+          "maximum": 1
+        },
+        "phaseConcentration": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "acquisitionValidity": {
+          "$ref": "#/$defs/validity"
+        },
+        "rejectionReasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "attenuationAndDecay": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "temporalDecayDbPerSec": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "tailEnergyRatio": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "spectralAttenuationSlopeDbPerKhz": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "lowMidEnergyRatioDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "highLowEnergyRatioDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "intrinsicAttenuationDbPerM": {
+          "$ref": "#/$defs/scalarFeature"
+        }
+      }
+    },
+    "propagation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "relativeDelayMs": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "fractionalDelaySamples": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "groupDelayMs": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "soundVelocityMPerSec": {
+          "$ref": "#/$defs/scalarFeature"
+        }
+      }
+    },
+    "dispersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "groupDelaySlopeUsPerKhz": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "phaseSlopeRadPerKhz": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "dispersionCoefficient": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "frequencyDelayCurve": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "frequencyHz",
+              "relativeDelayUs",
+              "validity"
+            ],
+            "properties": {
+              "frequencyHz": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "relativeDelayUs": {
+                "type": ["number", "null"]
+              },
+              "validity": {
+                "$ref": "#/$defs/validity"
+              }
+            }
+          }
+        }
+      }
+    },
+    "peakEstimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peakID",
+        "frequencyHz",
+        "validity"
+      ],
+      "properties": {
+        "peakID": {
+          "type": "string"
+        },
+        "familyID": {
+          "type": ["string", "null"]
+        },
+        "frequencyHz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "qFactor": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "bandwidthHz": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "prominenceDb": {
+          "type": ["number", "null"]
+        },
+        "amplitudeDb": {
+          "type": ["number", "null"]
+        },
+        "decayDbPerSec": {
+          "type": ["number", "null"]
+        },
+        "fitRSquared": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "validity": {
+          "$ref": "#/$defs/validity"
+        }
+      }
+    },
+    "resonance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dominantDetectedPeakHz": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "detectedPeaks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/peakEstimate"
+          }
+        },
+        "peakCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "nonlinearity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secondHarmonicRatioDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "thirdHarmonicRatioDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "totalHarmonicDistortion": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "amplitudeDependenceSlope": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "nonlinearityBA": {
+          "$ref": "#/$defs/scalarFeature"
+        }
+      }
+    },
+    "impedanceAndReflection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normalizedEchoEnergy": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "reflectionAmplitudeRatio": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "reflectionLossDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "acousticImpedanceRayl": {
+          "$ref": "#/$defs/scalarFeature"
+        }
+      }
+    },
+    "surfaceAndInterface": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interfaceResponseProxy": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "meniscusSensitivityProxy": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "surfaceWaveVelocityMPerSec": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "capillaryWavelengthMm": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "surfaceTensionNPerM": {
+          "$ref": "#/$defs/scalarFeature"
+        }
+      }
+    },
+    "spectralShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "spectralCentroidHz": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "spectralFlatness": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "highFrequencyScatterDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "midToHighBandDb": {
+          "$ref": "#/$defs/scalarFeature"
+        },
+        "spectralEnvelopeDb": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "subBandShapeDb": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "referenceProperty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "propertyName",
+        "value",
+        "unit",
+        "temperatureC",
+        "sourceCitation",
+        "status"
+      ],
+      "properties": {
+        "propertyName": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "temperatureC": {
+          "type": ["number", "null"]
+        },
+        "pressureKPa": {
+          "type": ["number", "null"]
+        },
+        "frequencyHz": {
+          "type": ["number", "null"]
+        },
+        "sourceCitation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "const": "REFERENCE_ONLY"
+        },
+        "notes": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pipelineVersion",
+        "referenceKernelID",
+        "configurationDigest"
+      ],
+      "properties": {
+        "pipelineVersion": {
+          "type": "string"
+        },
+        "referenceKernelID": {
+          "type": "string"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "waveformSHA256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "featureRecordSHA256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-fA-F0-9]{64}$"
+        }
+      }
+    }
+  }
+}

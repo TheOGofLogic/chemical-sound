@@ -280,78 +280,9 @@ private struct RawPhysicsSubstance: Decodable {
 }
 
 public enum ReferencePhysicsCatalogLoader {
-    /// Supplemental established 20 °C acoustic literature constants (B/A, surface tension, thermal slope, dispersion)
-    /// paired strictly with traceable SI anchors; omitted (`nil`) wherever not established.
-    private struct SupplementalConstants {
-        let thermalSlope: Double?
-        let bOverA: Double?
-        let surfaceTension: Double?
-        let dispersionNote: String?
-    }
-
-    private static let supplementalBySubstanceID: [String: SupplementalConstants] = [
-        "AIR_DRY_20C": SupplementalConstants(
-            thermalSlope: 0.60,
-            bOverA: 0.40,
-            surfaceTension: nil,
-            dispersionNote: "Negligible at audible frequencies in dry air"
-        ),
-        "WATER_DISTILLED": SupplementalConstants(
-            thermalSlope: 2.9,
-            bOverA: 5.0,
-            surfaceTension: 72.8,
-            dispersionNote: "Negligible (<0.01%) across 1 kHz–100 MHz in pure liquid H₂O"
-        ),
-        "WATER_TAP_LOCAL": SupplementalConstants(
-            thermalSlope: 2.9,
-            bOverA: 5.0,
-            surfaceTension: 72.5,
-            dispersionNote: "Negligible in low-TDS potable water"
-        ),
-        "OIL_SOY_GREAT_VALUE": SupplementalConstants(
-            thermalSlope: -3.2,
-            bOverA: 9.6,
-            surfaceTension: 32.0,
-            dispersionNote: "Mild visco-thermal relaxation dispersion at MHz frequencies"
-        ),
-        "VINEGAR_WHITE_5PCT": SupplementalConstants(
-            thermalSlope: 2.6,
-            bOverA: nil,
-            surfaceTension: 63.0,
-            dispersionNote: "Slight aqueous acetic-acid relaxation above 1 MHz"
-        ),
-        "BRINE_NACL_20PCT": SupplementalConstants(
-            thermalSlope: 2.1,
-            bOverA: 5.8,
-            surfaceTension: 79.0,
-            dispersionNote: "Low bulk dispersion; elevated ionic velocity & impedance"
-        ),
-        "ETHANOL_PURE": SupplementalConstants(
-            thermalSlope: -3.4,
-            bOverA: 10.5,
-            surfaceTension: 22.3,
-            dispersionNote: "Low bulk dispersion; strong negative thermal slope"
-        ),
-        "ISOPROPANOL_70_AQ": SupplementalConstants(
-            thermalSlope: -3.0,
-            bOverA: nil,
-            surfaceTension: 25.0,
-            dispersionNote: "Binary alcohol-water relaxation dispersion"
-        ),
-        "GLYCERIN_PURE": SupplementalConstants(
-            thermalSlope: -2.2,
-            bOverA: 9.0,
-            surfaceTension: 63.4,
-            dispersionNote: "Strong viscous relaxation dispersion & high attenuation"
-        ),
-        "HYDROGEN_PEROXIDE_PURE": SupplementalConstants(
-            thermalSlope: nil,
-            bOverA: nil,
-            surfaceTension: 80.4,
-            dispersionNote: "Reference anhydrous literature values only"
-        )
-    ]
-
+    /// LA-MDMP-1 Claim & Citation Audit:
+    /// Uncited supplemental constants (B/A, surface tension, thermal velocity slopes, dispersion) are strictly
+    /// withheld (`nil`) until backed by explicit primary citations inside `Assets/physics_properties_v1.json`.
     /// Maps Chemical Library IDs (`catalog_v1_100plus.json` / core records) to canonical `physics_properties_v1.json` substance IDs.
     public static let chemicalIDToPhysicsSubstanceID: [String: String] = [
         "EMPTY_VESSEL_CTRL": "AIR_DRY_20C",
@@ -374,7 +305,7 @@ public enum ReferencePhysicsCatalogLoader {
 
     private static let cachedBySubstanceID: [String: ReferencePhysicalProperties] = {
         var map = loadFromJSON()
-        // Built-in minimal fallback for headless swift test if cwd lacks Assets/
+        // Built-in minimal fallback for headless swift test if cwd lacks Assets/ (strictly cited NIST/IAPWS-95 values only)
         if map["WATER_DISTILLED"] == nil {
             map["WATER_DISTILLED"] = ReferencePhysicalProperties(
                 substanceID: "WATER_DISTILLED",
@@ -383,14 +314,14 @@ public enum ReferencePhysicsCatalogLoader {
                 phase: "LIQUID",
                 densityKgPerM3: 998.2,
                 soundSpeedMPerS: 1482.3,
-                thermalVelocitySlopeMPerSK: 2.9,
+                thermalVelocitySlopeMPerSK: nil,
                 dynamicViscosityPaS: 0.001002,
                 acousticImpedanceRayl: 1_479_631.9,
                 attenuationDBPerMAt1MHz: 0.217,
-                nonlinearParameterBOverA: 5.0,
-                surfaceTensionMNPerM: 72.8,
-                dispersionNote: "Negligible (<0.01%) across 1 kHz–100 MHz in pure liquid H₂O",
-                uncertaintyNote: "IAPWS-95 standard precision (293.15 K)",
+                nonlinearParameterBOverA: nil,
+                surfaceTensionMNPerM: nil,
+                dispersionNote: nil,
+                uncertaintyNote: "IAPWS-95 density <0.001%, speed of sound <0.01%, viscosity ~1%",
                 sourceCitation: "NIST Chemistry WebBook / IAPWS-95 (293.15 K, 101.325 kPa)"
             )
         }
@@ -402,15 +333,15 @@ public enum ReferencePhysicsCatalogLoader {
                 phase: "GAS",
                 densityKgPerM3: 1.204,
                 soundSpeedMPerS: 343.2,
-                thermalVelocitySlopeMPerSK: 0.60,
+                thermalVelocitySlopeMPerSK: nil,
                 dynamicViscosityPaS: 0.0000181,
                 acousticImpedanceRayl: 413.21,
                 attenuationDBPerMAt1MHz: nil,
-                nonlinearParameterBOverA: 0.40,
+                nonlinearParameterBOverA: nil,
                 surfaceTensionMNPerM: nil,
-                dispersionNote: "Negligible at audible frequencies in dry air",
-                uncertaintyNote: "ISO 2533 Standard Atmosphere",
-                sourceCitation: "NIST Chemistry WebBook / ISO 2533 (293.15 K)"
+                dispersionNote: nil,
+                uncertaintyNote: "Standard atmosphere nominal values; humidity shifts sound speed ~0.1-0.5%",
+                sourceCitation: "NIST Chemistry WebBook / ISO 2533 Standard Atmosphere (293.15 K, 101.325 kPa)"
             )
         }
         if map["OIL_SOY_GREAT_VALUE"] == nil {
@@ -421,15 +352,15 @@ public enum ReferencePhysicsCatalogLoader {
                 phase: "LIQUID",
                 densityKgPerM3: 920.0,
                 soundSpeedMPerS: 1460.0,
-                thermalVelocitySlopeMPerSK: -3.2,
+                thermalVelocitySlopeMPerSK: nil,
                 dynamicViscosityPaS: 0.065,
                 acousticImpedanceRayl: 1_343_200.0,
                 attenuationDBPerMAt1MHz: nil,
-                nonlinearParameterBOverA: 9.6,
-                surfaceTensionMNPerM: 32.0,
-                dispersionNote: "Mild visco-thermal relaxation dispersion at MHz frequencies",
-                uncertaintyNote: "Commercial batch tolerance +/-10 m/s",
-                sourceCitation: "Published edible-oil ultrasonic & viscometry tables (293.15 K)"
+                nonlinearParameterBOverA: nil,
+                surfaceTensionMNPerM: nil,
+                dispersionNote: nil,
+                uncertaintyNote: "Commercial vegetable oil batches vary +/-5 kg/m^3, +/-10 m/s, +/-10% viscosity",
+                sourceCitation: "Published edible-oil ultrasonic velocity, density, and rotational viscometry tables (293.15 K)"
             )
         }
         return map
@@ -468,7 +399,6 @@ public enum ReferencePhysicsCatalogLoader {
                let file = try? JSONDecoder().decode(RawPhysicsCatalogFile.self, from: data) {
                 var result: [String: ReferencePhysicalProperties] = [:]
                 for raw in file.substances {
-                    let sup = supplementalBySubstanceID[raw.substanceID]
                     result[raw.substanceID] = ReferencePhysicalProperties(
                         substanceID: raw.substanceID,
                         referenceTemperatureC: raw.temperatureC ?? 20.0,
@@ -476,13 +406,13 @@ public enum ReferencePhysicsCatalogLoader {
                         phase: raw.phase ?? "LIQUID",
                         densityKgPerM3: raw.densityKgPerM3,
                         soundSpeedMPerS: raw.soundSpeedMPerS,
-                        thermalVelocitySlopeMPerSK: sup?.thermalSlope,
+                        thermalVelocitySlopeMPerSK: nil,
                         dynamicViscosityPaS: raw.dynamicViscosityPaS,
                         acousticImpedanceRayl: raw.acousticImpedanceRayl,
                         attenuationDBPerMAt1MHz: raw.attenuationDBPerMAt1MHz,
-                        nonlinearParameterBOverA: sup?.bOverA,
-                        surfaceTensionMNPerM: sup?.surfaceTension,
-                        dispersionNote: sup?.dispersionNote,
+                        nonlinearParameterBOverA: nil,
+                        surfaceTensionMNPerM: nil,
+                        dispersionNote: nil,
                         uncertaintyNote: raw.uncertaintyNote,
                         sourceCitation: raw.sourceCitation
                     )

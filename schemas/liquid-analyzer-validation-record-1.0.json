@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geraldclerge.com/schemas/liquid-analyzer-validation-record-1.0.json",
+  "title": "Liquid Analyzer Validation Record",
+  "description": "Strictly separates unknown acquisitions, per-feature candidate comparisons, frozen classifier predictions, and post-freeze ground-truth reveals.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "test_identification",
+    "unknown_acquisition",
+    "candidate_comparisons",
+    "classifier_result"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "LA-VALIDATION-RECORD/1.0"
+    },
+    "test_identification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "validation_test_id",
+        "protocol_version",
+        "library_version",
+        "blind_test"
+      ],
+      "properties": {
+        "validation_test_id": { "type": "string", "minLength": 1 },
+        "protocol_version": { "type": "string", "minLength": 1 },
+        "library_version": { "type": "string", "minLength": 1 },
+        "blind_test": { "type": "boolean" }
+      }
+    },
+    "unknown_acquisition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "test_sample_code",
+        "acquisitions"
+      ],
+      "properties": {
+        "test_sample_code": { "type": "string", "minLength": 1 },
+        "acquisitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/unknownAcquisitionEntry" }
+        }
+      }
+    },
+    "candidate_comparisons": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/candidateComparison" }
+    },
+    "classifier_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "predicted_sample_id",
+        "decision",
+        "best_match_score",
+        "second_best_sample_id",
+        "second_best_score",
+        "confidence_margin",
+        "frozen_at_utc",
+        "prediction_sha256"
+      ],
+      "properties": {
+        "predicted_sample_id": { "type": ["string", "null"] },
+        "decision": {
+          "type": "string",
+          "enum": ["MATCH", "POSSIBLE_MATCH", "AMBIGUOUS", "NO_MATCH", "INSUFFICIENT_DATA"]
+        },
+        "best_match_score": { "type": ["number", "null"] },
+        "second_best_sample_id": { "type": ["string", "null"] },
+        "second_best_score": { "type": ["number", "null"] },
+        "confidence_margin": { "type": ["number", "null"] },
+        "frozen_at_utc": { "type": "string", "format": "date-time" },
+        "prediction_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    },
+    "ground_truth_reveal": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "true_sample_id",
+        "prediction_correct",
+        "validation_status"
+      ],
+      "properties": {
+        "true_sample_id": { "type": "string", "minLength": 1 },
+        "prediction_correct": { "type": ["boolean", "null"] },
+        "validation_status": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "AMBIGUOUS", "NO_MATCH", "INSUFFICIENT_DATA", "NOT_EVALUATED"]
+        },
+        "revealed_at_utc": { "type": ["string", "null"], "format": "date-time" },
+        "notes": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "$defs": {
+    "rawMeasuredFeature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["feature_id", "feature_value", "unit"],
+      "properties": {
+        "feature_id": { "type": "string", "minLength": 1 },
+        "feature_value": { "type": ["number", "null"] },
+        "unit": { "type": "string" }
+      }
+    },
+    "unknownAcquisitionEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acquisition_id",
+        "run_number",
+        "placement_id",
+        "setup_type",
+        "temperature_f",
+        "measured_features"
+      ],
+      "properties": {
+        "acquisition_id": { "type": "string", "minLength": 1 },
+        "training_group_id": { "type": ["string", "null"] },
+        "run_number": { "type": "integer", "minimum": 1 },
+        "device_model": { "type": ["string", "null"] },
+        "placement_id": { "type": "string", "minLength": 1 },
+        "setup_type": { "type": "string", "minLength": 1 },
+        "temperature_f": { "type": ["number", "null"] },
+        "reference_status": { "type": "string", "enum": ["known", "blind", "unknown"] },
+        "measured_features": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/rawMeasuredFeature" }
+        }
+      }
+    },
+    "featureComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "feature_center",
+        "query_value",
+        "difference",
+        "normalized_difference",
+        "tolerance_level",
+        "within_tolerance",
+        "feature_match_score"
+      ],
+      "properties": {
+        "feature_id": { "type": "string", "minLength": 1 },
+        "unit": { "type": ["string", "null"] },
+        "feature_min": { "type": ["number", "null"] },
+        "feature_max": { "type": ["number", "null"] },
+        "feature_center": { "type": ["number", "null"] },
+        "feature_spread": { "type": ["number", "null"], "minimum": 0 },
+        "feature_weight": { "type": ["number", "null"], "minimum": 0 },
+        "query_value": { "type": ["number", "null"] },
+        "difference": { "type": ["number", "null"] },
+        "normalized_difference": { "type": ["number", "null"] },
+        "tolerance_level": { "type": "number", "exclusiveMinimum": 0 },
+        "within_tolerance": { "type": "boolean" },
+        "feature_match_score": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "candidateComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_sample_id",
+        "usable_feature_count",
+        "feature_comparisons",
+        "matched_feature_count",
+        "overall_match_score",
+        "candidate_rank"
+      ],
+      "properties": {
+        "candidate_sample_id": { "type": "string", "minLength": 1 },
+        "sample_name": { "type": ["string", "null"] },
+        "chemical_formula": { "type": ["string", "null"] },
+        "library_class": { "type": ["string", "null"] },
+        "usable_feature_count": { "type": "integer", "minimum": 0 },
+        "feature_comparisons": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/featureComparison" }
+        },
+        "matched_feature_count": { "type": "integer", "minimum": 0 },
+        "overall_match_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "candidate_rank": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
