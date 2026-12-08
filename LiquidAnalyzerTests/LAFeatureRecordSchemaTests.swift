@@ -216,4 +216,244 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
             processing: nil
         )
     }
+
+    // MARK: - Strict Blind Validation Decision Engine & Semantic Validator Tests
+
+    func testBlindDecisionHierarchyCoversAllFiveOutcomes() {
+        let t = LABlindThresholds.strictV1
+
+        let insuf = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 5, featureCoverage: 0.625, matchRatio: 1.0,
+            bestMatchScore: 0.95, confidenceMargin: 0.20,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(insuf.decision, .insufficientData)
+
+        let noMatch = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 0.60,
+            bestMatchScore: 0.88, confidenceMargin: 0.20,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(noMatch.decision, .noMatch)
+
+        let amb = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 0.875,
+            bestMatchScore: 0.91, confidenceMargin: 0.04,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(amb.decision, .ambiguous)
+
+        let match = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 0.875,
+            bestMatchScore: 0.91, confidenceMargin: 0.12,
+            hardFeatureFailures: 1, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(match.decision, .match)
+
+        let possible = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 0.875,
+            bestMatchScore: 0.82, confidenceMargin: 0.15,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(possible.decision, .possibleMatch)
+    }
+
+    func testBlindValidationResultHandlesInLibraryAndOutOfLibraryOutcomes() {
+        let oolFalse = LABlindDecisionEngine.deriveValidationResult(
+            decision: .match, bestCandidateSampleID: "WATER",
+            libraryMembership: .outOfLibrary, trueSampleID: nil
+        )
+        XCTAssertEqual(oolFalse.validationStatus, .failFalseMatch)
+        XCTAssertTrue(oolFalse.countsAsFailure)
+        XCTAssertFalse(oolFalse.countsAsSuccess)
+
+        let oolPass = LABlindDecisionEngine.deriveValidationResult(
+            decision: .noMatch, bestCandidateSampleID: nil,
+            libraryMembership: .outOfLibrary, trueSampleID: nil
+        )
+        XCTAssertEqual(oolPass.validationStatus, .pass)
+        XCTAssertTrue(oolPass.countsAsSuccess)
+
+        let missed = LABlindDecisionEngine.deriveValidationResult(
+            decision: .noMatch, bestCandidateSampleID: nil,
+            libraryMembership: .inLibrary, trueSampleID: "WATER"
+        )
+        XCTAssertEqual(missed.validationStatus, .failMissedIdentification)
+        XCTAssertTrue(missed.countsAsFailure)
+
+        let amb = LABlindDecisionEngine.deriveValidationResult(
+            decision: .ambiguous, bestCandidateSampleID: "WATER",
+            libraryMembership: .inLibrary, trueSampleID: "WATER"
+        )
+        XCTAssertEqual(amb.validationStatus, .inconclusiveAmbiguous)
+        XCTAssertNil(amb.predictionCorrect)
+        XCTAssertFalse(amb.countsAsSuccess)
+        XCTAssertFalse(amb.countsAsFailure)
+    }
+
+    func testBlindSemanticValidatorCatchesMathDriftAndPrematureReveal() {
+        let validRecord = makeSampleBlindRecord(
+            testID: "LA-VAL-SWIFT-001",
+            bestScore: 0.91,
+            secondScore: 0.75,
+            marginOverride: nil,
+            revealedAt: "2026-12-07T23:05:00Z"
+        )
+        let okReport = LABlindSemanticValidator.validate(validRecord)
+        XCTAssertTrue(okReport.semanticPass, "Errors: \(okReport.errors)")
+        XCTAssertTrue(okReport.scientificIdentificationPass)
+
+        let badMargin = makeSampleBlindRecord(
+            testID: "LA-VAL-SWIFT-002",
+            bestScore: 0.91,
+            secondScore: 0.75,
+            marginOverride: 0.25,
+            revealedAt: "2026-12-07T23:05:00Z"
+        )
+        let badMarginReport = LABlindSemanticValidator.validate(badMargin)
+        XCTAssertFalse(badMarginReport.semanticPass)
+
+        let badChronology = makeSampleBlindRecord(
+            testID: "LA-VAL-SWIFT-003",
+            bestScore: 0.91,
+            secondScore: 0.75,
+            marginOverride: nil,
+            revealedAt: "2026-12-07T22:55:00Z"
+        )
+        let badTimeReport = LABlindSemanticValidator.validate(badChronology)
+        XCTAssertFalse(badTimeReport.semanticPass)
+    }
+
+    func testBlindStudyAcceptanceEvaluatorEnforcesEightGates() {
+        let waterRec = makeSampleBlindRecord(testID: "LA-VAL-ST-W1", bestID: "WATER", trueID: "WATER")
+        let milkRec = makeSampleBlindRecord(testID: "LA-VAL-ST-M1", bestID: "WHOLE_MILK", trueID: "WHOLE_MILK")
+        let passReport = LABlindStudyAcceptanceEvaluator.evaluate(
+            records: [waterRec, milkRec],
+            expectedLibrarySamples: ["WATER", "WHOLE_MILK"]
+        )
+        XCTAssertTrue(passReport.studyPass, "Failed gates: \(passReport.failedGates)")
+
+        let leakReport = LABlindStudyAcceptanceEvaluator.evaluate(
+            records: [waterRec, milkRec],
+            expectedLibrarySamples: ["WATER", "WHOLE_MILK"],
+            trainingAcquisitionIDs: ["LA-VAL-ST-W1_ACQ_1"]
+        )
+        XCTAssertFalse(leakReport.studyPass)
+        XCTAssertTrue(leakReport.failedGates.contains("zero_train_test_acquisition_leakage"))
+    }
+
+    private func makeSampleBlindRecord(
+        testID: String,
+        bestID: String = "WATER",
+        secondID: String = "WHOLE_MILK",
+        trueID: String = "WATER",
+        bestScore: Double = 0.91,
+        secondScore: Double = 0.75,
+        marginOverride: Double? = nil,
+        revealedAt: String = "2026-12-07T23:05:00Z"
+    ) -> LABlindValidationRecord {
+        let feats: [LABlindFeatureComparison] = (1...8).map { i in
+            let center = Double(100 + i * 10)
+            let q = center + 0.5
+            return LABlindFeatureComparison(
+                featureID: "f\(i)",
+                criticalFeature: i == 1,
+                libraryCenter: center,
+                libraryMin: center - 2.0,
+                libraryMax: center + 2.0,
+                queryValue: q,
+                unit: "Hz",
+                absoluteDifference: abs(q - center),
+                normalizedDifference: 0.25,
+                appliedTolerance: 2.0,
+                withinTolerance: true,
+                hardFailure: false,
+                featureMatchScore: 0.95,
+                featureWeight: 1.0
+            )
+        }
+        let cand1 = LABlindCandidateResult(
+            candidateSampleID: bestID,
+            candidateRank: 1,
+            totalExpectedFeatures: 8,
+            usableFeatureCount: 8,
+            featureCoverage: 1.0,
+            matchedFeatureCount: 8,
+            matchRatio: 1.0,
+            hardFeatureFailures: 0,
+            criticalFeatureFailure: false,
+            overallMatchScore: bestScore,
+            featureResults: feats
+        )
+        let cand2 = LABlindCandidateResult(
+            candidateSampleID: secondID,
+            candidateRank: 2,
+            totalExpectedFeatures: 8,
+            usableFeatureCount: 8,
+            featureCoverage: 1.0,
+            matchedFeatureCount: 8,
+            matchRatio: 1.0,
+            hardFeatureFailures: 0,
+            criticalFeatureFailure: false,
+            overallMatchScore: secondScore,
+            featureResults: feats
+        )
+        let margin = marginOverride ?? (bestScore - secondScore)
+        let (decision, checks) = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 1.0,
+            bestMatchScore: bestScore, confidenceMargin: margin,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: .strictV1
+        )
+        let vr = LABlindDecisionEngine.deriveValidationResult(
+            decision: decision, bestCandidateSampleID: bestID,
+            libraryMembership: .inLibrary, trueSampleID: trueID
+        )
+        return LABlindValidationRecord(
+            validationTestID: testID,
+            protocolVersion: "1.0.0",
+            libraryVersion: "LSL-2.0",
+            classifierVersion: "la-mdmp1-v1.0",
+            blindTest: true,
+            thresholds: .strictV1,
+            unknownSample: LABlindUnknownSample(
+                testSampleCode: "CODE_\(testID)",
+                expectedLibraryMembership: .hidden,
+                acquisitions: [
+                    LABlindAcquisition(
+                        acquisitionID: "\(testID)_ACQ_1",
+                        runNumber: 1,
+                        placementID: "P5",
+                        setupType: .directContact,
+                        temperatureF: 70.0,
+                        features: (1...8).map { i in
+                            LABlindMeasuredFeature(featureID: "f\(i)", featureValue: Double(100 + i * 10) + 0.5, unit: "Hz")
+                        }
+                    )
+                ]
+            ),
+            candidateResults: [cand1, cand2],
+            frozenPrediction: LABlindFrozenPrediction(
+                decision: decision,
+                bestCandidateSampleID: bestID,
+                secondBestCandidateSampleID: secondID,
+                bestMatchScore: bestScore,
+                secondBestScore: secondScore,
+                confidenceMargin: margin,
+                usableFeatureCount: 8,
+                featureCoverage: 1.0,
+                matchRatio: 1.0,
+                hardFeatureFailures: 0,
+                criticalFeatureFailure: false,
+                thresholdChecks: checks
+            ),
+            predictionFrozenAt: "2026-12-07T23:00:00Z",
+            groundTruth: LABlindGroundTruth(
+                revealedAfterPredictionFreeze: true,
+                libraryMembership: .inLibrary,
+                trueSampleID: trueID,
+                revealedAt: revealedAt
+            ),
+            validationResult: vr
+        )
+    }
 }

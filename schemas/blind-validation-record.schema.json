@@ -1,0 +1,796 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://liquid-analyzer.local/schemas/blind-validation-record.schema.json",
+  "title": "Liquid Analyzer Blind Validation Record",
+  "description": "Validation record for one frozen Liquid Analyzer blind-test prediction.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "validation_test_id",
+    "protocol_version",
+    "library_version",
+    "classifier_version",
+    "blind_test",
+    "thresholds",
+    "unknown_sample",
+    "candidate_results",
+    "frozen_prediction",
+    "prediction_frozen_at",
+    "ground_truth",
+    "validation_result"
+  ],
+  "properties": {
+    "validation_test_id": {
+      "type": "string",
+      "pattern": "^LA-VAL-[A-Z0-9_-]+$",
+      "description": "Unique validation-test identifier."
+    },
+    "protocol_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+(?:\\.[0-9]+)?$"
+    },
+    "library_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "classifier_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "blind_test": {
+      "const": true
+    },
+    "thresholds": {
+      "$ref": "#/$defs/thresholds"
+    },
+    "unknown_sample": {
+      "$ref": "#/$defs/unknownSample"
+    },
+    "candidate_results": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/candidateResult"
+      }
+    },
+    "frozen_prediction": {
+      "$ref": "#/$defs/frozenPrediction"
+    },
+    "prediction_frozen_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Time at which the prediction was locked before ground-truth disclosure."
+    },
+    "ground_truth": {
+      "$ref": "#/$defs/groundTruth"
+    },
+    "validation_result": {
+      "$ref": "#/$defs/validationResult"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "$defs": {
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threshold_profile",
+        "minimum_usable_features",
+        "minimum_feature_coverage",
+        "minimum_match_ratio",
+        "minimum_possible_match_score",
+        "minimum_match_score",
+        "minimum_confidence_margin",
+        "maximum_hard_feature_failures",
+        "critical_feature_failure_allowed"
+      ],
+      "properties": {
+        "threshold_profile": {
+          "type": "string",
+          "enum": [
+            "STRICT_V1",
+            "BALANCED_V1",
+            "EXPLORATORY_V1"
+          ]
+        },
+        "minimum_usable_features": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 6
+        },
+        "minimum_feature_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.75
+        },
+        "minimum_match_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.80
+        },
+        "minimum_possible_match_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.75
+        },
+        "minimum_match_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.85
+        },
+        "minimum_confidence_margin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.08
+        },
+        "maximum_hard_feature_failures": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1
+        },
+        "critical_feature_failure_allowed": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "unknownSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "test_sample_code",
+        "expected_library_membership",
+        "acquisitions"
+      ],
+      "properties": {
+        "test_sample_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "expected_library_membership": {
+          "type": "string",
+          "enum": [
+            "IN_LIBRARY",
+            "OUT_OF_LIBRARY",
+            "HIDDEN"
+          ]
+        },
+        "acquisitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/acquisition"
+          }
+        }
+      }
+    },
+    "acquisition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acquisition_id",
+        "run_number",
+        "placement_id",
+        "setup_type",
+        "temperature_f",
+        "features"
+      ],
+      "properties": {
+        "acquisition_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "run_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "placement_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "setup_type": {
+          "type": "string",
+          "enum": [
+            "dry",
+            "direct_contact",
+            "3_inch",
+            "other"
+          ]
+        },
+        "temperature_f": {
+          "type": "number",
+          "minimum": -40,
+          "maximum": 180
+        },
+        "features": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/measuredFeature"
+          }
+        }
+      }
+    },
+    "measuredFeature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "feature_value",
+        "unit",
+        "quality_status"
+      ],
+      "properties": {
+        "feature_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "feature_value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "quality_status": {
+          "type": "string",
+          "enum": [
+            "USABLE",
+            "MISSING",
+            "SATURATED",
+            "CLIPPED",
+            "OUT_OF_RANGE",
+            "REJECTED"
+          ]
+        }
+      }
+    },
+    "candidateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_sample_id",
+        "candidate_rank",
+        "total_expected_features",
+        "usable_feature_count",
+        "feature_coverage",
+        "matched_feature_count",
+        "match_ratio",
+        "hard_feature_failures",
+        "critical_feature_failure",
+        "overall_match_score",
+        "feature_results"
+      ],
+      "properties": {
+        "candidate_sample_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "candidate_rank": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "total_expected_features": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "usable_feature_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "feature_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "matched_feature_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "match_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "hard_feature_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "critical_feature_failure": {
+          "type": "boolean"
+        },
+        "overall_match_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "feature_results": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/featureComparison"
+          }
+        }
+      }
+    },
+    "featureComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "critical_feature",
+        "library_center",
+        "library_min",
+        "library_max",
+        "query_value",
+        "unit",
+        "absolute_difference",
+        "normalized_difference",
+        "applied_tolerance",
+        "within_tolerance",
+        "hard_failure",
+        "feature_match_score",
+        "feature_weight"
+      ],
+      "properties": {
+        "feature_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "critical_feature": {
+          "type": "boolean"
+        },
+        "library_center": {
+          "type": "number"
+        },
+        "library_min": {
+          "type": "number"
+        },
+        "library_max": {
+          "type": "number"
+        },
+        "query_value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "absolute_difference": {
+          "type": "number",
+          "minimum": 0
+        },
+        "normalized_difference": {
+          "type": "number",
+          "minimum": 0
+        },
+        "applied_tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "within_tolerance": {
+          "type": "boolean"
+        },
+        "hard_failure": {
+          "type": "boolean"
+        },
+        "feature_match_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "feature_weight": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "hard_failure": {
+                "const": true
+              }
+            },
+            "required": [
+              "hard_failure"
+            ]
+          },
+          "then": {
+            "properties": {
+              "within_tolerance": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "frozenPrediction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "best_candidate_sample_id",
+        "best_match_score",
+        "second_best_score",
+        "confidence_margin",
+        "usable_feature_count",
+        "feature_coverage",
+        "match_ratio",
+        "hard_feature_failures",
+        "critical_feature_failure",
+        "threshold_checks"
+      ],
+      "properties": {
+        "decision": {
+          "type": "string",
+          "enum": [
+            "MATCH",
+            "POSSIBLE_MATCH",
+            "AMBIGUOUS",
+            "NO_MATCH",
+            "INSUFFICIENT_DATA"
+          ]
+        },
+        "best_candidate_sample_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "second_best_candidate_sample_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "best_match_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "second_best_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "confidence_margin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "usable_feature_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "feature_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "match_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "hard_feature_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "critical_feature_failure": {
+          "type": "boolean"
+        },
+        "threshold_checks": {
+          "$ref": "#/$defs/thresholdChecks"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "MATCH"
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "properties": {
+              "best_candidate_sample_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "usable_feature_count": {
+                "minimum": 6
+              },
+              "feature_coverage": {
+                "minimum": 0.75
+              },
+              "match_ratio": {
+                "minimum": 0.80
+              },
+              "best_match_score": {
+                "minimum": 0.85
+              },
+              "confidence_margin": {
+                "minimum": 0.08
+              },
+              "hard_feature_failures": {
+                "maximum": 1
+              },
+              "critical_feature_failure": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "INSUFFICIENT_DATA"
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "properties": {
+              "best_candidate_sample_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "thresholdChecks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "usable_features_pass",
+        "feature_coverage_pass",
+        "match_ratio_pass",
+        "match_score_pass",
+        "confidence_margin_pass",
+        "hard_failure_limit_pass",
+        "critical_feature_check_pass"
+      ],
+      "properties": {
+        "usable_features_pass": {
+          "type": "boolean"
+        },
+        "feature_coverage_pass": {
+          "type": "boolean"
+        },
+        "match_ratio_pass": {
+          "type": "boolean"
+        },
+        "match_score_pass": {
+          "type": "boolean"
+        },
+        "confidence_margin_pass": {
+          "type": "boolean"
+        },
+        "hard_failure_limit_pass": {
+          "type": "boolean"
+        },
+        "critical_feature_check_pass": {
+          "type": "boolean"
+        }
+      }
+    },
+    "groundTruth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revealed_after_prediction_freeze",
+        "library_membership",
+        "true_sample_id",
+        "revealed_at"
+      ],
+      "properties": {
+        "revealed_after_prediction_freeze": {
+          "const": true
+        },
+        "library_membership": {
+          "type": "string",
+          "enum": [
+            "IN_LIBRARY",
+            "OUT_OF_LIBRARY"
+          ]
+        },
+        "true_sample_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revealed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "library_membership": {
+                "const": "IN_LIBRARY"
+              }
+            },
+            "required": [
+              "library_membership"
+            ]
+          },
+          "then": {
+            "properties": {
+              "true_sample_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "library_membership": {
+                "const": "OUT_OF_LIBRARY"
+              }
+            },
+            "required": [
+              "library_membership"
+            ]
+          },
+          "then": {
+            "properties": {
+              "true_sample_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "validationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prediction_correct",
+        "validation_status",
+        "counts_as_success",
+        "counts_as_failure"
+      ],
+      "properties": {
+        "prediction_correct": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "validation_status": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "FAIL_WRONG_IDENTIFICATION",
+            "FAIL_FALSE_MATCH",
+            "FAIL_MISSED_IDENTIFICATION",
+            "INCONCLUSIVE_AMBIGUOUS",
+            "INCONCLUSIVE_INSUFFICIENT_DATA",
+            "INCONCLUSIVE_POSSIBLE_MATCH"
+          ]
+        },
+        "counts_as_success": {
+          "type": "boolean"
+        },
+        "counts_as_failure": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "validation_status": {
+                "const": "PASS"
+              }
+            },
+            "required": [
+              "validation_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "prediction_correct": {
+                "const": true
+              },
+              "counts_as_success": {
+                "const": true
+              },
+              "counts_as_failure": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "validation_status": {
+                "enum": [
+                  "FAIL_WRONG_IDENTIFICATION",
+                  "FAIL_FALSE_MATCH",
+                  "FAIL_MISSED_IDENTIFICATION"
+                ]
+              }
+            },
+            "required": [
+              "validation_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "counts_as_success": {
+                "const": false
+              },
+              "counts_as_failure": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "validation_status": {
+                "enum": [
+                  "INCONCLUSIVE_AMBIGUOUS",
+                  "INCONCLUSIVE_INSUFFICIENT_DATA",
+                  "INCONCLUSIVE_POSSIBLE_MATCH"
+                ]
+              }
+            },
+            "required": [
+              "validation_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "counts_as_success": {
+                "const": false
+              },
+              "counts_as_failure": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
