@@ -291,6 +291,265 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
         XCTAssertFalse(amb.countsAsFailure)
     }
 
+    // MARK: - Named TC-SEM-01 .. TC-SEM-08 Verification Matrix (STRICT_V1)
+
+    private func loadWaterBlind001RawData() throws -> Data {
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("schemas")
+            .appendingPathComponent("examples")
+            .appendingPathComponent("WATER_BLIND_001.json")
+        return try Data(contentsOf: fixtureURL)
+    }
+
+    private func validateMutatedWaterBlind001(
+        _ mutate: (inout [String: Any]) -> Void
+    ) throws -> LABlindSemanticValidationReport {
+        let rawData = try loadWaterBlind001RawData()
+        guard var copy = try JSONSerialization.jsonObject(with: rawData) as? [String: Any] else {
+            throw NSError(domain: "LAFeatureRecordSchemaTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON object"])
+        }
+        mutate(&copy)
+        let data = try JSONSerialization.data(withJSONObject: copy)
+        let decoded = try JSONDecoder().decode(LABlindValidationRecord.self, from: data)
+        return LABlindSemanticValidator.validate(decoded)
+    }
+
+    func testTC_SEM_01_WaterBlind001FixtureGoldenArithmeticAndMetadataRoundTrip() throws {
+        let rawData = try loadWaterBlind001RawData()
+        let record = try JSONDecoder().decode(LABlindValidationRecord.self, from: rawData)
+
+        let report = LABlindSemanticValidator.validate(record)
+        XCTAssertTrue(report.semanticPass, "Semantic errors: \(report.errors)")
+        XCTAssertTrue(report.scientificIdentificationPass)
+        XCTAssertEqual(report.recalculatedDecision, .match)
+        XCTAssertEqual(report.recalculatedValidationResult.validationStatus, .pass)
+        XCTAssertEqual(report.recalculatedCandidateScores["SAMPLE_WATER_TAP"] ?? -1, 0.957200, accuracy: 1e-9)
+        XCTAssertEqual(report.recalculatedCandidateScores["SAMPLE_OIL_VEG"] ?? -1, 0.105000, accuracy: 1e-9)
+        XCTAssertEqual(report.recalculatedHardFailures["SAMPLE_OIL_VEG"], 3)
+        XCTAssertEqual(report.recalculatedConfidenceMargin, 0.852200, accuracy: 1e-9)
+
+        // Verify decode -> validate -> encode -> decode preserves all metadata without loss
+        let reencoded = try JSONEncoder().encode(record)
+        let roundTripped = try JSONDecoder().decode(LABlindValidationRecord.self, from: reencoded)
+        XCTAssertEqual(roundTripped.validationTestID, "LA-VAL-WATER_BLIND_001")
+        XCTAssertEqual(roundTripped.protocolVersion, "1.0.0")
+        XCTAssertEqual(roundTripped.libraryVersion, "LSL-2.0-STRICT-V1")
+        XCTAssertEqual(roundTripped.classifierVersion, "la-mdmp1-v1.0")
+        XCTAssertTrue(roundTripped.blindTest)
+        let acq = try XCTUnwrap(roundTripped.unknownSample.acquisitions.first)
+        XCTAssertEqual(acq.acquisitionID, "ACQ_20261208_001")
+        XCTAssertEqual(acq.runNumber, 1)
+        XCTAssertEqual(acq.placementID, "P1")
+        XCTAssertEqual(acq.setupType, .directContact)
+        XCTAssertEqual(acq.temperatureF, 70.5, accuracy: 1e-9)
+        XCTAssertEqual(acq.features.count, 6)
+        XCTAssertEqual(acq.features[0].unit, "Hz")
+        XCTAssertTrue(LABlindSemanticValidator.validate(roundTripped).semanticPass)
+    }
+
+    func testTC_SEM_02_AlteredOverallMatchScoreRejected() throws {
+        let report = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            cands[0]["overall_match_score"] = 0.9425
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(report.semanticPass)
+    }
+
+    func testTC_SEM_03_ZeroAndNegativeAppliedToleranceRejected() throws {
+        let zeroTol = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["applied_tolerance"] = 0.0
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(zeroTol.semanticPass)
+
+        let negTol = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["applied_tolerance"] = -5.0
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(negTol.semanticPass)
+    }
+
+    func testTC_SEM_04_MutatedOilHardFeatureFailuresRejected() throws {
+        let report = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            cands[1]["hard_feature_failures"] = 2
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(report.semanticPass)
+    }
+
+    func testTC_SEM_05_InvertedCandidateRanksRejected() throws {
+        let report = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            cands[0]["candidate_rank"] = 2
+            cands[1]["candidate_rank"] = 1
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(report.semanticPass)
+    }
+
+    func testTC_SEM_06_AmbiguousDecisionBelowHardRejectionRejected() {
+        let hardRejectBase = makeSampleBlindRecord(
+            testID: "LA-VAL-TCSEM06",
+            bestScore: 0.60,
+            secondScore: 0.58
+        )
+        XCTAssertEqual(hardRejectBase.frozenPrediction.decision, .noMatch)
+        XCTAssertTrue(LABlindSemanticValidator.validate(hardRejectBase).semanticPass)
+
+        let forgedAmbiguous = LABlindValidationRecord(
+            validationTestID: hardRejectBase.validationTestID,
+            protocolVersion: hardRejectBase.protocolVersion,
+            libraryVersion: hardRejectBase.libraryVersion,
+            classifierVersion: hardRejectBase.classifierVersion,
+            blindTest: hardRejectBase.blindTest,
+            thresholds: hardRejectBase.thresholds,
+            unknownSample: hardRejectBase.unknownSample,
+            candidateResults: hardRejectBase.candidateResults,
+            frozenPrediction: LABlindFrozenPrediction(
+                decision: .ambiguous,
+                bestCandidateSampleID: hardRejectBase.frozenPrediction.bestCandidateSampleID,
+                secondBestCandidateSampleID: hardRejectBase.frozenPrediction.secondBestCandidateSampleID,
+                bestMatchScore: hardRejectBase.frozenPrediction.bestMatchScore,
+                secondBestScore: hardRejectBase.frozenPrediction.secondBestScore,
+                confidenceMargin: hardRejectBase.frozenPrediction.confidenceMargin,
+                usableFeatureCount: hardRejectBase.frozenPrediction.usableFeatureCount,
+                featureCoverage: hardRejectBase.frozenPrediction.featureCoverage,
+                matchRatio: hardRejectBase.frozenPrediction.matchRatio,
+                hardFeatureFailures: hardRejectBase.frozenPrediction.hardFeatureFailures,
+                criticalFeatureFailure: hardRejectBase.frozenPrediction.criticalFeatureFailure,
+                thresholdChecks: hardRejectBase.frozenPrediction.thresholdChecks
+            ),
+            predictionFrozenAt: hardRejectBase.predictionFrozenAt,
+            groundTruth: hardRejectBase.groundTruth,
+            validationResult: hardRejectBase.validationResult
+        )
+        XCTAssertFalse(LABlindSemanticValidator.validate(forgedAmbiguous).semanticPass)
+    }
+
+    func testTC_SEM_07_ConfidenceMarginDriftExceedingEpsilonRejected() throws {
+        let drift0001 = try validateMutatedWaterBlind001 { obj in
+            var fp = obj["frozen_prediction"] as! [String: Any]
+            fp["confidence_margin"] = 0.8523
+            obj["frozen_prediction"] = fp
+        }
+        XCTAssertFalse(drift0001.semanticPass)
+
+        let driftMicro = try validateMutatedWaterBlind001 { obj in
+            var fp = obj["frozen_prediction"] as! [String: Any]
+            fp["confidence_margin"] = 0.8522011
+            obj["frozen_prediction"] = fp
+        }
+        XCTAssertFalse(driftMicro.semanticPass)
+    }
+
+    func testTC_SEM_08_ExactEpsilonBoundaryAcceptedAndOverEpsilonRejected() throws {
+        // Discrepancy == 1e-6 MUST be accepted (discrepancy <= EPSILON)
+        let exactBoundary = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            cands[0]["overall_match_score"] = 0.957201
+            obj["candidate_results"] = cands
+            var fp = obj["frozen_prediction"] as! [String: Any]
+            fp["best_match_score"] = 0.957201
+            fp["confidence_margin"] = 0.852201
+            obj["frozen_prediction"] = fp
+        }
+        XCTAssertTrue(exactBoundary.semanticPass, "Exact 1e-6 boundary should pass; errors=\(exactBoundary.errors)")
+
+        // Discrepancy > 1e-6 (1.000001e-6) MUST be rejected immediately
+        let overBoundary = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            cands[0]["overall_match_score"] = 0.957201000001
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(overBoundary.semanticPass)
+    }
+
+    func testBlindSemanticValidatorDerivedMutationsAndInputGuardsRejected() throws {
+        let mutAbs = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["absolute_difference"] = 0.600002
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(mutAbs.semanticPass)
+
+        let mutNorm = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["normalized_difference"] = 0.024002
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(mutNorm.semanticPass)
+
+        let mutScore = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["feature_match_score"] = 0.976002
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(mutScore.semanticPass)
+
+        let badBounds = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["library_min"] = 2555.0
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(badBounds.semanticPass)
+
+        let zeroWeight = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[0]["feature_weight"] = 0.0
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(zeroWeight.semanticPass)
+
+        let dupFeature = try validateMutatedWaterBlind001 { obj in
+            var cands = obj["candidate_results"] as! [[String: Any]]
+            var feats = cands[0]["feature_results"] as! [[String: Any]]
+            feats[1]["feature_id"] = feats[0]["feature_id"]
+            cands[0]["feature_results"] = feats
+            obj["candidate_results"] = cands
+        }
+        XCTAssertFalse(dupFeature.semanticPass)
+    }
+
+    func testBlindDecisionOverwriteRegressionKeepsHardRejectionAsNoMatch() {
+        let t = LABlindThresholds.strictV1
+
+        // Hard rejection (score 0.60 < 0.75) with tiny confidence margin (0.02 < 0.08) MUST stay .noMatch
+        let hardReject = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 8, featureCoverage: 1.0, matchRatio: 1.0,
+            bestMatchScore: 0.60, confidenceMargin: 0.02,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(hardReject.decision, .noMatch)
+
+        // Insufficient data (usable 5 < 6) with tiny margin (0.01 < 0.08) MUST stay .insufficientData
+        let insuf = LABlindDecisionEngine.evaluate(
+            usableFeatureCount: 5, featureCoverage: 0.625, matchRatio: 1.0,
+            bestMatchScore: 0.95, confidenceMargin: 0.01,
+            hardFeatureFailures: 0, criticalFeatureFailure: false, thresholds: t
+        )
+        XCTAssertEqual(insuf.decision, .insufficientData)
+    }
+
     func testBlindSemanticValidatorCatchesMathDriftAndPrematureReveal() {
         let validRecord = makeSampleBlindRecord(
             testID: "LA-VAL-SWIFT-001",
@@ -352,26 +611,35 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
         marginOverride: Double? = nil,
         revealedAt: String = "2026-12-07T23:05:00Z"
     ) -> LABlindValidationRecord {
-        let feats: [LABlindFeatureComparison] = (1...8).map { i in
-            let center = Double(100 + i * 10)
-            let q = center + 0.5
-            return LABlindFeatureComparison(
-                featureID: "f\(i)",
-                criticalFeature: i == 1,
-                libraryCenter: center,
-                libraryMin: center - 2.0,
-                libraryMax: center + 2.0,
-                queryValue: q,
-                unit: "Hz",
-                absoluteDifference: abs(q - center),
-                normalizedDifference: 0.25,
-                appliedTolerance: 2.0,
-                withinTolerance: true,
-                hardFailure: false,
-                featureMatchScore: 0.95,
-                featureWeight: 1.0
-            )
+        func buildComparisons(score: Double) -> [LABlindFeatureComparison] {
+            let tol = 10.0
+            let norm = max(0.0, 1.0 - score)
+            let diff = norm * tol
+            return (1...8).map { i in
+                let center = Double(100 + i * 20)
+                let q = center + diff
+                let actualDiff = abs(q - center)
+                let actualNorm = actualDiff / tol
+                return LABlindFeatureComparison(
+                    featureID: "f\(i)",
+                    criticalFeature: i == 1,
+                    libraryCenter: center,
+                    libraryMin: center - tol,
+                    libraryMax: center + tol,
+                    queryValue: q,
+                    unit: "Hz",
+                    absoluteDifference: actualDiff,
+                    normalizedDifference: actualNorm,
+                    appliedTolerance: tol,
+                    withinTolerance: actualNorm <= 1.0,
+                    hardFailure: actualNorm > 2.0,
+                    featureMatchScore: max(0.0, 1.0 - actualNorm),
+                    featureWeight: 1.0
+                )
+            }
         }
+        let feats1 = buildComparisons(score: bestScore)
+        let feats2 = buildComparisons(score: secondScore)
         let cand1 = LABlindCandidateResult(
             candidateSampleID: bestID,
             candidateRank: 1,
@@ -383,7 +651,7 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
             hardFeatureFailures: 0,
             criticalFeatureFailure: false,
             overallMatchScore: bestScore,
-            featureResults: feats
+            featureResults: feats1
         )
         let cand2 = LABlindCandidateResult(
             candidateSampleID: secondID,
@@ -396,7 +664,7 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
             hardFeatureFailures: 0,
             criticalFeatureFailure: false,
             overallMatchScore: secondScore,
-            featureResults: feats
+            featureResults: feats2
         )
         let margin = marginOverride ?? (bestScore - secondScore)
         let (decision, checks) = LABlindDecisionEngine.evaluate(
@@ -425,8 +693,8 @@ final class LAFeatureRecordSchemaTests: XCTestCase {
                         placementID: "P5",
                         setupType: .directContact,
                         temperatureF: 70.0,
-                        features: (1...8).map { i in
-                            LABlindMeasuredFeature(featureID: "f\(i)", featureValue: Double(100 + i * 10) + 0.5, unit: "Hz")
+                        features: feats1.map { fr in
+                            LABlindMeasuredFeature(featureID: fr.featureID, featureValue: fr.queryValue, unit: fr.unit)
                         }
                     )
                 ]

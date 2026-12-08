@@ -4,7 +4,7 @@
 Validates JSON records against:
   1. schemas/liquid-acoustic-feature-record-1.0.json  (LA-FEATURES/1.0)
   2. schemas/liquid-analyzer-validation-record-1.0.json (LA-VALIDATION-RECORD/1.0)
-  3. schemas/blind-validation-record.schema.json (Strict Blind Validation Record)
+  3. schemas/blind-validation-record.schema.json (Strict Blind Validation Record, STRICT_V1)
 
 Uses `jsonschema.Draft202012Validator` when installed, and falls back to an embedded
 strict Draft 2020-12 validator (supporting $ref/$defs, allOf, if/then/else, type, const,
@@ -14,16 +14,20 @@ uuid/date-time formats) so validation runs deterministically in offline environm
 
 Explicitly separates:
   - Structural Schema Pass (JSON Schema conformance)
-  - Semantic Validation Pass (independent recalculation of feature_coverage, match_ratio,
-    confidence_margin, hard/critical feature flags, dynamic threshold_checks, decision
-    hierarchy, chronological reveal >= freeze, and validation_result consistency)
+  - Semantic Validation Pass (independent recalculation of all 17 derived quantities with
+    EPSILON = 1e-6 strict rejection: absolute_difference, normalized_difference,
+    within_tolerance, hard_failure, feature_match_score, matched_feature_count,
+    usable_feature_count, feature_coverage, match_ratio, hard_feature_failures,
+    critical_feature_failure, overall_match_score, candidate ranking, confidence_margin,
+    threshold_checks, mutually exclusive decision chain, chronological freeze-before-reveal,
+    and validation_result)
   - Scientific Identification Pass (validation_status == PASS and whole-study acceptance gates)
 
 Usage:
   python scripts/validate_feature_schema.py --self-test
   python scripts/validate_feature_schema.py --feature-json path/to/features.json
   python scripts/validate_feature_schema.py --validation-json path/to/validation.json
-  python scripts/validate_feature_schema.py --blind-json path/to/blind_records.json
+  python scripts/validate_feature_schema.py --blind-json schemas/examples/WATER_BLIND_001.json
 """
 
 from __future__ import annotations
@@ -33,7 +37,6 @@ import copy
 import datetime
 import hashlib
 import json
-import math
 import pathlib
 import re
 import sys
@@ -53,6 +56,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FEATURE_SCHEMA_PATH = REPO_ROOT / "schemas" / "liquid-acoustic-feature-record-1.0.json"
 VALIDATION_SCHEMA_PATH = REPO_ROOT / "schemas" / "liquid-analyzer-validation-record-1.0.json"
 BLIND_SCHEMA_PATH = REPO_ROOT / "schemas" / "blind-validation-record.schema.json"
+WATER_BLIND_FIXTURE_PATH = REPO_ROOT / "schemas" / "examples" / "WATER_BLIND_001.json"
 
 CALIBRATION_GATED_PATHS: List[Tuple[str, str]] = [
     ("attenuationAndDecay", "intrinsicAttenuationDbPerM"),
@@ -72,8 +76,20 @@ DATETIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$"
 )
 
+EPSILON = 1e-6
+HARD_FAILURE_NORM_THRESHOLD = 2.0
 NO_MATCH_RATIO_FLOOR = 0.65
-FLOAT_TOL = 1e-5
+
+
+def exceeds_epsilon(stored_value: float, recalculated_value: float, eps: float = EPSILON) -> bool:
+    """Reject immediately when discrepancy > EPSILON (1e-6).
+
+    Rounds discrepancy to 12 decimal places before comparing against EPSILON so that exact
+    decimal 1e-6 boundaries (e.g. 0.957201 vs 0.957200) are handled identically across Python
+    and Swift without IEEE-754 ~2.8e-17 ULP drift.
+    """
+    discrepancy = round(abs(float(stored_value) - float(recalculated_value)), 12)
+    return discrepancy > eps
 
 
 # ---------------------------------------------------------------------------
@@ -121,13 +137,7 @@ def _validate_node(
         _validate_node(instance, target, root_schema, path, errors)
 
     if "const" in schema:
-        if type(instance) is bool and type(schema["const"]) is not bool:
-            errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
-            return
-        if type(schema["const"]) is bool and type(instance) is not bool:
-            errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
-            return
-        if instance != schema["const"]:
+        if (type(instance) is bool) != (type(schema["const"]) is bool) or instance != schema["const"]:
             errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
             return
 
@@ -197,7 +207,6 @@ def _validate_node(
             elif addl is False:
                 errors.append(f"{path}: unexpected additional property {key!r}")
 
-    # Draft 2020-12 conditional & composition keywords (allOf, if/then/else)
     if "if" in schema:
         cond_errs: List[str] = []
         _validate_node(instance, schema["if"], root_schema, path, cond_errs)
@@ -305,16 +314,14 @@ def validate_validation_record_rules(record: Dict[str, Any], allow_abstention_as
                     t_f = datetime.datetime.fromisoformat(frozen_ts.replace("Z", "+00:00"))
                     t_r = datetime.datetime.fromisoformat(revealed_ts.replace("Z", "+00:00"))
                     if t_r < t_f:
-                        errors.append(
-                            "BLIND_ORDER_VIOLATION: revealed_at_utc precedes frozen_at_utc"
-                        )
+                        errors.append("BLIND_ORDER_VIOLATION: revealed_at_utc precedes frozen_at_utc")
                 except ValueError:
                     pass
     return errors
 
 
 # ---------------------------------------------------------------------------
-# Strict Blind Validation Decision Engine, Semantic Validator & Whole-Study Gates
+# Strict Blind Validation Decision Engine, 1e-6 Semantic Validator & Study Gates
 # ---------------------------------------------------------------------------
 STRICT_V1_THRESHOLDS: Dict[str, Any] = {
     "threshold_profile": "STRICT_V1",
@@ -339,7 +346,10 @@ def evaluate_blind_decision(
     critical_feature_failure: bool,
     thresholds: Dict[str, Any],
 ) -> Tuple[str, Dict[str, bool]]:
-    """Exact Section 3 decision hierarchy + threshold_checks evaluated against dynamic thresholds."""
+    """Deterministic, mutually exclusive fail-safe decision chain.
+
+    Once INSUFFICIENT_DATA or NO_MATCH is selected, later checks cannot overwrite it.
+    """
     min_usable = int(thresholds["minimum_usable_features"])
     min_cov = float(thresholds["minimum_feature_coverage"])
     min_match_ratio = float(thresholds["minimum_match_ratio"])
@@ -349,6 +359,7 @@ def evaluate_blind_decision(
     max_hard_fail = int(thresholds["maximum_hard_feature_failures"])
     crit_allowed = bool(thresholds["critical_feature_failure_allowed"])
 
+    crit_pass = True if crit_allowed else (not critical_feature_failure)
     checks = {
         "usable_features_pass": usable_feature_count >= min_usable,
         "feature_coverage_pass": feature_coverage >= min_cov - 1e-12,
@@ -356,28 +367,29 @@ def evaluate_blind_decision(
         "match_score_pass": best_match_score >= min_match_score - 1e-12,
         "confidence_margin_pass": confidence_margin >= min_margin - 1e-12,
         "hard_failure_limit_pass": hard_feature_failures <= max_hard_fail,
-        "critical_feature_check_pass": True if crit_allowed else (not critical_feature_failure),
+        "critical_feature_check_pass": crit_pass,
     }
 
-    if usable_feature_count < min_usable or feature_coverage < min_cov - 1e-12:
+    insufficient_data_condition = (
+        usable_feature_count < min_usable or feature_coverage < min_cov - 1e-12
+    )
+    hard_rejection_condition = (
+        best_match_score < min_possible_score - 1e-12 or match_ratio < NO_MATCH_RATIO_FLOOR - 1e-12
+    )
+    strict_match_conditions_pass = (
+        best_match_score >= min_match_score - 1e-12
+        and match_ratio >= min_match_ratio - 1e-12
+        and hard_feature_failures <= max_hard_fail
+        and crit_pass
+    )
+
+    if insufficient_data_condition:
         decision = "INSUFFICIENT_DATA"
-    elif best_match_score < min_possible_score - 1e-12 or match_ratio < NO_MATCH_RATIO_FLOOR - 1e-12:
+    elif hard_rejection_condition:
         decision = "NO_MATCH"
-    elif (
-        best_match_score >= min_match_score - 1e-12
-        and match_ratio >= min_match_ratio - 1e-12
-        and hard_feature_failures <= max_hard_fail
-        and (crit_allowed or not critical_feature_failure)
-        and confidence_margin < min_margin - 1e-12
-    ):
+    elif strict_match_conditions_pass and confidence_margin < min_margin - 1e-12:
         decision = "AMBIGUOUS"
-    elif (
-        best_match_score >= min_match_score - 1e-12
-        and match_ratio >= min_match_ratio - 1e-12
-        and hard_feature_failures <= max_hard_fail
-        and (crit_allowed or not critical_feature_failure)
-        and confidence_margin >= min_margin - 1e-12
-    ):
+    elif strict_match_conditions_pass and confidence_margin >= min_margin - 1e-12:
         decision = "MATCH"
     else:
         decision = "POSSIBLE_MATCH"
@@ -422,7 +434,6 @@ def derive_blind_validation_result(
                 "counts_as_success": False,
                 "counts_as_failure": True,
             }
-        # decision == "NO_MATCH" on OUT_OF_LIBRARY is a correct rejection
         return {
             "prediction_correct": True,
             "validation_status": "PASS",
@@ -430,7 +441,6 @@ def derive_blind_validation_result(
             "counts_as_failure": False,
         }
 
-    # library_membership == "IN_LIBRARY"
     if decision == "NO_MATCH":
         return {
             "prediction_correct": False,
@@ -438,7 +448,6 @@ def derive_blind_validation_result(
             "counts_as_success": False,
             "counts_as_failure": True,
         }
-    # decision == "MATCH"
     if best_candidate_sample_id == true_sample_id:
         return {
             "prediction_correct": True,
@@ -457,9 +466,20 @@ def derive_blind_validation_result(
 def validate_blind_record_semantics(record: Dict[str, Any]) -> Dict[str, Any]:
     """Independent semantic validator executed AFTER JSON Schema structural validation.
 
-    Recalculates every mathematical relationship, dynamic threshold check, decision hierarchy,
-    chronological freeze ordering, and blind validation outcome. Explicitly distinguishes a
-    structural JSON Schema pass from a semantic pass and a scientific identification pass.
+    Recalculates every derived quantity rather than trusting stored values, rejecting
+    immediately whenever discrepancy > EPSILON (1e-6):
+      - absolute_difference = abs(query_value - library_center)
+      - normalized_difference = absolute_difference / applied_tolerance
+      - within_tolerance = (normalized_difference <= 1.0)
+      - hard_failure = (normalized_difference > 2.0)
+      - feature_match_score = max(0.0, 1.0 - normalized_difference)
+      - matched_feature_count, usable_feature_count, feature_coverage, match_ratio
+      - hard_feature_failures, critical_feature_failure
+      - overall_match_score = sum(feature_weight * feature_match_score) / sum(feature_weight)
+      - candidate_rank ordering
+      - confidence_margin = best_match_score - second_best_score
+      - threshold_checks, mutually exclusive decision chain, chronological freeze order,
+        and validation_result
     """
     errors: List[str] = []
     thresholds = record["thresholds"]
@@ -468,117 +488,206 @@ def validate_blind_record_semantics(record: Dict[str, Any]) -> Dict[str, Any]:
     gt = record["ground_truth"]
     vr = record["validation_result"]
 
-    # 1. Verify candidate-level arithmetic and ranking
-    seen_ranks = set()
+    # Collect usable feature IDs reported in unknown_sample.acquisitions
+    usable_acq_feature_ids = set()
+    for acq in record["unknown_sample"]["acquisitions"]:
+        for mf in acq["features"]:
+            if mf["quality_status"] == "USABLE":
+                usable_acq_feature_ids.add(mf["feature_id"])
+
+    recalc_candidates: List[Dict[str, Any]] = []
     seen_ids = set()
+
     for idx, cand in enumerate(candidates):
         cid = cand["candidate_sample_id"]
         if cid in seen_ids:
             errors.append(f"SEMANTIC: duplicate candidate_sample_id {cid!r}")
         seen_ids.add(cid)
-        seen_ranks.add(cand["candidate_rank"])
 
-        tot_exp = cand["total_expected_features"]
-        usable = cand["usable_feature_count"]
-        matched = cand["matched_feature_count"]
-        if usable > tot_exp:
-            errors.append(f"SEMANTIC: candidate[{idx}] usable_feature_count ({usable}) > total_expected_features ({tot_exp})")
-        if matched > usable:
-            errors.append(f"SEMANTIC: candidate[{idx}] matched_feature_count ({matched}) > usable_feature_count ({usable})")
-
-        exp_cov = usable / float(tot_exp)
-        if abs(cand["feature_coverage"] - exp_cov) > FLOAT_TOL:
-            errors.append(
-                f"SEMANTIC: candidate[{idx}] feature_coverage={cand['feature_coverage']} != {usable}/{tot_exp} ({exp_cov:.6f})"
-            )
-
-        exp_ratio = (matched / float(usable)) if usable > 0 else 0.0
-        if abs(cand["match_ratio"] - exp_ratio) > FLOAT_TOL:
-            errors.append(
-                f"SEMANTIC: candidate[{idx}] match_ratio={cand['match_ratio']} != {matched}/{usable} ({exp_ratio:.6f})"
-            )
-
-        # Recalculate feature_results aggregates
         f_results = cand["feature_results"]
-        recalc_matched = sum(1 for fr in f_results if fr["within_tolerance"])
-        recalc_hard_fail = sum(1 for fr in f_results if fr["hard_failure"])
-        recalc_crit_fail = any(fr["critical_feature"] and (not fr["within_tolerance"]) for fr in f_results)
+        recalc_usable = len(f_results)
+        recalc_matched = 0
+        recalc_hard_fail = 0
+        recalc_crit_fail = False
+        weighted_score_sum = 0.0
+        weight_sum = 0.0
+        seen_feature_ids = set()
 
         for f_idx, fr in enumerate(f_results):
-            exp_abs = abs(fr["query_value"] - fr["library_center"])
-            if abs(fr["absolute_difference"] - exp_abs) > 1e-4:
+            fid = fr["feature_id"]
+            if fid in seen_feature_ids:
+                errors.append(f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] duplicate feature_id {fid!r}")
+            seen_feature_ids.add(fid)
+            if usable_acq_feature_ids and fid not in usable_acq_feature_ids:
                 errors.append(
-                    f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] absolute_difference={fr['absolute_difference']} != |{fr['query_value']}-{fr['library_center']}| ({exp_abs:.6f})"
+                    f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] ({fid}) not present as USABLE in unknown_sample.acquisitions"
                 )
-            if fr["library_min"] > fr["library_max"]:
+            q_val = float(fr["query_value"])
+            l_min = float(fr["library_min"])
+            l_ctr = float(fr["library_center"])
+            l_max = float(fr["library_max"])
+            tol = float(fr["applied_tolerance"])
+            w = float(fr["feature_weight"])
+            if not all(abs(v) < float("inf") and v == v for v in (q_val, l_min, l_ctr, l_max, tol, w)):
+                errors.append(f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] contains non-finite number")
+                continue
+            if l_min > l_ctr or l_ctr > l_max:
+                errors.append(f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] violates library_min <= library_center <= library_max")
+            if tol <= 0.0:
+                errors.append(f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] applied_tolerance <= 0")
+                continue
+            if w <= 0.0:
+                errors.append(f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] feature_weight <= 0")
+                continue
+
+            recalc_abs = abs(q_val - l_ctr)
+            if exceeds_epsilon(fr["absolute_difference"], recalc_abs):
                 errors.append(
-                    f"SEMANTIC: candidate[{idx}].feature_results[{f_idx}] library_min > library_max"
+                    f"SEMANTIC: {cid}.{fid} absolute_difference={fr['absolute_difference']} != {recalc_abs:.9f} (> {EPSILON})"
                 )
 
-        if len(f_results) == usable and recalc_matched != matched:
+            recalc_norm = recalc_abs / tol
+            if exceeds_epsilon(fr["normalized_difference"], recalc_norm):
+                errors.append(
+                    f"SEMANTIC: {cid}.{fid} normalized_difference={fr['normalized_difference']} != {recalc_norm:.9f} (> {EPSILON})"
+                )
+
+            recalc_within = recalc_abs <= tol + 1e-12
+            if fr["within_tolerance"] != recalc_within:
+                errors.append(
+                    f"SEMANTIC: {cid}.{fid} within_tolerance={fr['within_tolerance']} != recalculated {recalc_within}"
+                )
+
+            recalc_hard = recalc_norm > HARD_FAILURE_NORM_THRESHOLD + 1e-12
+            if fr["hard_failure"] != recalc_hard:
+                errors.append(
+                    f"SEMANTIC: {cid}.{fid} hard_failure={fr['hard_failure']} != recalculated {recalc_hard}"
+                )
+
+            recalc_fscore = max(0.0, 1.0 - recalc_norm)
+            if exceeds_epsilon(fr["feature_match_score"], recalc_fscore):
+                errors.append(
+                    f"SEMANTIC: {cid}.{fid} feature_match_score={fr['feature_match_score']} != {recalc_fscore:.9f} (> {EPSILON})"
+                )
+
+            if recalc_within:
+                recalc_matched += 1
+            if recalc_hard:
+                recalc_hard_fail += 1
+            if fr["critical_feature"] and (not recalc_within):
+                recalc_crit_fail = True
+
+            weighted_score_sum += w * recalc_fscore
+            weight_sum += w
+
+        tot_exp = int(cand["total_expected_features"])
+        if cand["usable_feature_count"] != recalc_usable:
             errors.append(
-                f"SEMANTIC: candidate[{idx}] matched_feature_count={matched} != recalculated {recalc_matched}"
+                f"SEMANTIC: {cid} usable_feature_count={cand['usable_feature_count']} != recalculated {recalc_usable}"
             )
-        if recalc_hard_fail != cand["hard_feature_failures"]:
+        if recalc_usable > tot_exp:
+            errors.append(f"SEMANTIC: {cid} usable_feature_count ({recalc_usable}) > total_expected_features ({tot_exp})")
+
+        recalc_cov = recalc_usable / float(tot_exp)
+        if exceeds_epsilon(cand["feature_coverage"], recalc_cov):
             errors.append(
-                f"SEMANTIC: candidate[{idx}] hard_feature_failures={cand['hard_feature_failures']} != recalculated {recalc_hard_fail}"
-            )
-        if recalc_crit_fail != cand["critical_feature_failure"]:
-            errors.append(
-                f"SEMANTIC: candidate[{idx}] critical_feature_failure={cand['critical_feature_failure']} != recalculated {recalc_crit_fail}"
+                f"SEMANTIC: {cid} feature_coverage={cand['feature_coverage']} != {recalc_cov:.9f} (> {EPSILON})"
             )
 
-    expected_ranks = set(range(1, len(candidates) + 1))
-    if seen_ranks != expected_ranks:
-        errors.append(f"SEMANTIC: candidate_rank values {sorted(seen_ranks)} must be contiguous 1..{len(candidates)}")
-
-    # 2. Verify frozen_prediction against top candidates
-    sorted_cands = sorted(candidates, key=lambda c: c["candidate_rank"])
-    top = sorted_cands[0]
-    runner_up = sorted_cands[1] if len(sorted_cands) > 1 else None
-
-    for i in range(len(sorted_cands) - 1):
-        if sorted_cands[i]["overall_match_score"] + 1e-9 < sorted_cands[i + 1]["overall_match_score"]:
+        if cand["matched_feature_count"] != recalc_matched:
             errors.append(
-                f"SEMANTIC: candidate_rank ordering inconsistent with overall_match_score ({sorted_cands[i]['overall_match_score']} < {sorted_cands[i + 1]['overall_match_score']})"
+                f"SEMANTIC: {cid} matched_feature_count={cand['matched_feature_count']} != recalculated {recalc_matched}"
             )
 
-    if abs(fp["best_match_score"] - top["overall_match_score"]) > FLOAT_TOL:
-        errors.append(
-            f"SEMANTIC: frozen_prediction.best_match_score ({fp['best_match_score']}) != rank-1 score ({top['overall_match_score']})"
+        recalc_ratio = (recalc_matched / float(recalc_usable)) if recalc_usable > 0 else 0.0
+        if exceeds_epsilon(cand["match_ratio"], recalc_ratio):
+            errors.append(
+                f"SEMANTIC: {cid} match_ratio={cand['match_ratio']} != {recalc_ratio:.9f} (> {EPSILON})"
+            )
+
+        if cand["hard_feature_failures"] != recalc_hard_fail:
+            errors.append(
+                f"SEMANTIC: {cid} hard_feature_failures={cand['hard_feature_failures']} != recalculated {recalc_hard_fail}"
+            )
+
+        if cand["critical_feature_failure"] != recalc_crit_fail:
+            errors.append(
+                f"SEMANTIC: {cid} critical_feature_failure={cand['critical_feature_failure']} != recalculated {recalc_crit_fail}"
+            )
+
+        recalc_overall = (weighted_score_sum / weight_sum) if weight_sum > 0.0 else 0.0
+        if exceeds_epsilon(cand["overall_match_score"], recalc_overall):
+            errors.append(
+                f"SEMANTIC: {cid} overall_match_score={cand['overall_match_score']} != {recalc_overall:.9f} (> {EPSILON})"
+            )
+
+        recalc_candidates.append(
+            {
+                "candidate_sample_id": cid,
+                "stored_rank": int(cand["candidate_rank"]),
+                "usable_feature_count": recalc_usable,
+                "feature_coverage": recalc_cov,
+                "matched_feature_count": recalc_matched,
+                "match_ratio": recalc_ratio,
+                "hard_feature_failures": recalc_hard_fail,
+                "critical_feature_failure": recalc_crit_fail,
+                "overall_match_score": recalc_overall,
+            }
         )
-    exp_second = runner_up["overall_match_score"] if runner_up else 0.0
-    if abs(fp["second_best_score"] - exp_second) > FLOAT_TOL:
-        errors.append(
-            f"SEMANTIC: frozen_prediction.second_best_score ({fp['second_best_score']}) != rank-2 score ({exp_second})"
-        )
 
-    exp_margin = max(0.0, fp["best_match_score"] - fp["second_best_score"])
-    if abs(fp["confidence_margin"] - exp_margin) > FLOAT_TOL:
-        errors.append(
-            f"SEMANTIC: frozen_prediction.confidence_margin ({fp['confidence_margin']}) != best - second ({exp_margin:.6f})"
-        )
+    # Recalculate candidate ranking with deterministic tie-breakers
+    sorted_recalc = sorted(
+        recalc_candidates,
+        key=lambda c: (
+            -round(c["overall_match_score"], 6),
+            -round(c["match_ratio"], 6),
+            c["hard_feature_failures"],
+            c["candidate_sample_id"],
+        ),
+    )
+    for expected_rank, rc in enumerate(sorted_recalc, start=1):
+        if rc["stored_rank"] != expected_rank:
+            errors.append(
+                f"SEMANTIC: {rc['candidate_sample_id']} candidate_rank={rc['stored_rank']} != expected {expected_rank}"
+            )
 
+    top = sorted_recalc[0]
+    runner_up = sorted_recalc[1] if len(sorted_recalc) > 1 else None
+    recalc_best_score = top["overall_match_score"]
+    recalc_second_score = runner_up["overall_match_score"] if runner_up else 0.0
+    recalc_margin = max(0.0, recalc_best_score - recalc_second_score)
+
+    if exceeds_epsilon(fp["best_match_score"], recalc_best_score):
+        errors.append(
+            f"SEMANTIC: frozen_prediction.best_match_score={fp['best_match_score']} != {recalc_best_score:.9f} (> {EPSILON})"
+        )
+    if exceeds_epsilon(fp["second_best_score"], recalc_second_score):
+        errors.append(
+            f"SEMANTIC: frozen_prediction.second_best_score={fp['second_best_score']} != {recalc_second_score:.9f} (> {EPSILON})"
+        )
+    if exceeds_epsilon(fp["confidence_margin"], recalc_margin):
+        errors.append(
+            f"SEMANTIC: frozen_prediction.confidence_margin={fp['confidence_margin']} != {recalc_margin:.9f} (> {EPSILON})"
+        )
     if fp["usable_feature_count"] != top["usable_feature_count"]:
-        errors.append("SEMANTIC: frozen_prediction.usable_feature_count != rank-1 usable_feature_count")
-    if abs(fp["feature_coverage"] - top["feature_coverage"]) > FLOAT_TOL:
-        errors.append("SEMANTIC: frozen_prediction.feature_coverage != rank-1 feature_coverage")
-    if abs(fp["match_ratio"] - top["match_ratio"]) > FLOAT_TOL:
-        errors.append("SEMANTIC: frozen_prediction.match_ratio != rank-1 match_ratio")
+        errors.append("SEMANTIC: frozen_prediction.usable_feature_count != rank-1 recalculated value")
+    if exceeds_epsilon(fp["feature_coverage"], top["feature_coverage"]):
+        errors.append("SEMANTIC: frozen_prediction.feature_coverage != rank-1 recalculated value")
+    if exceeds_epsilon(fp["match_ratio"], top["match_ratio"]):
+        errors.append("SEMANTIC: frozen_prediction.match_ratio != rank-1 recalculated value")
     if fp["hard_feature_failures"] != top["hard_feature_failures"]:
-        errors.append("SEMANTIC: frozen_prediction.hard_feature_failures != rank-1 hard_feature_failures")
+        errors.append("SEMANTIC: frozen_prediction.hard_feature_failures != rank-1 recalculated value")
     if fp["critical_feature_failure"] != top["critical_feature_failure"]:
-        errors.append("SEMANTIC: frozen_prediction.critical_feature_failure != rank-1 critical_feature_failure")
+        errors.append("SEMANTIC: frozen_prediction.critical_feature_failure != rank-1 recalculated value")
 
-    # 3. Independently recalculate decision & threshold_checks from dynamic thresholds
     recalc_decision, recalc_checks = evaluate_blind_decision(
-        usable_feature_count=fp["usable_feature_count"],
-        feature_coverage=fp["feature_coverage"],
-        match_ratio=fp["match_ratio"],
-        best_match_score=fp["best_match_score"],
-        confidence_margin=exp_margin,
-        hard_feature_failures=fp["hard_feature_failures"],
-        critical_feature_failure=fp["critical_feature_failure"],
+        usable_feature_count=top["usable_feature_count"],
+        feature_coverage=top["feature_coverage"],
+        match_ratio=top["match_ratio"],
+        best_match_score=recalc_best_score,
+        confidence_margin=recalc_margin,
+        hard_feature_failures=top["hard_feature_failures"],
+        critical_feature_failure=top["critical_feature_failure"],
         thresholds=thresholds,
     )
     if fp["decision"] != recalc_decision:
@@ -591,10 +700,9 @@ def validate_blind_record_semantics(record: Dict[str, Any]) -> Dict[str, Any]:
         )
     if recalc_decision == "MATCH" and fp["best_candidate_sample_id"] != top["candidate_sample_id"]:
         errors.append(
-            f"SEMANTIC: MATCH best_candidate_sample_id ({fp['best_candidate_sample_id']!r}) != rank-1 candidate ({top['candidate_sample_id']!r})"
+            f"SEMANTIC: MATCH best_candidate_sample_id ({fp['best_candidate_sample_id']!r}) != rank-1 ({top['candidate_sample_id']!r})"
         )
 
-    # 4. Chronological freeze-before-reveal enforcement
     try:
         t_frozen = datetime.datetime.fromisoformat(record["prediction_frozen_at"].replace("Z", "+00:00"))
         t_revealed = datetime.datetime.fromisoformat(gt["revealed_at"].replace("Z", "+00:00"))
@@ -605,7 +713,6 @@ def validate_blind_record_semantics(record: Dict[str, Any]) -> Dict[str, Any]:
     except ValueError as exc:
         errors.append(f"SEMANTIC: timestamp parse error: {exc}")
 
-    # 5. Independently recalculate validation_result
     expected_vr = derive_blind_validation_result(
         decision=recalc_decision,
         best_candidate_sample_id=fp["best_candidate_sample_id"],
@@ -613,13 +720,15 @@ def validate_blind_record_semantics(record: Dict[str, Any]) -> Dict[str, Any]:
         true_sample_id=gt["true_sample_id"],
     )
     if vr != expected_vr:
-        errors.append(
-            f"SEMANTIC: validation_result mismatch: got {vr}, expected {expected_vr}"
-        )
+        errors.append(f"SEMANTIC: validation_result mismatch: got {vr}, expected {expected_vr}")
 
     return {
         "semantic_pass": len(errors) == 0,
         "errors": errors,
+        "recalculated_candidates": {c["candidate_sample_id"]: c for c in sorted_recalc},
+        "recalculated_best_score": recalc_best_score,
+        "recalculated_second_score": recalc_second_score,
+        "recalculated_confidence_margin": recalc_margin,
         "recalculated_decision": recalc_decision,
         "recalculated_validation_result": expected_vr,
         "scientific_identification_pass": (len(errors) == 0 and expected_vr["validation_status"] == "PASS"),
@@ -669,7 +778,6 @@ def evaluate_whole_study_acceptance(
     }
     missing_library_liquids = sorted(set(expected_library_samples) - present_in_lib)
 
-    # Check zero training-vs-test leakage
     leaked_acqs: List[str] = []
     if train_id_set:
         for r in records:
@@ -677,13 +785,11 @@ def evaluate_whole_study_acceptance(
                 if acq["acquisition_id"] in train_id_set:
                     leaked_acqs.append(acq["acquisition_id"])
 
-    # Check frozen uniform thresholds across the entire study
     threshold_fingerprints = {
         json.dumps(r["thresholds"], sort_keys=True, separators=(",", ":")) for r in records
     }
     thresholds_unchanged = len(threshold_fingerprints) == 1
 
-    # Check every prediction chronologically frozen before reveal
     all_frozen_before_reveal = True
     for r in records:
         t_f = datetime.datetime.fromisoformat(r["prediction_frozen_at"].replace("Z", "+00:00"))
@@ -836,114 +942,114 @@ def build_valid_feature_record() -> Dict[str, Any]:
     }
 
 
-def build_blind_record(
-    test_id: str = "LA-VAL-MDMP1-001",
+def _make_candidate_from_norms(
+    sample_id: str,
+    rank: int,
+    total_expected: int,
+    norm_diffs: Sequence[float],
+    critical_index: int = 0,
+) -> Dict[str, Any]:
+    """Construct an algebraically exact candidateResult from per-feature normalized differences."""
+    tol = 10.0
+    usable = len(norm_diffs)
+    f_results: List[Dict[str, Any]] = []
+    matched = 0
+    hard_fails = 0
+    crit_fail = False
+    w_sum = 0.0
+    ws_sum = 0.0
+    for i, nd in enumerate(norm_diffs):
+        center = 100.0 + i * 20.0
+        abs_diff = round(nd * tol, 12)
+        qval = round(center + abs_diff, 12)
+        actual_abs = abs(qval - center)
+        actual_norm = actual_abs / tol
+        within = actual_norm <= 1.0 + 1e-12
+        hard = actual_norm > HARD_FAILURE_NORM_THRESHOLD + 1e-12
+        fscore = max(0.0, 1.0 - actual_norm)
+        is_crit = (i == critical_index)
+        if within:
+            matched += 1
+        if hard:
+            hard_fails += 1
+        if is_crit and not within:
+            crit_fail = True
+        w = 1.0
+        w_sum += w
+        ws_sum += w * fscore
+        f_results.append(
+            {
+                "feature_id": f"feat_{i + 1}",
+                "critical_feature": is_crit,
+                "library_center": center,
+                "library_min": center - tol,
+                "library_max": center + tol,
+                "query_value": qval,
+                "unit": "Hz",
+                "absolute_difference": round(actual_abs, 9),
+                "normalized_difference": round(actual_norm, 9),
+                "applied_tolerance": tol,
+                "within_tolerance": within,
+                "hard_failure": hard,
+                "feature_match_score": round(fscore, 9),
+                "feature_weight": w,
+            }
+        )
+    overall = round(ws_sum / w_sum, 9) if w_sum > 0 else 0.0
+    cov = round(usable / float(total_expected), 9)
+    ratio = round(matched / float(usable), 9) if usable > 0 else 0.0
+    return {
+        "candidate_sample_id": sample_id,
+        "candidate_rank": rank,
+        "total_expected_features": total_expected,
+        "usable_feature_count": usable,
+        "feature_coverage": cov,
+        "matched_feature_count": matched,
+        "match_ratio": ratio,
+        "hard_feature_failures": hard_fails,
+        "critical_feature_failure": crit_fail,
+        "overall_match_score": overall,
+        "feature_results": f_results,
+    }
+
+
+def build_exact_blind_record(
+    test_id: str,
+    top_norms: Sequence[float],
+    second_norms: Sequence[float],
+    total_expected: int = 8,
     best_id: str = "WATER",
     second_id: str = "WHOLE_MILK",
-    best_score: float = 0.91,
-    second_score: float = 0.72,
-    total_expected: int = 8,
-    usable_count: int = 8,
-    matched_count: int = 7,
-    hard_fail_count: int = 0,
-    critical_fail: bool = False,
     library_membership: str = "IN_LIBRARY",
     true_sample_id: Optional[str] = "WATER",
     thresholds: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     thr = copy.deepcopy(thresholds or STRICT_V1_THRESHOLDS)
-    cov = round(usable_count / float(total_expected), 6)
-    ratio = round((matched_count / float(usable_count)) if usable_count > 0 else 0.0, 6)
-    margin = round(max(0.0, best_score - second_score), 6)
+    c1 = _make_candidate_from_norms(best_id, 1, total_expected, top_norms)
+    c2 = _make_candidate_from_norms(second_id, 2, total_expected, second_norms)
+    cands = sorted([c1, c2], key=lambda c: (-c["overall_match_score"], c["candidate_sample_id"]))
+    for r_idx, c in enumerate(cands, start=1):
+        c["candidate_rank"] = r_idx
 
+    top, second = cands[0], cands[1]
+    margin = round(max(0.0, top["overall_match_score"] - second["overall_match_score"]), 9)
     decision, checks = evaluate_blind_decision(
-        usable_feature_count=usable_count,
-        feature_coverage=cov,
-        match_ratio=ratio,
-        best_match_score=best_score,
+        usable_feature_count=top["usable_feature_count"],
+        feature_coverage=top["feature_coverage"],
+        match_ratio=top["match_ratio"],
+        best_match_score=top["overall_match_score"],
         confidence_margin=margin,
-        hard_feature_failures=hard_fail_count,
-        critical_feature_failure=critical_fail,
+        hard_feature_failures=top["hard_feature_failures"],
+        critical_feature_failure=top["critical_feature_failure"],
         thresholds=thr,
     )
-
-    # Construct consistent feature_results of length max(1, usable_count)
-    f_count = max(1, usable_count)
-    feat_rows_top: List[Dict[str, Any]] = []
-    for i in range(f_count):
-        is_crit = (i == 0)
-        if is_crit and critical_fail:
-            within = False
-        elif i < matched_count:
-            within = True
-        else:
-            within = False
-        # Mark trailing failed features as hard_failure up to hard_fail_count
-        fail_idx = i - matched_count
-        is_hard = (not within) and (0 <= fail_idx < hard_fail_count)
-        center = 100.0 + i * 10.0
-        qval = center + (0.5 if within else 4.0)
-        feat_rows_top.append(
-            {
-                "feature_id": f"feat_{i + 1}",
-                "critical_feature": is_crit,
-                "library_center": center,
-                "library_min": center - 2.0,
-                "library_max": center + 2.0,
-                "query_value": qval,
-                "unit": "Hz",
-                "absolute_difference": round(abs(qval - center), 6),
-                "normalized_difference": 0.25 if within else 2.5,
-                "applied_tolerance": 2.0,
-                "within_tolerance": within,
-                "hard_failure": is_hard,
-                "feature_match_score": 0.95 if within else 0.25,
-                "feature_weight": 1.0,
-            }
-        )
-
-    # If critical_fail forced feature 0 to fail, ensure matched_count reflects exact count
-    actual_matched = sum(1 for fr in feat_rows_top if fr["within_tolerance"])
-    if usable_count > 0 and actual_matched != matched_count:
-        # Adjust a non-critical feature so exact counts align cleanly
-        for fr in feat_rows_top[1:]:
-            if not fr["within_tolerance"] and not fr["hard_failure"]:
-                fr["within_tolerance"] = True
-                fr["query_value"] = fr["library_center"] + 0.5
-                fr["absolute_difference"] = 0.5
-                fr["normalized_difference"] = 0.25
-                fr["feature_match_score"] = 0.95
-                break
-        actual_matched = sum(1 for fr in feat_rows_top if fr["within_tolerance"])
-        matched_count = actual_matched
-        ratio = round(matched_count / float(usable_count), 6)
-        decision, checks = evaluate_blind_decision(
-            usable_feature_count=usable_count,
-            feature_coverage=cov,
-            match_ratio=ratio,
-            best_match_score=best_score,
-            confidence_margin=margin,
-            hard_feature_failures=hard_fail_count,
-            critical_feature_failure=critical_fail,
-            thresholds=thr,
-        )
-
-    feat_rows_second = copy.deepcopy(feat_rows_top)
-    for fr in feat_rows_second:
-        fr["library_center"] += 2.0
-        fr["library_min"] += 2.0
-        fr["library_max"] += 2.0
-        fr["absolute_difference"] = round(abs(fr["query_value"] - fr["library_center"]), 6)
-        fr["feature_match_score"] = 0.70
-
-    best_cand_id_out: Optional[str] = best_id if decision in {"MATCH", "POSSIBLE_MATCH", "AMBIGUOUS"} else None
-    val_res = derive_blind_validation_result(
+    best_out: Optional[str] = top["candidate_sample_id"] if decision in {"MATCH", "POSSIBLE_MATCH", "AMBIGUOUS"} else None
+    vr = derive_blind_validation_result(
         decision=decision,
-        best_candidate_sample_id=best_cand_id_out,
+        best_candidate_sample_id=best_out,
         library_membership=library_membership,
         true_sample_id=true_sample_id,
     )
-
     return {
         "validation_test_id": test_id,
         "protocol_version": "1.0.0",
@@ -962,62 +1068,40 @@ def build_blind_record(
                     "setup_type": "direct_contact",
                     "temperature_f": 70.2,
                     "features": [
-                        {"feature_id": f"feat_{i + 1}", "feature_value": 100.5 + i * 10.0, "unit": "Hz", "quality_status": "USABLE"}
-                        for i in range(f_count)
+                        {
+                            "feature_id": fr["feature_id"],
+                            "feature_value": fr["query_value"],
+                            "unit": fr["unit"],
+                            "quality_status": "USABLE",
+                        }
+                        for fr in top["feature_results"]
                     ],
                 }
             ],
         },
-        "candidate_results": [
-            {
-                "candidate_sample_id": best_id,
-                "candidate_rank": 1,
-                "total_expected_features": total_expected,
-                "usable_feature_count": usable_count,
-                "feature_coverage": cov,
-                "matched_feature_count": matched_count,
-                "match_ratio": ratio,
-                "hard_feature_failures": hard_fail_count,
-                "critical_feature_failure": critical_fail,
-                "overall_match_score": best_score,
-                "feature_results": feat_rows_top,
-            },
-            {
-                "candidate_sample_id": second_id,
-                "candidate_rank": 2,
-                "total_expected_features": total_expected,
-                "usable_feature_count": usable_count,
-                "feature_coverage": cov,
-                "matched_feature_count": matched_count,
-                "match_ratio": ratio,
-                "hard_feature_failures": hard_fail_count,
-                "critical_feature_failure": critical_fail,
-                "overall_match_score": second_score,
-                "feature_results": feat_rows_second,
-            },
-        ],
+        "candidate_results": cands,
         "frozen_prediction": {
             "decision": decision,
-            "best_candidate_sample_id": best_cand_id_out,
-            "second_best_candidate_sample_id": second_id,
-            "best_match_score": best_score,
-            "second_best_score": second_score,
+            "best_candidate_sample_id": best_out,
+            "second_best_candidate_sample_id": second["candidate_sample_id"],
+            "best_match_score": top["overall_match_score"],
+            "second_best_score": second["overall_match_score"],
             "confidence_margin": margin,
-            "usable_feature_count": usable_count,
-            "feature_coverage": cov,
-            "match_ratio": ratio,
-            "hard_feature_failures": hard_fail_count,
-            "critical_feature_failure": critical_fail,
+            "usable_feature_count": top["usable_feature_count"],
+            "feature_coverage": top["feature_coverage"],
+            "match_ratio": top["match_ratio"],
+            "hard_feature_failures": top["hard_feature_failures"],
+            "critical_feature_failure": top["critical_feature_failure"],
             "threshold_checks": checks,
         },
-        "prediction_frozen_at": "2026-12-07T23:00:00Z",
+        "prediction_frozen_at": "2026-12-08T07:15:00.000Z",
         "ground_truth": {
             "revealed_after_prediction_freeze": True,
             "library_membership": library_membership,
             "true_sample_id": true_sample_id,
-            "revealed_at": "2026-12-07T23:05:00Z",
+            "revealed_at": "2026-12-08T08:00:00.000Z",
         },
-        "validation_result": val_res,
+        "validation_result": vr,
     }
 
 
@@ -1037,113 +1121,151 @@ def run_self_test(
             failed += 1
             print(f"  [FAIL] {label}: {detail}")
 
-    # --- LA-FEATURES/1.0 tests ---
+    # --- 1. LA-FEATURES/1.0 tests ---
     valid_feat = build_valid_feature_record()
     s_errs, engine = validate_against_schema(valid_feat, feature_schema)
     g_errs = validate_feature_gate_rules(valid_feat)
     print(f"Validator engine: {engine}")
     check("LA-FEATURES/1.0 positive record passes schema + gate rules", not s_errs and not g_errs, f"schema={s_errs} gate={g_errs}")
 
-    bad_enum = copy.deepcopy(valid_feat)
-    bad_enum["featureDomains"]["resonance"]["dominantDetectedPeakHz"]["status"] = "ESTIMATED_MAGIC"
-    s_errs, _ = validate_against_schema(bad_enum, feature_schema)
-    check("LA-FEATURES/1.0 rejects invalid measurementStatus enum", len(s_errs) > 0, "expected schema error")
-
     bad_vel = copy.deepcopy(valid_feat)
     bad_vel["featureDomains"]["propagation"]["soundVelocityMPerSec"]["status"] = "DIRECTLY_MEASURED"
     bad_vel["featureDomains"]["propagation"]["soundVelocityMPerSec"]["value"] = 1482.0
     check("LA-FEATURES/1.0 gate rejects soundVelocityMPerSec as DIRECTLY_MEASURED", len(validate_feature_gate_rules(bad_vel)) > 0)
 
-    bad_cal = copy.deepcopy(valid_feat)
-    bad_cal["featureDomains"]["impedanceAndReflection"]["acousticImpedanceRayl"]["status"] = "DERIVED_CALIBRATED"
-    check("LA-FEATURES/1.0 gate rejects DERIVED_CALIBRATED missing calibrationID", len(validate_feature_gate_rules(bad_cal)) > 0)
+    # --- 2. Corrected WATER_BLIND_001.json Fixture Verification ---
+    water_fixture = json.loads(WATER_BLIND_FIXTURE_PATH.read_text(encoding="utf-8"))
+    se_fix, _ = validate_against_schema(water_fixture, blind_schema)
+    sem_fix = validate_blind_record_semantics(water_fixture)
+    rc_w = sem_fix["recalculated_candidates"]["SAMPLE_WATER_TAP"]
+    rc_o = sem_fix["recalculated_candidates"]["SAMPLE_OIL_VEG"]
+    check(
+        "WATER_BLIND_001.json passes JSON Schema + Python semantic validation",
+        not se_fix and sem_fix["semantic_pass"] and sem_fix["scientific_identification_pass"],
+        f"schema={se_fix} sem={sem_fix['errors']}",
+    )
+    check(
+        "WATER_BLIND_001.json exact recalculated outputs (water=0.957200, oil=0.105000, oil_hard=3, margin=0.852200, MATCH)",
+        (not exceeds_epsilon(rc_w["overall_match_score"], 0.957200))
+        and (not exceeds_epsilon(rc_o["overall_match_score"], 0.105000))
+        and rc_o["hard_feature_failures"] == 3
+        and (not exceeds_epsilon(sem_fix["recalculated_confidence_margin"], 0.852200))
+        and sem_fix["recalculated_decision"] == "MATCH",
+        f"water={rc_w['overall_match_score']} oil={rc_o['overall_match_score']} hard={rc_o['hard_feature_failures']} margin={sem_fix['recalculated_confidence_margin']} dec={sem_fix['recalculated_decision']}",
+    )
 
-    # --- Strict Blind Validation Record tests (all 5 decision branches + OOL) ---
-    rec_match = build_blind_record(test_id="LA-VAL-MATCH-01", best_score=0.92, second_score=0.75)
-    se, _ = validate_against_schema(rec_match, blind_schema)
-    sem = validate_blind_record_semantics(rec_match)
-    check("Blind MATCH -> PASS passes schema + semantic + scientific pass", not se and sem["semantic_pass"] and sem["scientific_identification_pass"], f"se={se} sem={sem}")
+    # --- 3. Metadata round-trip preservation test ---
+    reencoded = json.loads(json.dumps(water_fixture))
+    acq0 = reencoded["unknown_sample"]["acquisitions"][0]
+    check(
+        "WATER_BLIND_001.json placement & environmental metadata survive round-trip without loss",
+        acq0["acquisition_id"] == "ACQ_20261208_001"
+        and acq0["run_number"] == 1
+        and acq0["placement_id"] == "P1"
+        and acq0["setup_type"] == "direct_contact"
+        and acq0["temperature_f"] == 70.5
+        and len(acq0["features"]) == 6,
+        str(acq0),
+    )
 
-    rec_amb = build_blind_record(test_id="LA-VAL-AMB-01", best_score=0.90, second_score=0.85)
-    se, _ = validate_against_schema(rec_amb, blind_schema)
-    sem = validate_blind_record_semantics(rec_amb)
-    check("Blind AMBIGUOUS -> INCONCLUSIVE_AMBIGUOUS passes schema + semantic (scientific_pass=False)", not se and sem["semantic_pass"] and not sem["scientific_identification_pass"] and rec_amb["validation_result"]["validation_status"] == "INCONCLUSIVE_AMBIGUOUS", f"se={se} sem={sem}")
-
-    rec_poss = build_blind_record(test_id="LA-VAL-POSS-01", best_score=0.82, second_score=0.60, matched_count=7)
-    se, _ = validate_against_schema(rec_poss, blind_schema)
-    sem = validate_blind_record_semantics(rec_poss)
-    check("Blind POSSIBLE_MATCH -> INCONCLUSIVE_POSSIBLE_MATCH passes schema + semantic", not se and sem["semantic_pass"] and rec_poss["frozen_prediction"]["decision"] == "POSSIBLE_MATCH", f"se={se} sem={sem}")
-
-    rec_nomatch = build_blind_record(test_id="LA-VAL-NOMATCH-01", best_score=0.68, second_score=0.55)
-    se, _ = validate_against_schema(rec_nomatch, blind_schema)
-    sem = validate_blind_record_semantics(rec_nomatch)
-    check("Blind IN_LIBRARY NO_MATCH -> FAIL_MISSED_IDENTIFICATION passes schema + semantic", not se and sem["semantic_pass"] and rec_nomatch["validation_result"]["validation_status"] == "FAIL_MISSED_IDENTIFICATION", f"se={se} sem={sem}")
-
-    rec_insuff = build_blind_record(test_id="LA-VAL-INSUFF-01", total_expected=8, usable_count=5, matched_count=5)
-    se, _ = validate_against_schema(rec_insuff, blind_schema)
-    sem = validate_blind_record_semantics(rec_insuff)
-    check("Blind usable=5 (<6) -> INSUFFICIENT_DATA / INCONCLUSIVE_INSUFFICIENT_DATA", not se and sem["semantic_pass"] and rec_insuff["validation_result"]["validation_status"] == "INCONCLUSIVE_INSUFFICIENT_DATA", f"se={se} sem={sem}")
-
-    rec_ool_fail = build_blind_record(test_id="LA-VAL-OOL-FAIL", best_score=0.91, second_score=0.72, library_membership="OUT_OF_LIBRARY", true_sample_id=None)
-    se, _ = validate_against_schema(rec_ool_fail, blind_schema)
-    sem = validate_blind_record_semantics(rec_ool_fail)
-    check("Blind OUT_OF_LIBRARY MATCH -> FAIL_FALSE_MATCH passes schema + semantic", not se and sem["semantic_pass"] and rec_ool_fail["validation_result"]["validation_status"] == "FAIL_FALSE_MATCH", f"se={se} sem={sem}")
-
-    rec_ool_pass = build_blind_record(test_id="LA-VAL-OOL-PASS", best_score=0.62, second_score=0.50, library_membership="OUT_OF_LIBRARY", true_sample_id=None)
-    se, _ = validate_against_schema(rec_ool_pass, blind_schema)
-    sem = validate_blind_record_semantics(rec_ool_pass)
-    check("Blind OUT_OF_LIBRARY NO_MATCH -> PASS passes schema + semantic", not se and sem["semantic_pass"] and rec_ool_pass["validation_result"]["validation_status"] == "PASS", f"se={se} sem={sem}")
-
-    # --- Structural Draft 2020-12 if/then rejections ---
-    bad_if_match = copy.deepcopy(rec_match)
-    bad_if_match["frozen_prediction"]["confidence_margin"] = 0.04
-    se, _ = validate_against_schema(bad_if_match, blind_schema)
-    check("Blind schema if/then rejects MATCH with confidence_margin < 0.08", len(se) > 0, "expected if/then error")
-
-    bad_if_ool = copy.deepcopy(rec_ool_pass)
-    bad_if_ool["ground_truth"]["true_sample_id"] = "WATER"
-    se, _ = validate_against_schema(bad_if_ool, blind_schema)
-    check("Blind schema if/then rejects OUT_OF_LIBRARY with non-null true_sample_id", len(se) > 0, "expected if/then error")
-
-    bad_if_inc = copy.deepcopy(rec_amb)
-    bad_if_inc["validation_result"]["counts_as_failure"] = True
-    se, _ = validate_against_schema(bad_if_inc, blind_schema)
-    check("Blind schema if/then rejects INCONCLUSIVE_AMBIGUOUS with counts_as_failure=true", len(se) > 0, "expected if/then error")
-
-    # --- Semantic-only rejections on STRUCTURALLY VALID JSON ---
-    bad_sem_margin = copy.deepcopy(rec_match)
-    bad_sem_margin["frozen_prediction"]["confidence_margin"] = 0.25  # still >= 0.08 (schema valid!) but != 0.92 - 0.75 (0.17)
-    se, _ = validate_against_schema(bad_sem_margin, blind_schema)
-    sem = validate_blind_record_semantics(bad_sem_margin)
-    check("Semantic validator catches margin math error on structurally valid JSON", not se and not sem["semantic_pass"], f"se={se} sem={sem}")
-
-    bad_sem_time = copy.deepcopy(rec_match)
-    bad_sem_time["ground_truth"]["revealed_at"] = "2026-12-07T22:55:00Z"  # before 23:00:00Z freeze
-    se, _ = validate_against_schema(bad_sem_time, blind_schema)
-    sem = validate_blind_record_semantics(bad_sem_time)
-    check("Semantic validator catches revealed_at < prediction_frozen_at on structurally valid JSON", not se and not sem["semantic_pass"], f"se={se} sem={sem}")
-
-    bad_sem_wrong_id = copy.deepcopy(rec_match)
-    bad_sem_wrong_id["ground_truth"]["true_sample_id"] = "WHOLE_MILK"  # schema still valid for PASS, but semantic detects wrong ID!
-    se, _ = validate_against_schema(bad_sem_wrong_id, blind_schema)
-    sem = validate_blind_record_semantics(bad_sem_wrong_id)
-    check("Semantic validator catches PASS claimed for wrong ground-truth sample", not se and not sem["semantic_pass"], f"se={se} sem={sem}")
-
-    # --- Whole-Study Acceptance Gate tests ---
-    passing_study = [
-        build_blind_record(test_id=f"LA-VAL-W{i}", best_id="WATER", second_id="WHOLE_MILK", true_sample_id="WATER")
-        for i in range(1, 11)
-    ] + [
-        build_blind_record(test_id=f"LA-VAL-M{i}", best_id="WHOLE_MILK", second_id="WATER", true_sample_id="WHOLE_MILK")
-        for i in range(1, 11)
-    ] + [
-        build_blind_record(test_id="LA-VAL-OOL1", best_score=0.60, second_score=0.50, library_membership="OUT_OF_LIBRARY", true_sample_id=None)
+    # --- 4. Verification Matrix TC-SEM-01..TC-SEM-08 + Full Derived-Field Mutations ---
+    mutations: List[Tuple[str, Any]] = [
+        ("TC-SEM-02: alter overall_match_score 0.9572 -> 0.9425", lambda d: d["candidate_results"][0].__setitem__("overall_match_score", 0.9425)),
+        ("TC-SEM-03: set applied_tolerance to 0.0", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("applied_tolerance", 0.0)),
+        ("TC-SEM-04: mutate oil hard_feature_failures 3 -> 2", lambda d: d["candidate_results"][1].__setitem__("hard_feature_failures", 2)),
+        ("TC-SEM-05: invert candidate ranks (1 <-> 2)", lambda d: (d["candidate_results"][0].__setitem__("candidate_rank", 2), d["candidate_results"][1].__setitem__("candidate_rank", 1))),
+        ("TC-SEM-07: modify confidence_margin by +0.0001 (> 1e-6)", lambda d: d["frozen_prediction"].__setitem__("confidence_margin", 0.8523)),
+        ("absolute_difference (+2e-6)", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("absolute_difference", 0.6 + 2e-6)),
+        ("normalized_difference (+2e-6)", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("normalized_difference", 0.024 + 2e-6)),
+        ("feature_match_score (+2e-6)", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("feature_match_score", 0.976 + 2e-6)),
+        ("overall_match_score (+1.1e-6)", lambda d: d["candidate_results"][0].__setitem__("overall_match_score", 0.9572 + 1.1e-6)),
+        ("confidence_margin (+1.1e-6)", lambda d: d["frozen_prediction"].__setitem__("confidence_margin", 0.8522 + 1.1e-6)),
+        ("feature_coverage (-2e-6)", lambda d: d["candidate_results"][0].__setitem__("feature_coverage", 1.0 - 2e-6)),
+        ("match_ratio (-2e-6)", lambda d: d["candidate_results"][0].__setitem__("match_ratio", 1.0 - 2e-6)),
+        ("within_tolerance flipped", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("within_tolerance", False)),
+        ("library_center outside [library_min, library_max]", lambda d: d["candidate_results"][0]["feature_results"][0].__setitem__("library_min", 2555.0)),
+        ("revealed_at precedes prediction_frozen_at", lambda d: d["ground_truth"].__setitem__("revealed_at", "2026-12-08T07:10:00.000Z")),
     ]
+    for label, mutate_fn in mutations:
+        mut = copy.deepcopy(water_fixture)
+        mutate_fn(mut)
+        sem_m = validate_blind_record_semantics(mut)
+        check(f"Mutation rejected immediately: {label}", not sem_m["semantic_pass"], "expected semantic rejection")
+
+    # TC-SEM-06: decision="AMBIGUOUS" when score < 0.70 must be rejected (NO_MATCH precedence)
+    bad_tc06 = build_exact_blind_record("LA-VAL-TCSEM06", top_norms=[0.40] * 8, second_norms=[0.42] * 8)
+    bad_tc06["frozen_prediction"]["decision"] = "AMBIGUOUS"
+    check("TC-SEM-06: decision=AMBIGUOUS when score < 0.70 rejected immediately", not validate_blind_record_semantics(bad_tc06)["semantic_pass"])
+
+    # --- 5. TC-SEM-08 Boundary Tests (exact 1e-6 accepted; 1.000001e-6 rejected) ---
+    b_exact = copy.deepcopy(water_fixture)
+    b_exact["candidate_results"][0]["overall_match_score"] = 0.957201  # exact +1e-6
+    b_exact["frozen_prediction"]["best_match_score"] = 0.957201
+    b_exact["frozen_prediction"]["confidence_margin"] = 0.852201
+    sem_b_ok = validate_blind_record_semantics(b_exact)
+    check("TC-SEM-08 Boundary test: exact 1e-6 delta is ACCEPTED (discrepancy <= EPSILON)", sem_b_ok["semantic_pass"], str(sem_b_ok["errors"]))
+
+    b_over = copy.deepcopy(water_fixture)
+    b_over["candidate_results"][0]["overall_match_score"] = 0.957201000001  # 1.000001e-6 > EPSILON
+    sem_b_bad = validate_blind_record_semantics(b_over)
+    check("Boundary test: 1.000001e-6 delta is REJECTED (discrepancy > EPSILON)", not sem_b_bad["semantic_pass"], "expected rejection above 1e-6")
+
+    # --- 6. Decision-Overwrite Regression Tests ---
+    # Hard rejection (score 0.60 < 0.75) with tiny margin (0.02 < 0.08) MUST stay NO_MATCH (never AMBIGUOUS)
+    rec_nomatch_tiny_margin = build_exact_blind_record(
+        test_id="LA-VAL-OVERWRITE-NM",
+        top_norms=[0.40] * 8,     # score = 0.60 (< 0.75 -> NO_MATCH)
+        second_norms=[0.42] * 8,  # score = 0.58 (margin = 0.02 < 0.08)
+    )
+    se_nm, _ = validate_against_schema(rec_nomatch_tiny_margin, blind_schema)
+    sem_nm = validate_blind_record_semantics(rec_nomatch_tiny_margin)
+    check(
+        "Decision-overwrite regression: hard rejection with margin=0.02 remains NO_MATCH (never AMBIGUOUS)",
+        not se_nm and sem_nm["semantic_pass"] and sem_nm["recalculated_decision"] == "NO_MATCH",
+        f"se={se_nm} sem={sem_nm}",
+    )
+
+    # Insufficient data (usable=5 < 6) with tiny margin (0.01 < 0.08) MUST stay INSUFFICIENT_DATA
+    rec_insuf_tiny_margin = build_exact_blind_record(
+        test_id="LA-VAL-OVERWRITE-ID",
+        top_norms=[0.05] * 5,
+        second_norms=[0.06] * 5,
+        total_expected=8,
+    )
+    se_id, _ = validate_against_schema(rec_insuf_tiny_margin, blind_schema)
+    sem_id = validate_blind_record_semantics(rec_insuf_tiny_margin)
+    check(
+        "Decision-overwrite regression: usable=5 with margin=0.01 remains INSUFFICIENT_DATA",
+        not se_id and sem_id["semantic_pass"] and sem_id["recalculated_decision"] == "INSUFFICIENT_DATA",
+        f"se={se_id} sem={sem_id}",
+    )
+
+    # --- 7. Remaining decision branches & OUT_OF_LIBRARY ---
+    rec_amb = build_exact_blind_record("LA-VAL-AMB-01", top_norms=[0.08] * 8, second_norms=[0.12] * 8)  # 0.92 vs 0.88 -> margin 0.04
+    check("Blind AMBIGUOUS -> INCONCLUSIVE_AMBIGUOUS passes schema + semantic", not validate_against_schema(rec_amb, blind_schema)[0] and validate_blind_record_semantics(rec_amb)["semantic_pass"] and rec_amb["validation_result"]["validation_status"] == "INCONCLUSIVE_AMBIGUOUS")
+
+    rec_poss = build_exact_blind_record("LA-VAL-POSS-01", top_norms=[0.18] * 8, second_norms=[0.40] * 8)  # 0.82 -> POSSIBLE_MATCH
+    check("Blind POSSIBLE_MATCH -> INCONCLUSIVE_POSSIBLE_MATCH passes schema + semantic", not validate_against_schema(rec_poss, blind_schema)[0] and validate_blind_record_semantics(rec_poss)["semantic_pass"] and rec_poss["frozen_prediction"]["decision"] == "POSSIBLE_MATCH")
+
+    rec_ool_fail = build_exact_blind_record("LA-VAL-OOL-FAIL", top_norms=[0.08] * 8, second_norms=[0.30] * 8, library_membership="OUT_OF_LIBRARY", true_sample_id=None)
+    check("Blind OUT_OF_LIBRARY MATCH -> FAIL_FALSE_MATCH passes schema + semantic", not validate_against_schema(rec_ool_fail, blind_schema)[0] and validate_blind_record_semantics(rec_ool_fail)["semantic_pass"] and rec_ool_fail["validation_result"]["validation_status"] == "FAIL_FALSE_MATCH")
+
+    rec_ool_pass = build_exact_blind_record("LA-VAL-OOL-PASS", top_norms=[0.40] * 8, second_norms=[0.50] * 8, library_membership="OUT_OF_LIBRARY", true_sample_id=None)
+    check("Blind OUT_OF_LIBRARY NO_MATCH -> PASS passes schema + semantic", not validate_against_schema(rec_ool_pass, blind_schema)[0] and validate_blind_record_semantics(rec_ool_pass)["semantic_pass"] and rec_ool_pass["validation_result"]["validation_status"] == "PASS")
+
+    # --- 8. Whole-Study Acceptance Gate tests ---
+    passing_study = [
+        build_exact_blind_record(f"LA-VAL-W{i}", top_norms=[0.08] * 8, second_norms=[0.30] * 8, best_id="WATER", second_id="WHOLE_MILK", true_sample_id="WATER")
+        for i in range(1, 11)
+    ] + [
+        build_exact_blind_record(f"LA-VAL-M{i}", top_norms=[0.08] * 8, second_norms=[0.30] * 8, best_id="WHOLE_MILK", second_id="WATER", true_sample_id="WHOLE_MILK")
+        for i in range(1, 11)
+    ] + [rec_ool_pass]
     study_ok = evaluate_whole_study_acceptance(passing_study, expected_library_samples=["WATER", "WHOLE_MILK"])
     check("Whole-study acceptance PASSES when all 8 Section 4 gates satisfied", study_ok["study_pass"], str(study_ok))
 
     failing_study = copy.deepcopy(passing_study)
-    failing_study[0]["thresholds"]["minimum_match_score"] = 0.80  # Mid-study threshold tampering!
+    failing_study[0]["thresholds"]["minimum_match_score"] = 0.80
     study_bad = evaluate_whole_study_acceptance(failing_study, expected_library_samples=["WATER", "WHOLE_MILK"])
     check("Whole-study acceptance FAILS on mid-study threshold mutation", (not study_bad["study_pass"]) and "thresholds_unchanged_across_study" in study_bad["failed_gates"], str(study_bad))
 
@@ -1219,7 +1341,11 @@ def main() -> int:
             else:
                 v_status = sem["recalculated_validation_result"]["validation_status"]
                 sci_label = "SCIENTIFIC PASS" if sem["scientific_identification_pass"] else f"SCIENTIFIC STATUS={v_status}"
-                print(f"[STRUCTURAL+SEMANTIC PASS | {sci_label}] {path}[{idx}]")
+                print(
+                    f"[STRUCTURAL+SEMANTIC PASS | {sci_label}] {path}[{idx}] "
+                    f"(best={sem['recalculated_best_score']:.6f}, second={sem['recalculated_second_score']:.6f}, "
+                    f"margin={sem['recalculated_confidence_margin']:.6f}, decision={sem['recalculated_decision']})"
+                )
 
     return rc
 

@@ -551,24 +551,26 @@ public enum LABlindDecisionEngine {
             criticalFeatureCheckPass: critOK
         )
 
+        let insufficientDataCondition =
+            usableFeatureCount < thresholds.minimumUsableFeatures
+            || featureCoverage < thresholds.minimumFeatureCoverage - eps
+        let hardRejectionCondition =
+            bestMatchScore < thresholds.minimumPossibleMatchScore - eps
+            || matchRatio < noMatchRatioFloor - eps
+        let strictMatchConditionsPass =
+            bestMatchScore >= thresholds.minimumMatchScore - eps
+            && matchRatio >= thresholds.minimumMatchRatio - eps
+            && hardFeatureFailures <= thresholds.maximumHardFeatureFailures
+            && critOK
+
         let decision: LABlindDecision
-        if usableFeatureCount < thresholds.minimumUsableFeatures
-            || featureCoverage < thresholds.minimumFeatureCoverage - eps {
+        if insufficientDataCondition {
             decision = .insufficientData
-        } else if bestMatchScore < thresholds.minimumPossibleMatchScore - eps
-            || matchRatio < noMatchRatioFloor - eps {
+        } else if hardRejectionCondition {
             decision = .noMatch
-        } else if bestMatchScore >= thresholds.minimumMatchScore - eps
-            && matchRatio >= thresholds.minimumMatchRatio - eps
-            && hardFeatureFailures <= thresholds.maximumHardFeatureFailures
-            && critOK
-            && confidenceMargin < thresholds.minimumConfidenceMargin - eps {
+        } else if strictMatchConditionsPass && confidenceMargin < thresholds.minimumConfidenceMargin - eps {
             decision = .ambiguous
-        } else if bestMatchScore >= thresholds.minimumMatchScore - eps
-            && matchRatio >= thresholds.minimumMatchRatio - eps
-            && hardFeatureFailures <= thresholds.maximumHardFeatureFailures
-            && critOK
-            && confidenceMargin >= thresholds.minimumConfidenceMargin - eps {
+        } else if strictMatchConditionsPass && confidenceMargin >= thresholds.minimumConfidenceMargin - eps {
             decision = .match
         } else {
             decision = .possibleMatch
@@ -647,18 +649,44 @@ public enum LABlindDecisionEngine {
     }
 }
 
-// MARK: - Independent Semantic Validator (Post-Schema Recalculation)
+// MARK: - Independent Semantic Validator (Post-Schema 1e-6 Recalculation)
 
 public struct LABlindSemanticValidationReport: Equatable, Sendable {
     public let semanticPass: Bool
     public let scientificIdentificationPass: Bool
+    public let recalculatedCandidateScores: [String: Double]
+    public let recalculatedHardFailures: [String: Int]
+    public let recalculatedBestScore: Double
+    public let recalculatedSecondScore: Double
+    public let recalculatedConfidenceMargin: Double
     public let recalculatedDecision: LABlindDecision
     public let recalculatedValidationResult: LABlindValidationResult
     public let errors: [String]
 }
 
 public enum LABlindSemanticValidator {
-    public static let floatTolerance: Double = 1e-5
+    public static let epsilon: Double = 0.000001
+    public static let hardFailureNormalizedThreshold: Double = 2.0
+
+    /// Reject immediately when discrepancy > EPSILON (1e-6).
+    /// Rounds discrepancy to 12 decimal places before comparison so exact decimal 1e-6
+    /// boundaries behave identically in Swift and Python without IEEE-754 ~2.8e-17 ULP drift.
+    public static func exceedsEpsilon(_ stored: Double, _ recalculated: Double) -> Bool {
+        let discrepancy = (abs(stored - recalculated) * 1e12).rounded() / 1e12
+        return discrepancy > epsilon
+    }
+
+    private struct RecalculatedCandidate {
+        let candidateSampleID: String
+        let storedRank: Int
+        let usableFeatureCount: Int
+        let featureCoverage: Double
+        let matchedFeatureCount: Int
+        let matchRatio: Double
+        let hardFeatureFailures: Int
+        let criticalFeatureFailure: Bool
+        let overallMatchScore: Double
+    }
 
     public static func validate(_ record: LABlindValidationRecord) -> LABlindSemanticValidationReport {
         var errors: [String] = []
@@ -679,103 +707,212 @@ public enum LABlindSemanticValidator {
             return LABlindSemanticValidationReport(
                 semanticPass: false,
                 scientificIdentificationPass: false,
+                recalculatedCandidateScores: [:],
+                recalculatedHardFailures: [:],
+                recalculatedBestScore: 0,
+                recalculatedSecondScore: 0,
+                recalculatedConfidenceMargin: 0,
                 recalculatedDecision: .insufficientData,
                 recalculatedValidationResult: fallbackVR,
                 errors: errors + ["candidate_results cannot be empty."]
             )
         }
 
-        // 1. Candidate-level arithmetic & ranking verification
-        var seenRanks = Set<Int>()
+        // Collect USABLE feature IDs from unknown_sample.acquisitions
+        var usableAcqFeatureIDs = Set<String>()
+        for acq in record.unknownSample.acquisitions {
+            for mf in acq.features where mf.qualityStatus == .usable {
+                usableAcqFeatureIDs.insert(mf.featureID)
+            }
+        }
+
+        // 1. Independently recalculate every feature & candidate metric (never trust stored values)
         var seenIDs = Set<String>()
+        var recalculatedCandidates: [RecalculatedCandidate] = []
+
         for (idx, cand) in record.candidateResults.enumerated() {
             if !seenIDs.insert(cand.candidateSampleID).inserted {
                 errors.append("Duplicate candidate_sample_id '\(cand.candidateSampleID)'.")
             }
-            seenRanks.insert(cand.candidateRank)
 
-            if cand.usableFeatureCount > cand.totalExpectedFeatures {
-                errors.append("candidate[\(idx)] usable_feature_count exceeds total_expected_features.")
-            }
-            if cand.matchedFeatureCount > cand.usableFeatureCount {
-                errors.append("candidate[\(idx)] matched_feature_count exceeds usable_feature_count.")
-            }
-
-            let expectedCov = Double(cand.usableFeatureCount) / Double(max(1, cand.totalExpectedFeatures))
-            if abs(cand.featureCoverage - expectedCov) > floatTolerance {
-                errors.append("candidate[\(idx)] feature_coverage mismatch.")
-            }
-
-            let expectedRatio = cand.usableFeatureCount > 0
-                ? Double(cand.matchedFeatureCount) / Double(cand.usableFeatureCount)
-                : 0.0
-            if abs(cand.matchRatio - expectedRatio) > floatTolerance {
-                errors.append("candidate[\(idx)] match_ratio mismatch.")
-            }
-
-            let recalcMatched = cand.featureResults.filter { $0.withinTolerance }.count
-            let recalcHardFail = cand.featureResults.filter { $0.hardFailure }.count
-            let recalcCritFail = cand.featureResults.contains { $0.criticalFeature && !$0.withinTolerance }
+            let recalcUsable = cand.featureResults.count
+            var recalcMatched = 0
+            var recalcHardFail = 0
+            var recalcCritFail = false
+            var weightedScoreSum = 0.0
+            var weightSum = 0.0
+            var seenFeatureIDs = Set<String>()
 
             for (fIdx, fr) in cand.featureResults.enumerated() {
-                let expAbs = abs(fr.queryValue - fr.libraryCenter)
-                if abs(fr.absoluteDifference - expAbs) > 1e-4 {
-                    errors.append("candidate[\(idx)].feature[\(fIdx)] absolute_difference mismatch.")
+                if !seenFeatureIDs.insert(fr.featureID).inserted {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] duplicate feature_id '\(fr.featureID)'.")
                 }
-                if fr.hardFailure && fr.withinTolerance {
-                    errors.append("candidate[\(idx)].feature[\(fIdx)] hard_failure cannot be within_tolerance.")
+                if !usableAcqFeatureIDs.isEmpty && !usableAcqFeatureIDs.contains(fr.featureID) {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] (\(fr.featureID)) not USABLE in unknown_sample.acquisitions.")
                 }
+                guard fr.queryValue.isFinite,
+                      fr.libraryMin.isFinite,
+                      fr.libraryCenter.isFinite,
+                      fr.libraryMax.isFinite,
+                      fr.appliedTolerance.isFinite,
+                      fr.featureWeight.isFinite else {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] contains non-finite number.")
+                    continue
+                }
+                if fr.libraryMin > fr.libraryCenter || fr.libraryCenter > fr.libraryMax {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] violates library_min <= library_center <= library_max.")
+                }
+                guard fr.appliedTolerance > 0 else {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] applied_tolerance <= 0.")
+                    continue
+                }
+                guard fr.featureWeight > 0 else {
+                    errors.append("candidate[\(idx)].feature[\(fIdx)] feature_weight <= 0.")
+                    continue
+                }
+
+                let recalcAbs = abs(fr.queryValue - fr.libraryCenter)
+                if exceedsEpsilon(fr.absoluteDifference, recalcAbs) {
+                    errors.append("candidate[\(idx)].\(fr.featureID) absolute_difference mismatch (> 1e-6).")
+                }
+
+                let recalcNorm = recalcAbs / fr.appliedTolerance
+                if exceedsEpsilon(fr.normalizedDifference, recalcNorm) {
+                    errors.append("candidate[\(idx)].\(fr.featureID) normalized_difference mismatch (> 1e-6).")
+                }
+
+                let recalcWithin = recalcAbs <= fr.appliedTolerance + 1e-12
+                if fr.withinTolerance != recalcWithin {
+                    errors.append("candidate[\(idx)].\(fr.featureID) within_tolerance mismatch.")
+                }
+
+                let recalcHard = recalcNorm > hardFailureNormalizedThreshold + 1e-12
+                if fr.hardFailure != recalcHard {
+                    errors.append("candidate[\(idx)].\(fr.featureID) hard_failure mismatch.")
+                }
+
+                let recalcFScore = max(0.0, 1.0 - recalcNorm)
+                if exceedsEpsilon(fr.featureMatchScore, recalcFScore) {
+                    errors.append("candidate[\(idx)].\(fr.featureID) feature_match_score mismatch (> 1e-6).")
+                }
+
+                if recalcWithin { recalcMatched += 1 }
+                if recalcHard { recalcHardFail += 1 }
+                if fr.criticalFeature && !recalcWithin { recalcCritFail = true }
+
+                weightedScoreSum += fr.featureWeight * recalcFScore
+                weightSum += fr.featureWeight
             }
 
-            if cand.featureResults.count == cand.usableFeatureCount && recalcMatched != cand.matchedFeatureCount {
-                errors.append("candidate[\(idx)] matched_feature_count does not match feature_results.")
+            if cand.usableFeatureCount != recalcUsable {
+                errors.append("candidate[\(idx)] usable_feature_count mismatch.")
             }
-            if recalcHardFail != cand.hardFeatureFailures {
-                errors.append("candidate[\(idx)] hard_feature_failures does not match feature_results.")
+            if recalcUsable > cand.totalExpectedFeatures {
+                errors.append("candidate[\(idx)] usable_feature_count exceeds total_expected_features.")
             }
-            if recalcCritFail != cand.criticalFeatureFailure {
-                errors.append("candidate[\(idx)] critical_feature_failure does not match feature_results.")
+
+            let recalcCov = Double(recalcUsable) / Double(max(1, cand.totalExpectedFeatures))
+            if exceedsEpsilon(cand.featureCoverage, recalcCov) {
+                errors.append("candidate[\(idx)] feature_coverage mismatch (> 1e-6).")
+            }
+
+            if cand.matchedFeatureCount != recalcMatched {
+                errors.append("candidate[\(idx)] matched_feature_count mismatch.")
+            }
+
+            let recalcRatio = recalcUsable > 0 ? Double(recalcMatched) / Double(recalcUsable) : 0.0
+            if exceedsEpsilon(cand.matchRatio, recalcRatio) {
+                errors.append("candidate[\(idx)] match_ratio mismatch (> 1e-6).")
+            }
+
+            if cand.hardFeatureFailures != recalcHardFail {
+                errors.append("candidate[\(idx)] hard_feature_failures mismatch.")
+            }
+            if cand.criticalFeatureFailure != recalcCritFail {
+                errors.append("candidate[\(idx)] critical_feature_failure mismatch.")
+            }
+
+            let recalcOverall = weightSum > 0.0 ? (weightedScoreSum / weightSum) : 0.0
+            if exceedsEpsilon(cand.overallMatchScore, recalcOverall) {
+                errors.append("candidate[\(idx)] overall_match_score mismatch (> 1e-6).")
+            }
+
+            recalculatedCandidates.append(
+                RecalculatedCandidate(
+                    candidateSampleID: cand.candidateSampleID,
+                    storedRank: cand.candidateRank,
+                    usableFeatureCount: recalcUsable,
+                    featureCoverage: recalcCov,
+                    matchedFeatureCount: recalcMatched,
+                    matchRatio: recalcRatio,
+                    hardFeatureFailures: recalcHardFail,
+                    criticalFeatureFailure: recalcCritFail,
+                    overallMatchScore: recalcOverall
+                )
+            )
+        }
+
+        // 2. Recalculate candidate ranking with deterministic tie-breakers
+        let sorted = recalculatedCandidates.sorted {
+            if abs($0.overallMatchScore - $1.overallMatchScore) > epsilon {
+                return $0.overallMatchScore > $1.overallMatchScore
+            }
+            if abs($0.matchRatio - $1.matchRatio) > epsilon {
+                return $0.matchRatio > $1.matchRatio
+            }
+            if $0.hardFeatureFailures != $1.hardFeatureFailures {
+                return $0.hardFeatureFailures < $1.hardFeatureFailures
+            }
+            return $0.candidateSampleID < $1.candidateSampleID
+        }
+        for (i, rc) in sorted.enumerated() {
+            let expectedRank = i + 1
+            if rc.storedRank != expectedRank {
+                errors.append("\(rc.candidateSampleID) candidate_rank=\(rc.storedRank) != expected \(expectedRank).")
             }
         }
 
-        let expectedRanks = Set(1...record.candidateResults.count)
-        if seenRanks != expectedRanks {
-            errors.append("candidate_rank values must be contiguous 1...\(record.candidateResults.count).")
-        }
-
-        // 2. Verify frozen_prediction against sorted rank-1 & rank-2 candidates
-        let sorted = record.candidateResults.sorted { $0.candidateRank < $1.candidateRank }
         let top = sorted[0]
         let runnerUp = sorted.count > 1 ? sorted[1] : nil
+        let recalcBestScore = top.overallMatchScore
+        let recalcSecondScore = runnerUp?.overallMatchScore ?? 0.0
+        let recalcMargin = max(0.0, recalcBestScore - recalcSecondScore)
         let fp = record.frozenPrediction
 
-        for i in 0..<(sorted.count - 1) {
-            if sorted[i].overallMatchScore + 1e-9 < sorted[i + 1].overallMatchScore {
-                errors.append("candidate_rank ordering inconsistent with overall_match_score.")
-            }
+        if exceedsEpsilon(fp.bestMatchScore, recalcBestScore) {
+            errors.append("frozen_prediction.best_match_score mismatch (> 1e-6).")
+        }
+        if exceedsEpsilon(fp.secondBestScore, recalcSecondScore) {
+            errors.append("frozen_prediction.second_best_score mismatch (> 1e-6).")
+        }
+        if exceedsEpsilon(fp.confidenceMargin, recalcMargin) {
+            errors.append("frozen_prediction.confidence_margin mismatch (> 1e-6).")
+        }
+        if fp.usableFeatureCount != top.usableFeatureCount {
+            errors.append("frozen_prediction.usable_feature_count mismatch.")
+        }
+        if exceedsEpsilon(fp.featureCoverage, top.featureCoverage) {
+            errors.append("frozen_prediction.feature_coverage mismatch (> 1e-6).")
+        }
+        if exceedsEpsilon(fp.matchRatio, top.matchRatio) {
+            errors.append("frozen_prediction.match_ratio mismatch (> 1e-6).")
+        }
+        if fp.hardFeatureFailures != top.hardFeatureFailures {
+            errors.append("frozen_prediction.hard_feature_failures mismatch.")
+        }
+        if fp.criticalFeatureFailure != top.criticalFeatureFailure {
+            errors.append("frozen_prediction.critical_feature_failure mismatch.")
         }
 
-        if abs(fp.bestMatchScore - top.overallMatchScore) > floatTolerance {
-            errors.append("frozen_prediction.best_match_score does not match rank-1 candidate.")
-        }
-        let expSecond = runnerUp?.overallMatchScore ?? 0.0
-        if abs(fp.secondBestScore - expSecond) > floatTolerance {
-            errors.append("frozen_prediction.second_best_score does not match rank-2 candidate.")
-        }
-        let expMargin = max(0.0, fp.bestMatchScore - fp.secondBestScore)
-        if abs(fp.confidenceMargin - expMargin) > floatTolerance {
-            errors.append("frozen_prediction.confidence_margin != best_match_score - second_best_score.")
-        }
-
-        // 3. Independently recalculate decision & threshold_checks
+        // 3. Independently recalculate decision & threshold_checks via mutually exclusive chain
         let (recalcDecision, recalcChecks) = LABlindDecisionEngine.evaluate(
-            usableFeatureCount: fp.usableFeatureCount,
-            featureCoverage: fp.featureCoverage,
-            matchRatio: fp.matchRatio,
-            bestMatchScore: fp.bestMatchScore,
-            confidenceMargin: expMargin,
-            hardFeatureFailures: fp.hardFeatureFailures,
-            criticalFeatureFailure: fp.criticalFeatureFailure,
+            usableFeatureCount: top.usableFeatureCount,
+            featureCoverage: top.featureCoverage,
+            matchRatio: top.matchRatio,
+            bestMatchScore: recalcBestScore,
+            confidenceMargin: recalcMargin,
+            hardFeatureFailures: top.hardFeatureFailures,
+            criticalFeatureFailure: top.criticalFeatureFailure,
             thresholds: record.thresholds
         )
         if fp.decision != recalcDecision {
@@ -812,10 +949,17 @@ public enum LABlindSemanticValidator {
             errors.append("validation_result does not match recalculated blind outcome.")
         }
 
+        let scoresByID = Dictionary(uniqueKeysWithValues: sorted.map { ($0.candidateSampleID, $0.overallMatchScore) })
+        let hardByID = Dictionary(uniqueKeysWithValues: sorted.map { ($0.candidateSampleID, $0.hardFeatureFailures) })
         let semPass = errors.isEmpty
         return LABlindSemanticValidationReport(
             semanticPass: semPass,
             scientificIdentificationPass: semPass && expectedVR.validationStatus == .pass,
+            recalculatedCandidateScores: scoresByID,
+            recalculatedHardFailures: hardByID,
+            recalculatedBestScore: recalcBestScore,
+            recalculatedSecondScore: recalcSecondScore,
+            recalculatedConfidenceMargin: recalcMargin,
             recalculatedDecision: recalcDecision,
             recalculatedValidationResult: expectedVR,
             errors: errors
