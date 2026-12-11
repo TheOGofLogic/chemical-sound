@@ -1435,6 +1435,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
     public let deltaEmptyBaseline: DifferentialBaselineVector?
     public let deltaWaterBaseline: DifferentialBaselineVector?
     public let fusionAttribution: MultiModalAttribution?
+    public let temperatureInsignia: TemperatureInsigniaAssessment?
 
     public init(
         id: UUID = UUID(),
@@ -1475,7 +1476,8 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         modeAScreeningState: ModeAScreeningState? = nil,
         deltaEmptyBaseline: DifferentialBaselineVector? = nil,
         deltaWaterBaseline: DifferentialBaselineVector? = nil,
-        fusionAttribution: MultiModalAttribution? = nil
+        fusionAttribution: MultiModalAttribution? = nil,
+        temperatureInsignia: TemperatureInsigniaAssessment? = nil
     ) {
         self.id = id
         self.scannedAt = scannedAt
@@ -1521,6 +1523,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.deltaEmptyBaseline = deltaEmptyBaseline
         self.deltaWaterBaseline = deltaWaterBaseline
         self.fusionAttribution = fusionAttribution
+        self.temperatureInsignia = temperatureInsignia
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1532,7 +1535,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         case topCandidateName, topCandidateDistance, runnerUpTitle, runnerUpSimilarityPercent
         case secondCandidateDistance, winningMargin, allCandidateDistances, thumbnailJPEGData
         case isConditioningCycle, conditioningTag, modeAScreeningState
-        case deltaEmptyBaseline, deltaWaterBaseline, fusionAttribution
+        case deltaEmptyBaseline, deltaWaterBaseline, fusionAttribution, temperatureInsignia
     }
 
     public init(from decoder: Decoder) throws {
@@ -1581,6 +1584,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.deltaEmptyBaseline = try c.decodeIfPresent(DifferentialBaselineVector.self, forKey: .deltaEmptyBaseline)
         self.deltaWaterBaseline = try c.decodeIfPresent(DifferentialBaselineVector.self, forKey: .deltaWaterBaseline)
         self.fusionAttribution = try c.decodeIfPresent(MultiModalAttribution.self, forKey: .fusionAttribution)
+        self.temperatureInsignia = try c.decodeIfPresent(TemperatureInsigniaAssessment.self, forKey: .temperatureInsignia)
     }
 }
 

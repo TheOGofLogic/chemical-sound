@@ -375,22 +375,31 @@ public enum SignatureCompiler {
         )
     }
 
-    /// Computes mask-aware diagonal standardized distance over mutually valid feature dimensions.
+    /// Computes mask-aware diagonal standardized distance over mutually valid feature dimensions,
+    /// optionally applying validated thermal mean shifts when `temperatureAssessment?.allowsClassification == true`.
     public static func distance(
         vector: AcousticFeatureVector,
-        to signature: AcousticSignature
+        to signature: AcousticSignature,
+        temperatureAssessment: TemperatureInsigniaAssessment? = nil
     ) -> (distance: Double, comparedDimensions: Int) {
         let vals = vector.orderedOptionalValues()
         let stats = signature.statistics
+        let names = AcousticFeatureVector.featureNames
         let dim = min(vals.count, stats.mean.count)
+        let deltas = (temperatureAssessment?.state == .compensated)
+            ? (temperatureAssessment?.appliedCorrectionsByFeature ?? [:])
+            : [:]
         var weightedSumSq = 0.0
         var totalWeight = 0.0
         var used = 0
 
         for j in 0..<dim {
             guard let x = vals[j], x.isFinite,
-                  let mu = stats.mean[j], mu.isFinite else {
+                  var mu = stats.mean[j], mu.isFinite else {
                 continue
+            }
+            if j < names.count, let delta = deltas[names[j]], delta.isFinite {
+                mu += delta
             }
             let rawSD = (j < stats.standardDeviation.count ? stats.standardDeviation[j] : nil) ?? 0.0
             let floor = j < stats.varianceFloors.count ? stats.varianceFloors[j] : 1.0
@@ -406,6 +415,32 @@ public enum SignatureCompiler {
             return (.infinity, 0)
         }
         return (sqrt(weightedSumSq / totalWeight), used)
+    }
+
+    public static func assessTemperature(
+        for signature: AcousticSignature,
+        context: AcquisitionContext
+    ) -> TemperatureInsigniaAssessment {
+        let input = ThermalEvidenceInput(
+            primaryTemperatureC: context.temperatureC,
+            secondaryTemperatureC: context.secondaryTemperatureC,
+            anchorStable: context.temperatureAnchorStable,
+            hasConflictingEvidence: context.thermalEvidenceConflicting
+        )
+        if let thermalModel = signature.thermalModel {
+            return TemperatureInsigniaEvaluator.assess(evidence: input, model: thermalModel)
+        }
+        if signature.requiresTemperatureValidation {
+            return TemperatureInsigniaEvaluator.assess(evidence: input, model: nil)
+        }
+        return TemperatureInsigniaEvaluator.assessPassiveBounds(
+            temperatureC: context.temperatureC,
+            secondaryTemperatureC: context.secondaryTemperatureC,
+            anchorStable: context.temperatureAnchorStable,
+            hasConflictingEvidence: context.thermalEvidenceConflicting,
+            minTempC: signature.temperatureRangeMinC,
+            maxTempC: signature.temperatureRangeMaxC
+        )
     }
 
     public static func isWithinOperatingDomain(
@@ -424,6 +459,17 @@ public enum SignatureCompiler {
             if !lowerSupported.contains(vessel.lowercased()) {
                 return false
             }
+        }
+        if !context.temperatureAnchorStable || context.thermalEvidenceConflicting {
+            return false
+        }
+        let tempAssessment = assessTemperature(for: signature, context: context)
+        if signature.requiresTemperatureValidation || signature.thermalModel != nil {
+            if tempAssessment.failsClosed {
+                return false
+            }
+        } else if tempAssessment.state == .outOfRange || tempAssessment.state == .unresolved {
+            return false
         }
         return true
     }
@@ -726,18 +772,30 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
             SignatureCompiler.isWithinOperatingDomain(signature: $0, context: context)
         }
         guard !compatible.isEmpty else {
+            let fallbackAssessment = activeSignatures.first.map {
+                SignatureCompiler.assessTemperature(for: $0, context: context)
+            }
+            let tempReasons = (fallbackAssessment?.failsClosed == true)
+                ? (fallbackAssessment?.reasonCodes ?? [])
+                : []
             return CompilerResult(
                 status: .outOfOperatingDomain,
-                reasonCodes: ["NO_COMPATIBLE_SIGNATURE_FOR_TEST_CONDITIONS"]
+                reasonCodes: ["NO_COMPATIBLE_SIGNATURE_FOR_TEST_CONDITIONS"] + tempReasons,
+                temperatureInsignia: fallbackAssessment
             )
         }
 
-        let ranked: [CandidateMatch] = compatible.map { sig in
-            let (dist, dims) = SignatureCompiler.distance(vector: features, to: sig)
+        let rankedEntries: [(match: CandidateMatch, insignia: TemperatureInsigniaAssessment)] = compatible.map { sig in
+            let tempInsignia = SignatureCompiler.assessTemperature(for: sig, context: context)
+            let (dist, dims) = SignatureCompiler.distance(
+                vector: features,
+                to: sig,
+                temperatureAssessment: tempInsignia
+            )
             let sim = dist.isFinite ? exp(-0.5 * dist) : 0.0
             let passed = dist.isFinite && dist <= policy.acceptanceDistanceThreshold
             let domains = AFVDomainPartition.evaluateDomains(vector: features, signature: sig)
-            return CandidateMatch(
+            let match = CandidateMatch(
                 signatureID: sig.id,
                 chemicalRecordID: sig.chemicalRecordID,
                 displayLabel: sig.displayLabel,
@@ -747,14 +805,19 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
                 comparedDimensionCount: dims,
                 domainBreakdown: domains
             )
-        }.sorted { $0.distance < $1.distance }
+            return (match, tempInsignia)
+        }.sorted { $0.match.distance < $1.match.distance }
+
+        let ranked = rankedEntries.map(\.match)
+        let primaryInsignia = rankedEntries.first?.insignia
 
         let accepted = ranked.filter(\.passedAcceptanceGate)
         guard let best = accepted.first else {
             return CompilerResult(
                 status: .unknown,
                 candidates: ranked,
-                reasonCodes: ["NO_SIGNATURE_PASSED_ACCEPTANCE_GATE"]
+                reasonCodes: ["NO_SIGNATURE_PASSED_ACCEPTANCE_GATE"],
+                temperatureInsignia: primaryInsignia
             )
         }
 
@@ -767,7 +830,8 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
                 return CompilerResult(
                     status: .ambiguous,
                     candidates: ranked,
-                    reasonCodes: ["MULTIPLE_PLAUSIBLE_SIGNATURES"]
+                    reasonCodes: ["MULTIPLE_PLAUSIBLE_SIGNATURES"],
+                    temperatureInsignia: primaryInsignia
                 )
             }
         }
@@ -776,16 +840,19 @@ public final class AcousticChemicalCompiler: @unchecked Sendable {
             return CompilerResult(
                 status: .unknown,
                 candidates: ranked,
-                reasonCodes: ["MATCHED_SIGNATURE_HAS_NO_CHEMICAL_RECORD"]
+                reasonCodes: ["MATCHED_SIGNATURE_HAS_NO_CHEMICAL_RECORD"],
+                temperatureInsignia: primaryInsignia
             )
         }
 
+        let winningInsignia = rankedEntries.first(where: { $0.match.signatureID == best.signatureID })?.insignia ?? primaryInsignia
         return CompilerResult(
             status: .recognized,
             acceptedChemicalRecordID: best.chemicalRecordID,
             acceptedSignatureID: best.signatureID,
             candidates: ranked,
-            reasonCodes: ["VALIDATED_ACOUSTIC_ASSOCIATION_ACCEPTED"]
+            reasonCodes: ["VALIDATED_ACOUSTIC_ASSOCIATION_ACCEPTED"] + (winningInsignia?.reasonCodes ?? []),
+            temperatureInsignia: winningInsignia
         )
     }
 }

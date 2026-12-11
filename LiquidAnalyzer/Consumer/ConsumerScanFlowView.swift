@@ -966,6 +966,23 @@ public struct ConsumerScanFlowView: View {
                                 }
                             )
 
+                            if let tempInsignia = item.temperatureInsignia {
+                                HStack(spacing: 8) {
+                                    Text("Temperature State")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(Color(red: 0.14, green: 0.20, blue: 0.32))
+                                    Spacer()
+                                    TemperatureInsigniaBadgeView(assessment: tempInsignia)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.white)
+                                )
+                                .padding(.horizontal, 16)
+                            }
+
                             AcousticResponseDashboardView(
                                 result: response,
                                 comparison: baselineComparison

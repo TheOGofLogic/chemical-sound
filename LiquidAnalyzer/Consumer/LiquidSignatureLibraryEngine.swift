@@ -316,13 +316,17 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
         self.trainingBatchCount = trainingBatchCount
     }
 
-    public func mahalanobisDistance(features: [String: Double]) -> Double? {
+    public func mahalanobisDistance(
+        features: [String: Double],
+        adjustedMeanVector: [Double]? = nil
+    ) -> Double? {
         let d = featureNames.count
-        guard d > 0, meanVector.count == d, invCovMatrix.count == d else { return nil }
+        let targetMean = adjustedMeanVector ?? meanVector
+        guard d > 0, targetMean.count == d, invCovMatrix.count == d else { return nil }
         var diff = [Double](repeating: 0.0, count: d)
         for i in 0..<d {
             guard let v = features[featureNames[i]], v.isFinite else { return nil }
-            diff[i] = v - meanVector[i]
+            diff[i] = v - targetMean[i]
         }
         var quad = 0.0
         for i in 0..<d {
@@ -355,6 +359,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
     public let verifiedSampleRefs: [LSLVerifiedSampleRef]
     public let distributionModel: LSLClassDistributionModel?
     public let quantitativeEstimator: LSLQuantitativeEstimator?
+    public let thermalCompensationModel: ThermalCompensationModel?
 
     private enum CodingKeys: String, CodingKey {
         case entryID = "entry_id"
@@ -372,6 +377,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         case verifiedSampleRefs = "verified_sample_refs"
         case distributionModel = "distribution_model"
         case quantitativeEstimator = "quantitative_estimator"
+        case thermalCompensationModel = "thermal_compensation_model"
     }
 
     public init(
@@ -389,7 +395,8 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         validationStatus: LSLValidationStatus = .unmeasuredCatalogOnly,
         verifiedSampleRefs: [LSLVerifiedSampleRef] = [],
         distributionModel: LSLClassDistributionModel? = nil,
-        quantitativeEstimator: LSLQuantitativeEstimator? = nil
+        quantitativeEstimator: LSLQuantitativeEstimator? = nil,
+        thermalCompensationModel: ThermalCompensationModel? = nil
     ) {
         self.entryID = entryID
         self.displayName = displayName
@@ -406,6 +413,27 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.verifiedSampleRefs = verifiedSampleRefs
         self.distributionModel = distributionModel
         self.quantitativeEstimator = quantitativeEstimator
+        self.thermalCompensationModel = thermalCompensationModel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.entryID = try c.decode(String.self, forKey: .entryID)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.familyID = try c.decode(String.self, forKey: .familyID)
+        self.entryKind = try c.decodeIfPresent(String.self, forKey: .entryKind) ?? "PURE_SUBSTANCE"
+        self.knownReferenceDescription = try c.decode(LSLKnownReferenceDescription.self, forKey: .knownReferenceDescription)
+        self.concentrationRange = try c.decodeIfPresent(String.self, forKey: .concentrationRange) ?? "Reference standard"
+        self.knownVariantsAndMixtures = try c.decodeIfPresent([String].self, forKey: .knownVariantsAndMixtures) ?? []
+        self.knownInterferents = try c.decodeIfPresent([String].self, forKey: .knownInterferents) ?? []
+        self.temperatureCRange = try c.decodeIfPresent([Double].self, forKey: .temperatureCRange) ?? [18.0, 28.0]
+        self.acquisitionConfigID = try c.decodeIfPresent(String.self, forKey: .acquisitionConfigID)
+        self.algorithmVersion = try c.decodeIfPresent(String.self, forKey: .algorithmVersion) ?? "LSL-EVAL-1.0.0"
+        self.validationStatus = try c.decodeIfPresent(LSLValidationStatus.self, forKey: .validationStatus) ?? .unmeasuredCatalogOnly
+        self.verifiedSampleRefs = try c.decodeIfPresent([LSLVerifiedSampleRef].self, forKey: .verifiedSampleRefs) ?? []
+        self.distributionModel = try c.decodeIfPresent(LSLClassDistributionModel.self, forKey: .distributionModel)
+        self.quantitativeEstimator = try c.decodeIfPresent(LSLQuantitativeEstimator.self, forKey: .quantitativeEstimator)
+        self.thermalCompensationModel = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalCompensationModel)
     }
 
     public func isDeployable(forConfigID configID: String) -> Bool {
@@ -424,6 +452,8 @@ public struct LSLLiquidSignatureLibrary: Codable, Equatable, Sendable {
     public let acquisitionConfig: LSLAcquisitionConfig
     public let entries: [LSLLibraryEntry]
     public let bundleSHA256: String?
+    public let thermalCalibration: ThermalCompensationModel?
+    public let enforceTemperatureInsignia: Bool
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -433,6 +463,8 @@ public struct LSLLiquidSignatureLibrary: Codable, Equatable, Sendable {
         case acquisitionConfig = "acquisition_config"
         case entries
         case bundleSHA256 = "bundle_sha256"
+        case thermalCalibration = "thermal_calibration"
+        case enforceTemperatureInsignia = "enforce_temperature_insignia"
     }
 
     public init(
@@ -442,7 +474,9 @@ public struct LSLLiquidSignatureLibrary: Codable, Equatable, Sendable {
         algorithmVersion: String = "LSL-EVAL-1.0.0",
         acquisitionConfig: LSLAcquisitionConfig,
         entries: [LSLLibraryEntry],
-        bundleSHA256: String? = nil
+        bundleSHA256: String? = nil,
+        thermalCalibration: ThermalCompensationModel? = nil,
+        enforceTemperatureInsignia: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.libraryID = libraryID
@@ -451,6 +485,21 @@ public struct LSLLiquidSignatureLibrary: Codable, Equatable, Sendable {
         self.acquisitionConfig = acquisitionConfig
         self.entries = entries
         self.bundleSHA256 = bundleSHA256
+        self.thermalCalibration = thermalCalibration
+        self.enforceTemperatureInsignia = enforceTemperatureInsignia
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decodeIfPresent(String.self, forKey: .schemaVersion) ?? "LSL-1.0.0"
+        self.libraryID = try c.decode(String.self, forKey: .libraryID)
+        self.libraryVersion = try c.decode(String.self, forKey: .libraryVersion)
+        self.algorithmVersion = try c.decodeIfPresent(String.self, forKey: .algorithmVersion) ?? "LSL-EVAL-1.0.0"
+        self.acquisitionConfig = try c.decode(LSLAcquisitionConfig.self, forKey: .acquisitionConfig)
+        self.entries = try c.decode([LSLLibraryEntry].self, forKey: .entries)
+        self.bundleSHA256 = try c.decodeIfPresent(String.self, forKey: .bundleSHA256)
+        self.thermalCalibration = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalCalibration)
+        self.enforceTemperatureInsignia = try c.decodeIfPresent(Bool.self, forKey: .enforceTemperatureInsignia) ?? false
     }
 
     public var activeDeployableEntries: [LSLLibraryEntry] {
@@ -481,7 +530,7 @@ public struct LSLIdentityResult: Codable, Equatable, Sendable {
 }
 
 /// Complete Stage 2 result preserving Stage 1 features and strictly separating:
-/// 1) identityResult, 2) knownReferenceDescription, 3) measuredCompositionEstimate.
+/// 1) identityResult, 2) knownReferenceDescription, 3) measuredCompositionEstimate, plus 5-state `temperatureInsignia`.
 public struct LSLAnalysisResult: Codable, Equatable, Sendable {
     public let scanID: String
     public let measuredFeatures: [String: Double]
@@ -489,6 +538,42 @@ public struct LSLAnalysisResult: Codable, Equatable, Sendable {
     public let knownReferenceDescription: LSLKnownReferenceDescription?
     public let measuredCompositionEstimate: LSLMeasuredCompositionEstimate?
     public let diagnosticRankedCandidates: [LSLCandidateDistance]
+    public let temperatureInsignia: TemperatureInsigniaAssessment?
+
+    public init(
+        scanID: String,
+        measuredFeatures: [String: Double],
+        identityResult: LSLIdentityResult,
+        knownReferenceDescription: LSLKnownReferenceDescription?,
+        measuredCompositionEstimate: LSLMeasuredCompositionEstimate?,
+        diagnosticRankedCandidates: [LSLCandidateDistance],
+        temperatureInsignia: TemperatureInsigniaAssessment? = nil
+    ) {
+        self.scanID = scanID
+        self.measuredFeatures = measuredFeatures
+        self.identityResult = identityResult
+        self.knownReferenceDescription = knownReferenceDescription
+        self.measuredCompositionEstimate = measuredCompositionEstimate
+        self.diagnosticRankedCandidates = diagnosticRankedCandidates
+        self.temperatureInsignia = temperatureInsignia
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case scanID, measuredFeatures, identityResult
+        case knownReferenceDescription, measuredCompositionEstimate, diagnosticRankedCandidates
+        case temperatureInsignia
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.scanID = try c.decode(String.self, forKey: .scanID)
+        self.measuredFeatures = try c.decode([String: Double].self, forKey: .measuredFeatures)
+        self.identityResult = try c.decode(LSLIdentityResult.self, forKey: .identityResult)
+        self.knownReferenceDescription = try c.decodeIfPresent(LSLKnownReferenceDescription.self, forKey: .knownReferenceDescription)
+        self.measuredCompositionEstimate = try c.decodeIfPresent(LSLMeasuredCompositionEstimate.self, forKey: .measuredCompositionEstimate)
+        self.diagnosticRankedCandidates = try c.decode([LSLCandidateDistance].self, forKey: .diagnosticRankedCandidates)
+        self.temperatureInsignia = try c.decodeIfPresent(TemperatureInsigniaAssessment.self, forKey: .temperatureInsignia)
+    }
 }
 
 /// Stage 2 Open-Set 4-State Evaluator (`MATCH` | `AMBIGUOUS` | `UNKNOWN` | `INVALID`).
@@ -500,15 +585,60 @@ public enum LSLSignatureLibraryEvaluator {
         qcPassed: Bool,
         qcFailureReasons: [String] = [],
         temperatureC: Double? = nil,
-        library: LSLLiquidSignatureLibrary
+        library: LSLLiquidSignatureLibrary,
+        secondaryTemperatureC: Double? = nil,
+        temperatureAnchorStable: Bool = true,
+        thermalEvidenceConflicting: Bool = false
     ) -> LSLAnalysisResult {
+        let thermalEvidence = ThermalEvidenceInput(
+            primaryTemperatureC: temperatureC,
+            secondaryTemperatureC: secondaryTemperatureC,
+            anchorStable: temperatureAnchorStable,
+            hasConflictingEvidence: thermalEvidenceConflicting
+        )
+        let deployable = library.activeDeployableEntries
+        let thermalGatingActive = library.enforceTemperatureInsignia
+            || library.thermalCalibration != nil
+            || deployable.contains(where: { $0.thermalCompensationModel != nil })
+            || !temperatureAnchorStable
+            || thermalEvidenceConflicting
+
+        let passiveInsignia = TemperatureInsigniaEvaluator.assessPassiveBounds(
+            temperatureC: temperatureC,
+            secondaryTemperatureC: secondaryTemperatureC,
+            anchorStable: temperatureAnchorStable,
+            hasConflictingEvidence: thermalEvidenceConflicting,
+            minTempC: library.acquisitionConfig.temperatureCMin,
+            maxTempC: library.acquisitionConfig.temperatureCMax
+        )
+
         var invalidReasons: [String] = []
         if !qcPassed {
             invalidReasons.append(contentsOf: qcFailureReasons.isEmpty ? ["SIGNAL_QC_FAILED"] : qcFailureReasons)
         }
-        invalidReasons.append(contentsOf: library.acquisitionConfig.checkCompatibility(against: scanConfig, scanTemperatureC: temperatureC))
+        let hasCalibratedThermalModels = library.thermalCalibration != nil
+            || deployable.contains(where: { $0.thermalCompensationModel != nil })
+        let compatReasons = library.acquisitionConfig.checkCompatibility(
+            against: scanConfig,
+            scanTemperatureC: hasCalibratedThermalModels ? nil : temperatureC
+        )
+        invalidReasons.append(contentsOf: compatReasons)
+
+        if !temperatureAnchorStable || thermalEvidenceConflicting {
+            let reason = !temperatureAnchorStable ? "TEMPERATURE_ANCHOR_UNSTABLE" : "TEMPERATURE_EVIDENCE_CONFLICT"
+            if !invalidReasons.contains(reason) {
+                invalidReasons.append(reason)
+            }
+        }
 
         if !invalidReasons.isEmpty {
+            let errInsignia: TemperatureInsigniaAssessment = {
+                if let libCal = library.thermalCalibration
+                    ?? deployable.first(where: { $0.thermalCompensationModel != nil })?.thermalCompensationModel {
+                    return TemperatureInsigniaEvaluator.assess(evidence: thermalEvidence, model: libCal)
+                }
+                return passiveInsignia
+            }()
             return LSLAnalysisResult(
                 scanID: scanID,
                 measuredFeatures: features,
@@ -526,12 +656,37 @@ public enum LSLSignatureLibraryEvaluator {
                 ),
                 knownReferenceDescription: nil,
                 measuredCompositionEstimate: nil,
-                diagnosticRankedCandidates: []
+                diagnosticRankedCandidates: [],
+                temperatureInsignia: errInsignia
             )
         }
 
-        let deployable = library.activeDeployableEntries
         guard !deployable.isEmpty else {
+            let emptyInsignia = library.thermalCalibration.map {
+                TemperatureInsigniaEvaluator.assess(evidence: thermalEvidence, model: $0)
+            } ?? passiveInsignia
+            if library.enforceTemperatureInsignia && emptyInsignia.failsClosed {
+                return LSLAnalysisResult(
+                    scanID: scanID,
+                    measuredFeatures: features,
+                    identityResult: LSLIdentityResult(
+                        status: .invalid,
+                        matchedEntryID: nil,
+                        matchedDisplayName: nil,
+                        plausibleCandidates: [],
+                        winningDistance: nil,
+                        winningMargin: nil,
+                        reasonCodes: emptyInsignia.reasonCodes,
+                        libraryID: library.libraryID,
+                        libraryVersion: library.libraryVersion,
+                        acquisitionConfigID: library.acquisitionConfig.configID
+                    ),
+                    knownReferenceDescription: nil,
+                    measuredCompositionEstimate: nil,
+                    diagnosticRankedCandidates: [],
+                    temperatureInsignia: emptyInsignia
+                )
+            }
             return LSLAnalysisResult(
                 scanID: scanID,
                 measuredFeatures: features,
@@ -549,14 +704,38 @@ public enum LSLSignatureLibraryEvaluator {
                 ),
                 knownReferenceDescription: nil,
                 measuredCompositionEstimate: nil,
-                diagnosticRankedCandidates: []
+                diagnosticRankedCandidates: [],
+                temperatureInsignia: emptyInsignia
             )
         }
 
-        var scored: [(entry: LSLLibraryEntry, cand: LSLCandidateDistance)] = []
+        var scored: [(entry: LSLLibraryEntry, cand: LSLCandidateDistance, insignia: TemperatureInsigniaAssessment)] = []
+        var failClosedAssessments: [TemperatureInsigniaAssessment] = []
+
         for entry in deployable {
-            guard let model = entry.distributionModel,
-                  let dist = model.mahalanobisDistance(features: features) else {
+            guard let model = entry.distributionModel else { continue }
+
+            let activeThermalModel = entry.thermalCompensationModel ?? library.thermalCalibration
+            let entryRequiresTempGate = library.enforceTemperatureInsignia || activeThermalModel != nil
+
+            let assessment: TemperatureInsigniaAssessment
+            let adjustedMeans: [Double]?
+            if entryRequiresTempGate {
+                assessment = TemperatureInsigniaEvaluator.assess(evidence: thermalEvidence, model: activeThermalModel)
+                if assessment.failsClosed {
+                    failClosedAssessments.append(assessment)
+                    continue
+                }
+                adjustedMeans = assessment.compensatedMeanVector(
+                    featureNames: model.featureNames,
+                    baseMeanVector: model.meanVector
+                )
+            } else {
+                assessment = passiveInsignia
+                adjustedMeans = model.meanVector
+            }
+
+            guard let dist = model.mahalanobisDistance(features: features, adjustedMeanVector: adjustedMeans) else {
                 continue
             }
             scored.append((
@@ -567,8 +746,33 @@ public enum LSLSignatureLibraryEvaluator {
                     distance: dist,
                     matchThreshold: model.matchThreshold,
                     ambiguousThreshold: model.ambiguousThreshold
-                )
+                ),
+                assessment
             ))
+        }
+
+        if scored.isEmpty && thermalGatingActive && !failClosedAssessments.isEmpty {
+            let blocking = failClosedAssessments[0]
+            return LSLAnalysisResult(
+                scanID: scanID,
+                measuredFeatures: features,
+                identityResult: LSLIdentityResult(
+                    status: .invalid,
+                    matchedEntryID: nil,
+                    matchedDisplayName: nil,
+                    plausibleCandidates: [],
+                    winningDistance: nil,
+                    winningMargin: nil,
+                    reasonCodes: blocking.reasonCodes,
+                    libraryID: library.libraryID,
+                    libraryVersion: library.libraryVersion,
+                    acquisitionConfigID: library.acquisitionConfig.configID
+                ),
+                knownReferenceDescription: nil,
+                measuredCompositionEstimate: nil,
+                diagnosticRankedCandidates: [],
+                temperatureInsignia: blocking
+            )
         }
 
         guard !scored.isEmpty else {
@@ -589,7 +793,8 @@ public enum LSLSignatureLibraryEvaluator {
                 ),
                 knownReferenceDescription: nil,
                 measuredCompositionEstimate: nil,
-                diagnosticRankedCandidates: []
+                diagnosticRankedCandidates: [],
+                temperatureInsignia: failClosedAssessments.first ?? passiveInsignia
             )
         }
 
@@ -625,7 +830,8 @@ public enum LSLSignatureLibraryEvaluator {
                 ),
                 knownReferenceDescription: nil,
                 measuredCompositionEstimate: nil,
-                diagnosticRankedCandidates: rankedDiag
+                diagnosticRankedCandidates: rankedDiag,
+                temperatureInsignia: best.insignia
             )
         }
 
@@ -648,14 +854,15 @@ public enum LSLSignatureLibraryEvaluator {
                     plausibleCandidates: [best.cand],
                     winningDistance: best.cand.distance,
                     winningMargin: margin,
-                    reasonCodes: ["WITHIN_VALIDATED_CLASS_BOUNDARY_AND_MARGIN"],
+                    reasonCodes: ["WITHIN_VALIDATED_CLASS_BOUNDARY_AND_MARGIN"] + best.insignia.reasonCodes,
                     libraryID: library.libraryID,
                     libraryVersion: library.libraryVersion,
                     acquisitionConfigID: library.acquisitionConfig.configID
                 ),
                 knownReferenceDescription: best.entry.knownReferenceDescription,
                 measuredCompositionEstimate: measuredEst,
-                diagnosticRankedCandidates: rankedDiag
+                diagnosticRankedCandidates: rankedDiag,
+                temperatureInsignia: best.insignia
             )
         }
 
@@ -688,7 +895,8 @@ public enum LSLSignatureLibraryEvaluator {
             ),
             knownReferenceDescription: nil,
             measuredCompositionEstimate: nil,
-            diagnosticRankedCandidates: rankedDiag
+            diagnosticRankedCandidates: rankedDiag,
+            temperatureInsignia: best.insignia
         )
     }
 

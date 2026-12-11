@@ -1,0 +1,372 @@
+{
+  "thresholds": {
+    "threshold_set_id": "LA_PROVISIONAL_TH_V1",
+    "threshold_version": "1.0.0-provisional",
+    "frozen_at_iso": "2026-12-11T00:00:00Z",
+    "is_provisional": true,
+    "minimum_snr_db": 15.0,
+    "maximum_clipping_fraction": 0.001,
+    "minimum_attempted_readings": 10,
+    "minimum_quality_valid_readings": 8,
+    "minimum_post_outlier_readings": 5,
+    "maximum_outlier_fraction": 0.2,
+    "maximum_geometry_deviation_mm": 5.0,
+    "minimum_identification_score": 0.85,
+    "minimum_candidate_score": 0.65,
+    "minimum_winner_separation": 0.15,
+    "borderline_winner_separation": 0.08,
+    "minimum_attenuation_spectrum_similarity": 0.8,
+    "minimum_waveform_similarity": 0.85,
+    "maximum_normalized_tof_error_sd": 2.0,
+    "minimum_thermal_similarity": 0.75,
+    "minimum_independent_modalities_required": 3,
+    "guard_consistent_min_similarity": 0.9,
+    "guard_inconclusive_min_similarity": 0.75,
+    "configuration_hash_sha256": "38493adc1c4e9dac1943e349937f671d893a143390777f3455cf03686f012220"
+  },
+  "library": {
+    "library_id": "CROSS_LANG_LIB",
+    "library_version": "1.0.0",
+    "profiles": [
+      {
+        "profile_id": "WATER_SYNTH",
+        "version": "1.0.0",
+        "liquid_label": "Water (Synthetic)",
+        "geometry_condition": "FIXED_JIG_V1",
+        "coupling_mode": "DIRECT_CONTACT",
+        "feature_distributions": {
+          "resonance_frequency_hz": {
+            "mean": 40100.0,
+            "standard_deviation": 500.0,
+            "weight": 0.15,
+            "critical": false,
+            "minimum_similarity": 0.5,
+            "required": false
+          },
+          "peak_frequency_hz": {
+            "mean": 40000.0,
+            "standard_deviation": 500.0,
+            "weight": 0.1,
+            "critical": false,
+            "minimum_similarity": 0.5,
+            "required": false
+          },
+          "normalized_amplitude": {
+            "mean": 1.0,
+            "standard_deviation": 0.1,
+            "weight": 0.1,
+            "critical": false,
+            "minimum_similarity": 0.5,
+            "required": false
+          },
+          "insertion_loss_db": {
+            "mean": 0.4,
+            "standard_deviation": 0.1,
+            "weight": 0.1,
+            "critical": false,
+            "minimum_similarity": 0.5,
+            "required": false
+          },
+          "time_of_flight_seconds": {
+            "mean": 0.00059,
+            "standard_deviation": 3e-06,
+            "weight": 0.15,
+            "critical": true,
+            "minimum_similarity": 0.5,
+            "required": false
+          },
+          "waveform_shape_score": {
+            "mean": 0.95,
+            "standard_deviation": 0.05,
+            "weight": 0.15,
+            "critical": true,
+            "minimum_similarity": 0.85,
+            "required": false
+          },
+          "thermal_time_constant_seconds": {
+            "mean": 1.0,
+            "standard_deviation": 0.1,
+            "weight": 0.1,
+            "critical": false,
+            "minimum_similarity": 0.5,
+            "required": false
+          }
+        },
+        "attenuation_spectrum": {
+          "frequencies_hz": [
+            1000.0,
+            2000.0,
+            3000.0
+          ],
+          "means": [
+            0.2,
+            0.4,
+            0.6
+          ],
+          "standard_deviations": [
+            0.08,
+            0.08,
+            0.08
+          ],
+          "weight": 0.15,
+          "critical": true,
+          "minimum_similarity": 0.8,
+          "frequency_tolerance_hz": 25.0,
+          "allow_partial_missing_bins": false,
+          "min_aligned_bin_fraction": 0.8
+        },
+        "thermal_model": {
+          "is_calibrated": true,
+          "calibration_id": null,
+          "calibration_anchor_id": null,
+          "anchor_stable": true,
+          "reference_temperature_c": 20.0,
+          "validated_min_temp_c": 15.0,
+          "validated_max_temp_c": 30.0,
+          "max_conflict_delta_c": 2.5,
+          "compensation_deadband_c": 0.25,
+          "calibration_sample_count": 20,
+          "feature_curves": {
+            "time_of_flight_seconds": {
+              "linear_coeff_per_c": -1e-06,
+              "quadratic_coeff_per_c2": 0.0,
+              "provenance_label": "CALIBRATED_EMPIRICAL"
+            }
+          }
+        },
+        "requires_temperature_validation": true,
+        "trained_from_partition": "DEVELOPMENT",
+        "training_reading_count": 20,
+        "outlier_reading_ids": [],
+        "profile_hash_sha256": "892c8cfabd9b1a04c4dada443f6cd85854ba695378e4813e6018d5ac53ca74f2"
+      }
+    ],
+    "library_hash_sha256": "40a62696acd3d21b5cebf3e1fd87b1f5ff5aa249d1e099c043d2412fbd02dc46"
+  },
+  "reading": {
+    "reading_id": "CROSS_LANG_WATER_01",
+    "timestamp_iso": "2026-12-11T12:00:00Z",
+    "dataset_partition": "BLIND_VALIDATION",
+    "temperature_c": 20.0,
+    "secondary_temperature_c": null,
+    "temperature_anchor_stable": true,
+    "thermal_evidence_conflicting": false,
+    "resonance_frequency_hz": 40100.0,
+    "peak_frequency_hz": 40000.0,
+    "transmitted_amplitude": 1.0,
+    "received_amplitude": 1.0,
+    "normalized_amplitude": 1.0,
+    "reference_frequency_hz": 2000.0,
+    "insertion_loss_db": 0.4,
+    "attenuation_spectrum": [
+      {
+        "frequency_hz": 1000.0,
+        "transmitted_amplitude": 1.0,
+        "received_amplitude": 0.9,
+        "insertion_loss_db": 0.2,
+        "attenuation_db_per_meter": null,
+        "snr_db": 24.0,
+        "quality_outcome": "PASS"
+      },
+      {
+        "frequency_hz": 2000.0,
+        "transmitted_amplitude": 1.0,
+        "received_amplitude": 0.85,
+        "insertion_loss_db": 0.4,
+        "attenuation_db_per_meter": null,
+        "snr_db": 24.0,
+        "quality_outcome": "PASS"
+      },
+      {
+        "frequency_hz": 3000.0,
+        "transmitted_amplitude": 1.0,
+        "received_amplitude": 0.8,
+        "insertion_loss_db": 0.6,
+        "attenuation_db_per_meter": null,
+        "snr_db": 24.0,
+        "quality_outcome": "PASS"
+      }
+    ],
+    "time_of_flight_seconds": 0.00059,
+    "waveform_shape_score": 0.95,
+    "spectral_shape": [
+      0.2,
+      0.4,
+      0.6
+    ],
+    "thermal_response": {
+      "thermal_rise_c": 0.4,
+      "heating_slope_c_per_second": 0.02,
+      "cooling_slope_c_per_second": -0.015,
+      "thermal_time_constant_seconds": 1.0
+    },
+    "acoustic_path_length_meters": 0.3,
+    "geometry_condition": "FIXED_JIG_V1",
+    "coupling_mode": "DIRECT_CONTACT",
+    "geometry_deviation_mm": null,
+    "snr_db": 24.0,
+    "clipping_fraction": 0.0,
+    "quality_status": "VALID",
+    "quality_flags": [],
+    "outlier_flag": false,
+    "outlier_reason": null,
+    "raw_waveform_sha256": "abc123"
+  },
+  "expected_decision": {
+    "reading_snapshot": {
+      "reading_id": "CROSS_LANG_WATER_01",
+      "timestamp_iso": "2026-12-11T12:00:00Z",
+      "dataset_partition": "BLIND_VALIDATION",
+      "temperature_c": 20.0,
+      "secondary_temperature_c": null,
+      "temperature_anchor_stable": true,
+      "thermal_evidence_conflicting": false,
+      "resonance_frequency_hz": 40100.0,
+      "peak_frequency_hz": 40000.0,
+      "transmitted_amplitude": 1.0,
+      "received_amplitude": 1.0,
+      "normalized_amplitude": 1.0,
+      "reference_frequency_hz": 2000.0,
+      "insertion_loss_db": 0.4,
+      "attenuation_spectrum": [
+        {
+          "frequency_hz": 1000.0,
+          "transmitted_amplitude": 1.0,
+          "received_amplitude": 0.9,
+          "insertion_loss_db": 0.2,
+          "attenuation_db_per_meter": null,
+          "snr_db": 24.0,
+          "quality_outcome": "PASS"
+        },
+        {
+          "frequency_hz": 2000.0,
+          "transmitted_amplitude": 1.0,
+          "received_amplitude": 0.85,
+          "insertion_loss_db": 0.4,
+          "attenuation_db_per_meter": null,
+          "snr_db": 24.0,
+          "quality_outcome": "PASS"
+        },
+        {
+          "frequency_hz": 3000.0,
+          "transmitted_amplitude": 1.0,
+          "received_amplitude": 0.8,
+          "insertion_loss_db": 0.6,
+          "attenuation_db_per_meter": null,
+          "snr_db": 24.0,
+          "quality_outcome": "PASS"
+        }
+      ],
+      "time_of_flight_seconds": 0.00059,
+      "waveform_shape_score": 0.95,
+      "spectral_shape": [
+        0.2,
+        0.4,
+        0.6
+      ],
+      "thermal_response": {
+        "thermal_rise_c": 0.4,
+        "heating_slope_c_per_second": 0.02,
+        "cooling_slope_c_per_second": -0.015,
+        "thermal_time_constant_seconds": 1.0
+      },
+      "acoustic_path_length_meters": 0.3,
+      "geometry_condition": "FIXED_JIG_V1",
+      "coupling_mode": "DIRECT_CONTACT",
+      "geometry_deviation_mm": null,
+      "snr_db": 24.0,
+      "clipping_fraction": 0.0,
+      "quality_status": "VALID",
+      "quality_flags": [],
+      "outlier_flag": false,
+      "outlier_reason": null,
+      "raw_waveform_sha256": "abc123"
+    },
+    "mode_used": "quickScan1",
+    "confirmation_tier": "SINGLE_SCAN_SCREENED",
+    "disposition": "IDENTIFIED",
+    "identified_profile_id": "WATER_SYNTH",
+    "identified_label": "Water (Synthetic)",
+    "top_candidate_score": 1.0,
+    "second_candidate_score": null,
+    "score_separation": null,
+    "candidate_scores": [
+      {
+        "profile_id": "WATER_SYNTH",
+        "liquid_label": "Water (Synthetic)",
+        "total_score": 1.0,
+        "feature_scores": {
+          "insertion_loss_db": 1.0,
+          "normalized_amplitude": 1.0,
+          "peak_frequency_hz": 1.0,
+          "resonance_frequency_hz": 1.0,
+          "thermal_time_constant_seconds": 1.0,
+          "time_of_flight_seconds": 1.0,
+          "waveform_shape_score": 1.0,
+          "attenuation_spectrum": 1.0
+        },
+        "attenuation_spectrum_score": 1.0,
+        "temperature_insignia_state": "VALID",
+        "critical_failures": [],
+        "missing_features": []
+      }
+    ],
+    "applied_thresholds": {
+      "threshold_set_id": "LA_PROVISIONAL_TH_V1",
+      "threshold_version": "1.0.0-provisional",
+      "frozen_at_iso": "2026-12-11T00:00:00Z",
+      "is_provisional": true,
+      "minimum_snr_db": 15.0,
+      "maximum_clipping_fraction": 0.001,
+      "minimum_attempted_readings": 10,
+      "minimum_quality_valid_readings": 8,
+      "minimum_post_outlier_readings": 5,
+      "maximum_outlier_fraction": 0.2,
+      "maximum_geometry_deviation_mm": 5.0,
+      "minimum_identification_score": 0.85,
+      "minimum_candidate_score": 0.65,
+      "minimum_winner_separation": 0.15,
+      "borderline_winner_separation": 0.08,
+      "minimum_attenuation_spectrum_similarity": 0.8,
+      "minimum_waveform_similarity": 0.85,
+      "maximum_normalized_tof_error_sd": 2.0,
+      "minimum_thermal_similarity": 0.75,
+      "minimum_independent_modalities_required": 3,
+      "guard_consistent_min_similarity": 0.9,
+      "guard_inconclusive_min_similarity": 0.75,
+      "configuration_hash_sha256": "38493adc1c4e9dac1943e349937f671d893a143390777f3455cf03686f012220"
+    },
+    "cutoff_evaluation": {
+      "quality_outcome": "PASS",
+      "temperature_outcome": "PASS",
+      "identification_score_outcome": "PASS",
+      "winner_separation_outcome": "PASS",
+      "critical_features_outcome": "PASS",
+      "reason_codes": [
+        "IDENTIFIED_ALL_GATES_PASSED"
+      ]
+    },
+    "temperature_insignia": {
+      "state": "VALID",
+      "badge_text": "VALID",
+      "allows_classification": true,
+      "fails_closed": false,
+      "measured_temperature_c": 20.0,
+      "reference_temperature_c": 20.0,
+      "validated_range_c": [
+        15.0,
+        30.0
+      ],
+      "temperature_offset_c": 0.0,
+      "applied_corrections_by_feature": {},
+      "reason_codes": [
+        "TEMPERATURE_WITHIN_VALIDATED_RANGE"
+      ],
+      "status_summary": "Temperature 20.0 C is within validated range [15.0, 30.0] C; compensation applicable."
+    },
+    "reason_codes": [
+      "IDENTIFIED_ALL_GATES_PASSED"
+    ],
+    "library_hash_sha256": "40a62696acd3d21b5cebf3e1fd87b1f5ff5aa249d1e099c043d2412fbd02dc46"
+  }
+}

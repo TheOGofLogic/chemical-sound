@@ -65,6 +65,9 @@ public struct AcquisitionContext: Codable, Equatable, Sendable {
     public var excitationProtocolID: String
     public var sessionID: UUID
     public var acquiredAt: Date
+    public var secondaryTemperatureC: Double?
+    public var temperatureAnchorStable: Bool
+    public var thermalEvidenceConflicting: Bool
 
     public init(
         deviceModel: String = "iPhone",
@@ -79,7 +82,10 @@ public struct AcquisitionContext: Codable, Equatable, Sendable {
         couplingMode: String? = "DRY_CONTACT_SIDEWALL",
         excitationProtocolID: String = AcquisitionContext.defaultExcitationProtocolID,
         sessionID: UUID = UUID(),
-        acquiredAt: Date = Date()
+        acquiredAt: Date = Date(),
+        secondaryTemperatureC: Double? = nil,
+        temperatureAnchorStable: Bool = true,
+        thermalEvidenceConflicting: Bool = false
     ) {
         self.deviceModel = deviceModel
         self.appBuild = appBuild
@@ -94,6 +100,36 @@ public struct AcquisitionContext: Codable, Equatable, Sendable {
         self.excitationProtocolID = excitationProtocolID
         self.sessionID = sessionID
         self.acquiredAt = acquiredAt
+        self.secondaryTemperatureC = secondaryTemperatureC
+        self.temperatureAnchorStable = temperatureAnchorStable
+        self.thermalEvidenceConflicting = thermalEvidenceConflicting
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case deviceModel, appBuild, extractorVersion, featureSchemaVersion
+        case vesselID, vesselType, fillVolumeML, temperatureC
+        case placementID, couplingMode, excitationProtocolID, sessionID, acquiredAt
+        case secondaryTemperatureC, temperatureAnchorStable, thermalEvidenceConflicting
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.deviceModel = try c.decode(String.self, forKey: .deviceModel)
+        self.appBuild = try c.decode(String.self, forKey: .appBuild)
+        self.extractorVersion = try c.decode(String.self, forKey: .extractorVersion)
+        self.featureSchemaVersion = try c.decode(String.self, forKey: .featureSchemaVersion)
+        self.vesselID = try c.decodeIfPresent(String.self, forKey: .vesselID)
+        self.vesselType = try c.decodeIfPresent(String.self, forKey: .vesselType)
+        self.fillVolumeML = try c.decodeIfPresent(Double.self, forKey: .fillVolumeML)
+        self.temperatureC = try c.decodeIfPresent(Double.self, forKey: .temperatureC)
+        self.placementID = try c.decodeIfPresent(String.self, forKey: .placementID)
+        self.couplingMode = try c.decodeIfPresent(String.self, forKey: .couplingMode)
+        self.excitationProtocolID = try c.decode(String.self, forKey: .excitationProtocolID)
+        self.sessionID = try c.decode(UUID.self, forKey: .sessionID)
+        self.acquiredAt = try c.decode(Date.self, forKey: .acquiredAt)
+        self.secondaryTemperatureC = try c.decodeIfPresent(Double.self, forKey: .secondaryTemperatureC)
+        self.temperatureAnchorStable = try c.decodeIfPresent(Bool.self, forKey: .temperatureAnchorStable) ?? true
+        self.thermalEvidenceConflicting = try c.decodeIfPresent(Bool.self, forKey: .thermalEvidenceConflicting) ?? false
     }
 }
 
@@ -461,6 +497,8 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
     public var lastValidationReport: ValidationReport?
     public var createdAt: Date
     public var updatedAt: Date
+    public var thermalModel: ThermalCompensationModel?
+    public var requiresTemperatureValidation: Bool
 
     public init(
         id: UUID = UUID(),
@@ -485,7 +523,9 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         isActive: Bool = false,
         lastValidationReport: ValidationReport? = nil,
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        thermalModel: ThermalCompensationModel? = nil,
+        requiresTemperatureValidation: Bool = false
     ) {
         self.id = id
         self.chemicalRecordID = chemicalRecordID
@@ -510,6 +550,47 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         self.lastValidationReport = lastValidationReport
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.thermalModel = thermalModel
+        self.requiresTemperatureValidation = requiresTemperatureValidation
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, chemicalRecordID, displayLabel, statistics, featureSchemaVersion
+        case normalizationProfileID, supportedDeviceModels, supportedVesselTypes, supportedCouplingModes
+        case temperatureRangeMinC, temperatureRangeMaxC, volumeRangeMinML, volumeRangeMaxML
+        case excitationProtocolID, trainingAcquisitionIDs, validationAcquisitionIDs
+        case trainingSampleCount, validationSampleCount, status, isActive
+        case lastValidationReport, createdAt, updatedAt
+        case thermalModel, requiresTemperatureValidation
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.chemicalRecordID = try c.decode(String.self, forKey: .chemicalRecordID)
+        self.displayLabel = try c.decode(String.self, forKey: .displayLabel)
+        self.statistics = try c.decode(FeatureStatistics.self, forKey: .statistics)
+        self.featureSchemaVersion = try c.decode(String.self, forKey: .featureSchemaVersion)
+        self.normalizationProfileID = try c.decode(String.self, forKey: .normalizationProfileID)
+        self.supportedDeviceModels = try c.decode([String].self, forKey: .supportedDeviceModels)
+        self.supportedVesselTypes = try c.decode([String].self, forKey: .supportedVesselTypes)
+        self.supportedCouplingModes = try c.decode([String].self, forKey: .supportedCouplingModes)
+        self.temperatureRangeMinC = try c.decodeIfPresent(Double.self, forKey: .temperatureRangeMinC)
+        self.temperatureRangeMaxC = try c.decodeIfPresent(Double.self, forKey: .temperatureRangeMaxC)
+        self.volumeRangeMinML = try c.decodeIfPresent(Double.self, forKey: .volumeRangeMinML)
+        self.volumeRangeMaxML = try c.decodeIfPresent(Double.self, forKey: .volumeRangeMaxML)
+        self.excitationProtocolID = try c.decode(String.self, forKey: .excitationProtocolID)
+        self.trainingAcquisitionIDs = try c.decode([UUID].self, forKey: .trainingAcquisitionIDs)
+        self.validationAcquisitionIDs = try c.decodeIfPresent([UUID].self, forKey: .validationAcquisitionIDs) ?? []
+        self.trainingSampleCount = try c.decode(Int.self, forKey: .trainingSampleCount)
+        self.validationSampleCount = try c.decodeIfPresent(Int.self, forKey: .validationSampleCount) ?? 0
+        self.status = try c.decode(SignatureStatus.self, forKey: .status)
+        self.isActive = try c.decode(Bool.self, forKey: .isActive)
+        self.lastValidationReport = try c.decodeIfPresent(ValidationReport.self, forKey: .lastValidationReport)
+        self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        self.thermalModel = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalModel)
+        self.requiresTemperatureValidation = try c.decodeIfPresent(Bool.self, forKey: .requiresTemperatureValidation) ?? false
     }
 }
 
@@ -576,19 +657,22 @@ public struct CompilerResult: Codable, Equatable, Sendable {
     public let acceptedSignatureID: UUID?
     public let candidates: [CandidateMatch]
     public let reasonCodes: [String]
+    public let temperatureInsignia: TemperatureInsigniaAssessment?
 
     public init(
         status: ClassificationStatus,
         acceptedChemicalRecordID: String? = nil,
         acceptedSignatureID: UUID? = nil,
         candidates: [CandidateMatch] = [],
-        reasonCodes: [String] = []
+        reasonCodes: [String] = [],
+        temperatureInsignia: TemperatureInsigniaAssessment? = nil
     ) {
         self.status = status
         self.acceptedChemicalRecordID = acceptedChemicalRecordID
         self.acceptedSignatureID = acceptedSignatureID
         self.candidates = candidates
         self.reasonCodes = reasonCodes
+        self.temperatureInsignia = temperatureInsignia
     }
 }
 

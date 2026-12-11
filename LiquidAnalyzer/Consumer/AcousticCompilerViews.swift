@@ -26,6 +26,9 @@ public struct CompilerTranslationCardView: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
                 Spacer()
+                if let insignia = compilerResult.temperatureInsignia {
+                    TemperatureInsigniaBadgeView(assessment: insignia)
+                }
                 Text(compilerResult.status.displayLabel)
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(statusColor)
@@ -99,6 +102,12 @@ public struct CompilerTranslationCardView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let insignia = compilerResult.temperatureInsignia, insignia.failsClosed {
+                    Text(insignia.statusSummary)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(TemperatureInsigniaBadgeView.color(for: insignia.state))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 trainActionButton(title: "Train for This Setup")
             case .poorQuality:
                 Text("Signal quality did not pass compiler intake gate (\(compilerResult.reasonCodes.joined(separator: ", "))).")
@@ -1213,5 +1222,46 @@ public struct QuickCompilerTrainSheet: View {
             placementID: placementID,
             count: 20
         )
+    }
+}
+
+// MARK: - 5-State Temperature Insignia Status Badge
+
+/// Communicates thermal measurement state cleanly with fail-closed semantics (no decorative icon).
+public struct TemperatureInsigniaBadgeView: View {
+    public let assessment: TemperatureInsigniaAssessment
+
+    public init(assessment: TemperatureInsigniaAssessment) {
+        self.assessment = assessment
+    }
+
+    public static func color(for state: TemperatureInsigniaState) -> Color {
+        switch state {
+        case .valid:
+            return LiquidAnalyzerPalette.resultGreenStart
+        case .compensated:
+            return LiquidAnalyzerPalette.scanBlue
+        case .outOfRange:
+            return LiquidAnalyzerPalette.compositionOrange
+        case .unresolved:
+            return .red
+        case .notCalibrated:
+            return .secondary
+        }
+    }
+
+    public var body: some View {
+        let tint = Self.color(for: assessment.state)
+        Text(assessment.badgeText)
+            .font(.system(size: 9.5, weight: .heavy))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.14))
+            )
+            .accessibilityLabel("Temperature Insignia: \(assessment.badgeText)")
+            .accessibilityValue(assessment.statusSummary)
     }
 }

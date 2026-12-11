@@ -34,6 +34,13 @@ from typing import Any
 import numpy as np
 
 from .catalog_seed import build_100plus_catalog_entries
+from .temperature_insignia import (
+    TemperatureInsigniaAssessment,
+    ThermalCompensationModel,
+    ThermalEvidenceInput,
+    assess_passive_temperature_bounds,
+    assess_temperature_insignia,
+)
 
 
 LSL_SCHEMA_VERSION = "LSL-1.0.0"
@@ -274,7 +281,11 @@ class ClassDistributionModel:
     training_sample_count: int
     training_batch_count: int
 
-    def mahalanobis_distance(self, feature_map: dict[str, float]) -> float | None:
+    def mahalanobis_distance(
+        self,
+        feature_map: dict[str, float],
+        adjusted_mean_vector: list[float] | None = None,
+    ) -> float | None:
         vec: list[float] = []
         for fname in self.feature_names:
             if fname not in feature_map:
@@ -284,7 +295,10 @@ class ClassDistributionModel:
                 return None
             vec.append(v)
         x = np.asarray(vec, dtype=np.float64)
-        mu = np.asarray(self.mean_vector, dtype=np.float64)
+        mu_source = self.mean_vector if adjusted_mean_vector is None else adjusted_mean_vector
+        if len(mu_source) != len(self.feature_names):
+            return None
+        mu = np.asarray(mu_source, dtype=np.float64)
         inv_cov = np.asarray(self.inv_cov_matrix, dtype=np.float64)
         diff = x - mu
         quad = float(diff @ inv_cov @ diff)
@@ -330,6 +344,7 @@ class LiquidLibraryEntry:
     distribution_model: ClassDistributionModel | None = None
     quantitative_estimator: QuantitativeEstimatorSpec | None = None
     validation_metrics: dict[str, Any] | None = None
+    thermal_compensation_model: ThermalCompensationModel | None = None
 
     def is_deployable_for(self, config_id: str) -> bool:
         return (
@@ -340,7 +355,7 @@ class LiquidLibraryEntry:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "entry_id": self.entry_id,
             "display_name": self.display_name,
             "family_id": self.family_id,
@@ -360,6 +375,9 @@ class LiquidLibraryEntry:
             ),
             "validation_metrics": self.validation_metrics,
         }
+        if self.thermal_compensation_model is not None:
+            out["thermal_compensation_model"] = self.thermal_compensation_model.to_dict()
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LiquidLibraryEntry:
@@ -389,6 +407,11 @@ class LiquidLibraryEntry:
                 else QuantitativeEstimatorSpec.from_dict(data["quantitative_estimator"])
             ),
             validation_metrics=data.get("validation_metrics"),
+            thermal_compensation_model=(
+                None
+                if data.get("thermal_compensation_model") is None
+                else ThermalCompensationModel.from_dict(data["thermal_compensation_model"])
+            ),
         )
 
 
@@ -404,6 +427,8 @@ class LiquidSignatureLibrary:
     algorithm_version: str = LSL_ALGORITHM_VERSION
     created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     bundle_sha256: str = ""
+    thermal_calibration: ThermalCompensationModel | None = None
+    enforce_temperature_insignia: bool = False
 
     def __post_init__(self) -> None:
         if not self.bundle_sha256:
@@ -422,7 +447,7 @@ class LiquidSignatureLibrary:
         return bool(self.bundle_sha256) and (self.bundle_sha256 == self.compute_digest())
 
     def _body_dict(self) -> dict[str, Any]:
-        return {
+        body: dict[str, Any] = {
             "schema_version": self.schema_version,
             "library_id": self.library_id,
             "library_version": self.library_version,
@@ -433,6 +458,11 @@ class LiquidSignatureLibrary:
             "validated_active_count": len(self.active_entries),
             "entries": [e.to_dict() for e in self.entries],
         }
+        if self.thermal_calibration is not None:
+            body["thermal_calibration"] = self.thermal_calibration.to_dict()
+        if self.enforce_temperature_insignia:
+            body["enforce_temperature_insignia"] = True
+        return body
 
     def to_dict(self) -> dict[str, Any]:
         body = self._body_dict()
@@ -458,6 +488,12 @@ class LiquidSignatureLibrary:
             algorithm_version=str(raw.get("algorithm_version", LSL_ALGORITHM_VERSION)),
             created_utc=str(raw.get("created_utc", "")),
             bundle_sha256=str(raw.get("bundle_sha256", "")),
+            thermal_calibration=(
+                None
+                if raw.get("thermal_calibration") is None
+                else ThermalCompensationModel.from_dict(raw["thermal_calibration"])
+            ),
+            enforce_temperature_insignia=bool(raw.get("enforce_temperature_insignia", False)),
         )
         if verify_digest and not lib.verify_integrity():
             raise ValueError(
@@ -490,6 +526,9 @@ class AcousticScanObservation:
     temperature_c: float | None = None
     snr_db: float | None = None
     baseline_delta: dict[str, float] | None = None
+    secondary_temperature_c: float | None = None
+    temperature_anchor_stable: bool = True
+    thermal_evidence_conflicting: bool = False
 
 
 @dataclass(frozen=True)
@@ -545,9 +584,10 @@ class LiquidAnalysisResult:
     measured_composition_estimate: MeasuredCompositionEstimate | None
     diagnostic_ranked_candidates: list[CandidateDistance]
     baseline_delta: dict[str, float] | None = None
+    temperature_insignia: TemperatureInsigniaAssessment | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "scan_id": self.scan_id,
             "measured_features": dict(self.measured_features),
             "identity_result": self.identity_result.to_dict(),
@@ -560,6 +600,9 @@ class LiquidAnalysisResult:
             "diagnostic_ranked_candidates": [c.to_dict() for c in self.diagnostic_ranked_candidates],
             "baseline_delta": self.baseline_delta,
         }
+        if self.temperature_insignia is not None:
+            out["temperature_insignia"] = self.temperature_insignia.to_dict()
+        return out
 
 
 @dataclass(frozen=True)
@@ -811,6 +854,31 @@ def evaluate_unknown_scan(
     Returns strictly MATCH, AMBIGUOUS, UNKNOWN, or INVALID. Never forces nearest-neighbor identity.
     """
     # 1. Integrity, QC, and Acquisition Configuration Gate -> INVALID
+    deployable = library.active_entries
+    has_calibrated_thermal = (library.thermal_calibration is not None) or any(
+        e.thermal_compensation_model is not None for e in deployable
+    )
+    thermal_gating_active = (
+        library.enforce_temperature_insignia
+        or has_calibrated_thermal
+        or (not observation.temperature_anchor_stable)
+        or observation.thermal_evidence_conflicting
+    )
+    thermal_input = ThermalEvidenceInput(
+        primary_temperature_c=observation.temperature_c,
+        secondary_temperature_c=observation.secondary_temperature_c,
+        anchor_stable=observation.temperature_anchor_stable,
+        has_conflicting_evidence=observation.thermal_evidence_conflicting,
+    )
+    passive_insignia = assess_passive_temperature_bounds(
+        temperature_c=observation.temperature_c,
+        secondary_temperature_c=observation.secondary_temperature_c,
+        anchor_stable=observation.temperature_anchor_stable,
+        has_conflicting_evidence=observation.thermal_evidence_conflicting,
+        min_temp_c=library.acquisition_config.temperature_c_min,
+        max_temp_c=library.acquisition_config.temperature_c_max,
+    )
+
     invalid_reasons: list[str] = []
     if not library.verify_integrity():
         invalid_reasons.append("LIBRARY_INTEGRITY_CHECKSUM_FAILED")
@@ -818,12 +886,30 @@ def evaluate_unknown_scan(
         invalid_reasons.extend(observation.qc_failure_reasons or ["SIGNAL_QC_FAILED"])
     cfg_ok, cfg_reasons = library.acquisition_config.check_compatibility(
         observation.acquisition_config,
-        scan_temperature_c=observation.temperature_c,
+        scan_temperature_c=None if has_calibrated_thermal else observation.temperature_c,
     )
     if not cfg_ok:
         invalid_reasons.extend(cfg_reasons)
 
+    if not observation.temperature_anchor_stable or observation.thermal_evidence_conflicting:
+        reason = (
+            "TEMPERATURE_ANCHOR_UNSTABLE"
+            if not observation.temperature_anchor_stable
+            else "TEMPERATURE_EVIDENCE_CONFLICT"
+        )
+        if reason not in invalid_reasons:
+            invalid_reasons.append(reason)
+
     if invalid_reasons:
+        err_model = library.thermal_calibration or next(
+            (e.thermal_compensation_model for e in deployable if e.thermal_compensation_model is not None),
+            None,
+        )
+        err_insignia = (
+            assess_temperature_insignia(thermal_input, err_model)
+            if err_model is not None
+            else passive_insignia
+        )
         return LiquidAnalysisResult(
             scan_id=observation.scan_id,
             measured_features=dict(observation.features),
@@ -843,11 +929,38 @@ def evaluate_unknown_scan(
             measured_composition_estimate=None,
             diagnostic_ranked_candidates=[],
             baseline_delta=observation.baseline_delta,
+            temperature_insignia=err_insignia,
         )
 
     # 2. Gather ONLY VALIDATED_DEPLOYABLE entries matching the locked AcquisitionConfig
-    deployable = library.active_entries
     if not deployable:
+        empty_insignia = (
+            assess_temperature_insignia(thermal_input, library.thermal_calibration)
+            if library.thermal_calibration is not None
+            else passive_insignia
+        )
+        if library.enforce_temperature_insignia and empty_insignia.fails_closed:
+            return LiquidAnalysisResult(
+                scan_id=observation.scan_id,
+                measured_features=dict(observation.features),
+                identity_result=IdentityResult(
+                    status="INVALID",
+                    matched_entry_id=None,
+                    matched_display_name=None,
+                    plausible_candidates=[],
+                    winning_distance=None,
+                    winning_margin=None,
+                    reason_codes=list(empty_insignia.reason_codes),
+                    library_id=library.library_id,
+                    library_version=library.library_version,
+                    acquisition_config_id=library.acquisition_config.config_id,
+                ),
+                known_reference_description=None,
+                measured_composition_estimate=None,
+                diagnostic_ranked_candidates=[],
+                baseline_delta=observation.baseline_delta,
+                temperature_insignia=empty_insignia,
+            )
         return LiquidAnalysisResult(
             scan_id=observation.scan_id,
             measured_features=dict(observation.features),
@@ -867,13 +980,33 @@ def evaluate_unknown_scan(
             measured_composition_estimate=None,
             diagnostic_ranked_candidates=[],
             baseline_delta=observation.baseline_delta,
+            temperature_insignia=empty_insignia,
         )
 
     # 3. Compute bounded Mahalanobis distances against every deployable entry
-    scored: list[tuple[LiquidLibraryEntry, CandidateDistance]] = []
+    scored: list[tuple[LiquidLibraryEntry, CandidateDistance, TemperatureInsigniaAssessment]] = []
+    fail_closed_assessments: list[TemperatureInsigniaAssessment] = []
     for entry in deployable:
         assert entry.distribution_model is not None
-        dist = entry.distribution_model.mahalanobis_distance(observation.features)
+        active_thermal_model = entry.thermal_compensation_model or library.thermal_calibration
+        entry_requires_temp_gate = library.enforce_temperature_insignia or (active_thermal_model is not None)
+        if entry_requires_temp_gate:
+            assessment = assess_temperature_insignia(thermal_input, active_thermal_model)
+            if assessment.fails_closed:
+                fail_closed_assessments.append(assessment)
+                continue
+            adj_means = assessment.compensated_mean_vector(
+                entry.distribution_model.feature_names,
+                entry.distribution_model.mean_vector,
+            )
+        else:
+            assessment = passive_insignia
+            adj_means = None
+
+        dist = entry.distribution_model.mahalanobis_distance(
+            observation.features,
+            adjusted_mean_vector=adj_means,
+        )
         if dist is None:
             continue
         scored.append(
@@ -886,7 +1019,32 @@ def evaluate_unknown_scan(
                     match_threshold=entry.distribution_model.match_threshold,
                     ambiguous_threshold=entry.distribution_model.ambiguous_threshold,
                 ),
+                assessment,
             )
+        )
+
+    if not scored and thermal_gating_active and fail_closed_assessments:
+        blocking = fail_closed_assessments[0]
+        return LiquidAnalysisResult(
+            scan_id=observation.scan_id,
+            measured_features=dict(observation.features),
+            identity_result=IdentityResult(
+                status="INVALID",
+                matched_entry_id=None,
+                matched_display_name=None,
+                plausible_candidates=[],
+                winning_distance=None,
+                winning_margin=None,
+                reason_codes=list(blocking.reason_codes),
+                library_id=library.library_id,
+                library_version=library.library_version,
+                acquisition_config_id=library.acquisition_config.config_id,
+            ),
+            known_reference_description=None,
+            measured_composition_estimate=None,
+            diagnostic_ranked_candidates=[],
+            baseline_delta=observation.baseline_delta,
+            temperature_insignia=blocking,
         )
 
     if not scored:
@@ -909,16 +1067,17 @@ def evaluate_unknown_scan(
             measured_composition_estimate=None,
             diagnostic_ranked_candidates=[],
             baseline_delta=observation.baseline_delta,
+            temperature_insignia=fail_closed_assessments[0] if fail_closed_assessments else passive_insignia,
         )
 
     scored.sort(key=lambda pair: pair[1].distance)
-    ranked_diag = [cand for _, cand in scored]
-    best_entry, best_cand = scored[0]
+    ranked_diag = [cand for _, cand, _ in scored]
+    best_entry, best_cand, best_insignia = scored[0]
     assert best_entry.distribution_model is not None
     runner_up_cand = scored[1][1] if len(scored) > 1 else None
     margin = None if runner_up_cand is None else round(runner_up_cand.distance - best_cand.distance, 5)
 
-    plausible = [cand for _, cand in scored if cand.distance <= cand.ambiguous_threshold]
+    plausible = [cand for _, cand, _ in scored if cand.distance <= cand.ambiguous_threshold]
 
     # 4A. Outside every accepted class boundary -> UNKNOWN (never force nearest!)
     if not plausible:
@@ -944,11 +1103,12 @@ def evaluate_unknown_scan(
             measured_composition_estimate=None,
             diagnostic_ranked_candidates=ranked_diag,
             baseline_delta=observation.baseline_delta,
+            temperature_insignia=best_insignia,
         )
 
     # 4B. Strictly inside ONE class boundary with required separation margin -> MATCH
     # If more than one validated class accepts the scan within its match_threshold, it is AMBIGUOUS.
-    matched_within_bound = [cand for _, cand in scored if cand.distance <= cand.match_threshold]
+    matched_within_bound = [cand for _, cand, _ in scored if cand.distance <= cand.match_threshold]
     min_margin = best_entry.distribution_model.min_margin_over_runner_up
     passes_match_bound = best_cand.distance <= best_cand.match_threshold
     is_unique_match_bound = len(matched_within_bound) == 1
@@ -969,7 +1129,7 @@ def evaluate_unknown_scan(
                 plausible_candidates=[best_cand],
                 winning_distance=best_cand.distance,
                 winning_margin=margin,
-                reason_codes=["WITHIN_VALIDATED_CLASS_BOUNDARY_AND_MARGIN"],
+                reason_codes=["WITHIN_VALIDATED_CLASS_BOUNDARY_AND_MARGIN"] + list(best_insignia.reason_codes),
                 library_id=library.library_id,
                 library_version=library.library_version,
                 acquisition_config_id=library.acquisition_config.config_id,
@@ -978,6 +1138,7 @@ def evaluate_unknown_scan(
             measured_composition_estimate=measured_est,
             diagnostic_ranked_candidates=ranked_diag,
             baseline_delta=observation.baseline_delta,
+            temperature_insignia=best_insignia,
         )
 
     # 4C. Within plausible region but overlapping classes or borderline boundary -> AMBIGUOUS
@@ -1015,6 +1176,7 @@ def evaluate_unknown_scan(
         measured_composition_estimate=None,
         diagnostic_ranked_candidates=ranked_diag,
         baseline_delta=observation.baseline_delta,
+        temperature_insignia=best_insignia,
     )
 
 
