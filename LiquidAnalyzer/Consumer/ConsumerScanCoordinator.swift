@@ -1494,6 +1494,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 if targetCount == 1 { scanProgress = 0.56 }
 
                 let scanCaptureID = UUID()
+                let preRollFrames = Int(round(Double(preRollMs) * actualRate / 1_000.0))
+                let routeSummary = "\(routeSnapshot.outputPorts.joined(separator: ", ")) -> \(routeSnapshot.inputPorts.joined(separator: ", "))"
                 let playTimes = try await warmAudioEngine.playSweep(fileURL: excitationURL)
                 if targetCount == 1 { scanProgress = 0.78 }
 
@@ -1561,7 +1563,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                         preRollFrames: preRollFrames,
                         temperatureInsignia: nil,
                         geometryCondition: geometryCondition,
-                        routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                        routeSummary: routeSummary,
                         txHandshake: txHandshake,
                         rxHandshake: emptyRXHandshake,
                         librarySearchReceipt: failReceipt
@@ -1573,7 +1575,6 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 }
 
                 try await timing.sleepMilliseconds(postRollMs)
-                let preRollFrames = Int(round(Double(preRollMs) * actualRate / 1_000.0))
                 let activeFrames = Int(round(Double(assetMeta.durationMs) * actualRate / 1_000.0))
                 let captureSegment = try warmAudioEngine.closeSweepRecordingSegment(
                     nominalPreRollFrames: preRollFrames,
@@ -1653,7 +1654,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                         preRollFrames: preRollFrames,
                         temperatureInsignia: nil,
                         geometryCondition: geometryCondition,
-                        routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                        routeSummary: routeSummary,
                         txHandshake: txHandshake,
                         rxHandshake: rxHandshake,
                         librarySearchReceipt: failReceipt
@@ -1753,7 +1754,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     preRollFrames: preRollFrames,
                     temperatureInsignia: resultItem.temperatureInsignia,
                     geometryCondition: geometryCondition,
-                    routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                    routeSummary: routeSummary,
                     txHandshake: boundTXHandshake,
                     rxHandshake: boundRXHandshake,
                     librarySearchReceipt: receipt

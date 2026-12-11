@@ -33,12 +33,13 @@ public struct WaveformMonitorView: View {
 
     public init(
         initialRecord: WaveformMonitorCaptureRecord,
-        libraryReferences: [WaveformLibraryReference] = WaveformMonitorLiveController.defaultLibraryReferences()
+        libraryReferences: [WaveformLibraryReference]? = nil
     ) {
+        let resolvedRefs = libraryReferences ?? WaveformMonitorLiveController.defaultLibraryReferences()
         _controller = StateObject(
             wrappedValue: WaveformMonitorLiveController(
                 initialRecord: initialRecord,
-                libraryReferences: libraryReferences
+                libraryReferences: resolvedRefs
             )
         )
     }

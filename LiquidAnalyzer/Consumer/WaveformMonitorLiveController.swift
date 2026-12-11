@@ -393,7 +393,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
 
     // MARK: - Built-In Read-Only Reference Builders
 
-    public static func defaultPreviewRecord(appVersion: String = "0.9.0 (45)") -> WaveformMonitorCaptureRecord {
+    nonisolated public static func defaultPreviewRecord(appVersion: String = "0.9.0 (45)") -> WaveformMonitorCaptureRecord {
         let fs = 48_000.0
         let count = 2_048
         let tx: [Float] = (0..<count).map { i in
@@ -424,7 +424,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
         )
     }
 
-    public static func defaultLibraryReferences(
+    nonisolated public static func defaultLibraryReferences(
         prototypes: [CalibratedAcousticPrototype] = [],
         sampleRateHz: Double = 48_000.0
     ) -> [WaveformLibraryReference] {
@@ -432,12 +432,12 @@ public final class WaveformMonitorLiveController: ObservableObject {
 
         // Convert any saved calibrated prototypes (personal drink / current tonight baseline / water) read-only
         for proto in prototypes {
-            let freqs = proto.modalVector?.frequenciesHz.compactMap { $0 } ?? [1_500, 3_000, 6_000, 10_000]
-            let losses = Array(repeating: max(0.5, abs(proto.decayDBPerSec) * 0.2), count: freqs.count)
+            let freqs = proto.features.modalVector?.frequenciesHz.compactMap { $0 } ?? [1_500, 3_000, 6_000, 10_000]
+            let losses = Array(repeating: max(0.5, abs(proto.features.decaySlopeDBPerSec) * 0.2), count: freqs.count)
             let stds = Array(repeating: 1.5, count: freqs.count)
             refs.append(WaveformLibraryReference(
                 id: "PROTO_\(proto.targetID)_\(proto.id.uuidString.prefix(8))",
-                displayName: "\(proto.label) (\(proto.targetID == CalibratedAcousticPrototype.waterReferenceTargetID ? "Tonight Reference" : "Personal Drink Reference"))",
+                displayName: "\(proto.targetID) (\(proto.targetID == CalibratedAcousticPrototype.waterReferenceTargetID ? "Tonight Reference" : "Personal Drink Reference"))",
                 categoryLabel: "Saved Reference Mean (Not Raw Capture)",
                 traceProvenance: .libraryProfileMean,
                 sampleRateHz: sampleRateHz,
@@ -494,7 +494,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
         return refs
     }
 
-    private static func syntheticTemplateWave(
+    nonisolated private static func syntheticTemplateWave(
         count: Int,
         sampleRateHz: Double,
         decay: Double,
