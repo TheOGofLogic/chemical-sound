@@ -802,6 +802,7 @@ public struct ConsumerMoreView: View {
     @State private var showResearchConfirmation = false
     @State private var showModeBLab = false
     @State private var showLibraryBrowser = false
+    @State private var showWaveformMonitor = false
 
     public init(appCoordinator: AppCoordinator, consumer: ConsumerScanCoordinator) {
         self.appCoordinator = appCoordinator
@@ -844,6 +845,11 @@ public struct ConsumerMoreView: View {
 
                 Section("Advanced") {
                     Button {
+                        showWaveformMonitor = true
+                    } label: {
+                        Label("Waveform Monitor (Oscilloscope)", systemImage: "waveform.path.ecg")
+                    }
+                    Button {
                         showModeBLab = true
                     } label: {
                         Label("MODE_B Ultrasonic A-Scan Lab (Simulator)", systemImage: "waveform.path.ecg.rectangle")
@@ -864,6 +870,12 @@ public struct ConsumerMoreView: View {
                 }
             }
             .navigationTitle("More")
+            .sheet(isPresented: $showWaveformMonitor) {
+                WaveformMonitorView(
+                    initialRecord: consumer.waveformMonitorRecord(for: consumer.history.first),
+                    libraryReferences: WaveformMonitorLiveController.defaultLibraryReferences(prototypes: consumer.calibratedPrototypes)
+                )
+            }
             .sheet(isPresented: $showModeBLab) {
                 ModeBAScanSimulatorView()
             }

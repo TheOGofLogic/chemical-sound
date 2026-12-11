@@ -425,8 +425,22 @@ public final class WarmBatchAudioEngine {
 
         let file = try AVAudioFile(forReading: fileURL)
         let sr = max(8_000.0, file.processingFormat.sampleRate)
-        let durationSec = Double(file.length) / sr
+        let totalFrames = AVAudioFrameCount(max(0, file.length))
+        let durationSec = Double(totalFrames) / sr
         let timeoutMs = max(400, Int((durationSec + 1.2) * 1_000.0))
+
+        guard totalFrames > 0,
+              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: totalFrames) else {
+            throw AcquisitionFailure.audioEngineFailure("Unable to allocate TX PCM buffer for \(fileURL.lastPathComponent).")
+        }
+        try file.read(into: pcmBuffer)
+
+        let scheduledTXSamples: [Float]
+        if let channelPtr = pcmBuffer.floatChannelData?[0], pcmBuffer.frameLength > 0 {
+            scheduledTXSamples = Array(UnsafeBufferPointer(start: channelPtr, count: Int(pcmBuffer.frameLength)))
+        } else {
+            scheduledTXSamples = []
+        }
 
         let startUptime = ProcessInfo.processInfo.systemUptime
         let gate = OneShotSweepContinuation()
@@ -435,12 +449,13 @@ public final class WarmBatchAudioEngine {
             gate.fire()
         }
 
-        // Schedule excitation file ONCE and await hardware playback completion
+        // Schedule exact in-memory TX buffer ONCE and await hardware playback completion
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             gate.install(continuation)
-            player.scheduleFile(
-                file,
+            player.scheduleBuffer(
+                pcmBuffer,
                 at: nil,
+                options: [],
                 completionCallbackType: .dataPlayedBack
             ) { _ in
                 gate.fire()
@@ -452,7 +467,12 @@ public final class WarmBatchAudioEngine {
         watchdog.cancel()
         let endUptime = ProcessInfo.processInfo.systemUptime
         try validateRouteUnchanged()
-        return PlaybackTimestamps(startUptimeSeconds: startUptime, endUptimeSeconds: endUptime)
+        return PlaybackTimestamps(
+            startUptimeSeconds: startUptime,
+            endUptimeSeconds: endUptime,
+            scheduledTXSamples: scheduledTXSamples,
+            scheduledSampleRateHz: sr
+        )
     }
 
     public func closeSweepRecording() throws -> [Float] {

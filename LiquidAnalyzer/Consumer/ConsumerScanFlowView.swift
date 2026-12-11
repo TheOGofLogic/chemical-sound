@@ -10,6 +10,7 @@ public struct ConsumerScanFlowView: View {
         case libraryPairing([ConsumerScanItem])
         case comparator
         case quickTrain
+        case waveformMonitor(ConsumerScanItem)
 
         var id: String {
             switch self {
@@ -17,6 +18,7 @@ public struct ConsumerScanFlowView: View {
             case .libraryPairing(let items): return "library-pair-\(items.first?.id.uuidString ?? "latest")"
             case .comparator: return "comparator"
             case .quickTrain: return "quick-train"
+            case .waveformMonitor(let item): return "waveform-monitor-\(item.id.uuidString)"
             }
         }
     }
@@ -113,6 +115,11 @@ public struct ConsumerScanFlowView: View {
                 QuickCompilerTrainSheet(
                     coordinator: coordinator,
                     onDismiss: { activeSheet = nil }
+                )
+            case .waveformMonitor(let targetItem):
+                WaveformMonitorView(
+                    initialRecord: coordinator.waveformMonitorRecord(for: targetItem),
+                    libraryReferences: WaveformMonitorLiveController.defaultLibraryReferences(prototypes: coordinator.calibratedPrototypes)
                 )
             }
         }
@@ -1049,6 +1056,34 @@ public struct ConsumerScanFlowView: View {
                                 .buttonStyle(.plain)
                                 .padding(.horizontal, 16)
                             }
+
+                            Button(action: {
+                                activeSheet = .waveformMonitor(item)
+                            }) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "waveform.path.ecg")
+                                        .font(.system(size: 16, weight: .bold))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Inspect in Waveform Monitor")
+                                            .font(.subheadline.weight(.bold))
+                                        Text("Read-only TX ref, recorded RX, library overlay & complete-path loss")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.secondary.opacity(0.08))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 16)
 
                             VStack(spacing: 10) {
                                 HStack(spacing: 10) {

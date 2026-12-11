@@ -3356,7 +3356,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
         return sum / Double(nFFT * nFFT)
     }
 
-    private static func readMonoFloatSamplesAndRate(from url: URL) throws -> (samples: [Float], sampleRateHz: Double) {
+    static func readMonoFloatSamplesAndRate(from url: URL) throws -> (samples: [Float], sampleRateHz: Double) {
         let file = try AVAudioFile(forReading: url)
         let sr = file.processingFormat.sampleRate > 0 ? file.processingFormat.sampleRate : 48_000.0
         let count = Int(file.length)

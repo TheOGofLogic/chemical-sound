@@ -4,6 +4,20 @@ import Foundation
 public struct PlaybackTimestamps: Sendable, Equatable {
     public let startUptimeSeconds: Double
     public let endUptimeSeconds: Double
+    public let scheduledTXSamples: [Float]
+    public let scheduledSampleRateHz: Double?
+
+    public init(
+        startUptimeSeconds: Double,
+        endUptimeSeconds: Double,
+        scheduledTXSamples: [Float] = [],
+        scheduledSampleRateHz: Double? = nil
+    ) {
+        self.startUptimeSeconds = startUptimeSeconds
+        self.endUptimeSeconds = endUptimeSeconds
+        self.scheduledTXSamples = scheduledTXSamples
+        self.scheduledSampleRateHz = scheduledSampleRateHz
+    }
 }
 
 private final class OneShotGate: @unchecked Sendable {

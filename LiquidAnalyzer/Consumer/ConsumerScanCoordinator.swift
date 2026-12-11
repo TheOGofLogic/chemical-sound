@@ -1,3 +1,4 @@
+import AVFAudio
 import Combine
 import Foundation
 #if os(iOS)
@@ -153,6 +154,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var compilerPlacementID: String = "P1"
     @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
     @Published public var lastCompilerStatusBanner: String? = nil
+    @Published public private(set) var latestWaveformMonitorRecord: WaveformMonitorCaptureRecord? = nil
+    private let waveformPairStore = WaveformScanPairStore(capacity: 20)
 
     public struct CompilerTrainingRequest: Sendable {
         public let chemicalRecordID: String
@@ -1403,14 +1406,22 @@ public final class ConsumerScanCoordinator: ObservableObject {
             let assetMeta = try waveformRepo.assetMetadata(assetID: "SIG_ESS_v1")
             let excitationURL = try waveformRepo.assetURL(assetID: "SIG_ESS_v1")
             let inverseURL = try? waveformRepo.assetURL(assetID: "SIG_ESS_v1_inverse")
-            let initialWaveform = try waveformRepo.audioFile(assetID: "SIG_ESS_v1")
+            _ = try waveformRepo.audioFile(assetID: "SIG_ESS_v1")
+            let generatedTXLoaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: excitationURL)
+            let generatedTXDescriptor = SignalHandoffStageDescriptor(
+                waveformID: assetMeta.assetID,
+                waveformVersion: "1.0",
+                samples: generatedTXLoaded.samples,
+                sampleRateHz: generatedTXLoaded.sampleRateHz,
+                channelCount: 1
+            )
 
             warmAudioEngine.stopWarmBatchEngine()
             isConfiguringSession = true
             let routeSnapshot: WarmBatchAudioEngine.RouteSnapshot
             do {
                 routeSnapshot = try await warmAudioEngine.startWarmBatchEngine(
-                    waveformFormat: initialWaveform.processingFormat
+                    waveformFormat: (try waveformRepo.audioFile(assetID: "SIG_ESS_v1")).processingFormat
                 )
                 isConfiguringSession = false
             } catch WarmAudioEngineError.mutedOutputVolume {
@@ -1482,8 +1493,84 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 }
                 if targetCount == 1 { scanProgress = 0.56 }
 
+                let scanCaptureID = UUID()
                 let playTimes = try await warmAudioEngine.playSweep(fileURL: excitationURL)
                 if targetCount == 1 { scanProgress = 0.78 }
+
+                let scheduledTXDescriptor = SignalHandoffStageDescriptor(
+                    waveformID: assetMeta.assetID,
+                    waveformVersion: "1.0",
+                    samples: playTimes.scheduledTXSamples,
+                    sampleRateHz: playTimes.scheduledSampleRateHz ?? actualRate,
+                    channelCount: 1
+                )
+                let txHandshake = SignalHandshakeEvaluator.verifyTXHandshake(
+                    captureID: scanCaptureID,
+                    runID: batchRunID,
+                    generated: generatedTXDescriptor,
+                    scheduled: scheduledTXDescriptor
+                )
+
+                // Fail-closed TX Integrity Gate: reject BEFORE classification if TX identity mismatches
+                if !txHandshake.isVerified {
+                    _ = try? warmAudioEngine.closeSweepRecording()
+                    warmAudioEngine.stopWarmBatchEngine()
+                    let emptyRX = SignalHandoffStageDescriptor(
+                        waveformID: sampleID,
+                        samples: [],
+                        sampleRateHz: actualRate
+                    )
+                    let emptyRXHandshake = RXLibraryHandshakeVerification(
+                        captureID: scanCaptureID,
+                        runID: batchRunID,
+                        rxCapturedSHA256: emptyRX.sha256,
+                        rxCapturedSampleCount: 0,
+                        rxCapturedSampleRateHz: actualRate,
+                        rxAnalyzedSHA256: emptyRX.sha256,
+                        rxAnalyzedSampleCount: 0,
+                        rxAnalyzedSampleRateHz: actualRate,
+                        rxLibraryInputSHA256: emptyRX.sha256,
+                        rxLibraryInputSampleCount: 0,
+                        rxLibraryInputSampleRateHz: actualRate,
+                        libraryReadingID: nil,
+                        libraryReadingRawSHA256: nil,
+                        librarySchemaVersion: SignalHandshakeEvaluator.expectedLibrarySchemaVersion,
+                        status: .unavailableNoCapture,
+                        failureReasons: ["ABORTED_AT_TX_HANDSHAKE"]
+                    )
+                    let failReceipt = SignalHandshakeEvaluator.buildHandshakeFailureReceipt(
+                        captureID: scanCaptureID,
+                        runID: batchRunID,
+                        sampleID: sampleID,
+                        txHandshake: txHandshake,
+                        rxHandshake: emptyRXHandshake
+                    )
+                    recordWaveformMonitorSnapshot(
+                        scanID: scanCaptureID,
+                        runID: batchRunID,
+                        sampleID: sampleID,
+                        scanSequenceNumber: currentSeq,
+                        batchScanIndex: batchIdx,
+                        sampleRateHz: actualRate,
+                        txReferenceID: assetMeta.assetID,
+                        txReferenceSHA256: assetMeta.sha256,
+                        txScheduledStartUptimeSec: playTimes.startUptimeSeconds,
+                        txScheduledEndUptimeSec: playTimes.endUptimeSeconds,
+                        txSamples: playTimes.scheduledTXSamples,
+                        rxSamples: [],
+                        preRollFrames: preRollFrames,
+                        temperatureInsignia: nil,
+                        geometryCondition: geometryCondition,
+                        routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                        txHandshake: txHandshake,
+                        rxHandshake: emptyRXHandshake,
+                        librarySearchReceipt: failReceipt
+                    )
+                    flowStep = .home
+                    scanProgress = 0.0
+                    consumerAlertMessage = "TX_HANDSHAKE_FAILED: \(txHandshake.failureReasons.joined(separator: ", ")). Scan rejected before classification."
+                    return
+                }
 
                 try await timing.sleepMilliseconds(postRollMs)
                 let preRollFrames = Int(round(Double(preRollMs) * actualRate / 1_000.0))
@@ -1514,9 +1601,74 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 }
                 if targetCount == 1 { scanProgress = 0.92 }
 
-                let resultItem = try classifier.analyzeAndClassify(
-                    recordingURL: committed.finalURL,
-                    inverseFilterURL: (abs(actualRate - 48_000.0) < 100.0) ? inverseURL : nil,
+                // Handshake 2: Verify exact bit-for-bit H(RX_captured) == H(RX_analyzed) == H(RX_library_input) BEFORE classifying
+                let rxCapturedDescriptor = SignalHandoffStageDescriptor(
+                    waveformID: sampleID,
+                    waveformVersion: "1.0",
+                    samples: capturedSamples,
+                    sampleRateHz: actualRate,
+                    channelCount: 1
+                )
+                let analyzedLoaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: committed.finalURL)
+                let rxAnalyzedDescriptor = SignalHandoffStageDescriptor(
+                    waveformID: sampleID,
+                    waveformVersion: "1.0",
+                    samples: analyzedLoaded.samples,
+                    sampleRateHz: analyzedLoaded.sampleRateHz,
+                    channelCount: 1
+                )
+                let rxHandshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+                    captureID: scanCaptureID,
+                    runID: batchRunID,
+                    expectedCaptureID: scanCaptureID,
+                    expectedRunID: batchRunID,
+                    rxCaptured: rxCapturedDescriptor,
+                    rxAnalyzed: rxAnalyzedDescriptor,
+                    rxLibraryInput: rxAnalyzedDescriptor,
+                    reading: nil
+                )
+
+                if !rxHandshake.isVerified {
+                    warmAudioEngine.stopWarmBatchEngine()
+                    let failReceipt = SignalHandshakeEvaluator.buildHandshakeFailureReceipt(
+                        captureID: scanCaptureID,
+                        runID: batchRunID,
+                        sampleID: sampleID,
+                        txHandshake: txHandshake,
+                        rxHandshake: rxHandshake
+                    )
+                    recordWaveformMonitorSnapshot(
+                        scanID: scanCaptureID,
+                        runID: batchRunID,
+                        sampleID: sampleID,
+                        scanSequenceNumber: currentSeq,
+                        batchScanIndex: batchIdx,
+                        sampleRateHz: actualRate,
+                        txReferenceID: assetMeta.assetID,
+                        txReferenceSHA256: assetMeta.sha256,
+                        txScheduledStartUptimeSec: playTimes.startUptimeSeconds,
+                        txScheduledEndUptimeSec: playTimes.endUptimeSeconds,
+                        txSamples: playTimes.scheduledTXSamples,
+                        rxSamples: capturedSamples,
+                        preRollFrames: preRollFrames,
+                        temperatureInsignia: nil,
+                        geometryCondition: geometryCondition,
+                        routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                        txHandshake: txHandshake,
+                        rxHandshake: rxHandshake,
+                        librarySearchReceipt: failReceipt
+                    )
+                    flowStep = .home
+                    scanProgress = 0.0
+                    consumerAlertMessage = "LIBRARY_INPUT_HANDSHAKE_FAILED: \(rxHandshake.failureReasons.joined(separator: ", ")). Classification rejected."
+                    return
+                }
+
+                let inverseSamples = inverseURL.flatMap { try? OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: $0).samples }
+                let resultItem = classifier.classifySamples(
+                    samples: analyzedLoaded.samples,
+                    inverseFilter: inverseSamples,
+                    sampleRateHz: analyzedLoaded.sampleRateHz,
                     preRollFrames: preRollFrames,
                     activeFrames: activeFrames,
                     clippingCeilingDBFS: protocolConfig.clippingCeilingDBFS,
@@ -1537,12 +1689,75 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     inferenceModeOverride: selectedInferenceMode
                 )
 
+                // Re-bind receipt strictly onto resultItem.id and preserve read-only audit snapshot
+                let boundTXHandshake = SignalHandshakeEvaluator.verifyTXHandshake(
+                    captureID: resultItem.id,
+                    runID: batchRunID,
+                    generated: generatedTXDescriptor,
+                    scheduled: scheduledTXDescriptor
+                )
+                let boundRXHandshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+                    captureID: resultItem.id,
+                    runID: batchRunID,
+                    expectedCaptureID: resultItem.id,
+                    expectedRunID: batchRunID,
+                    rxCaptured: rxCapturedDescriptor,
+                    rxAnalyzed: rxAnalyzedDescriptor,
+                    rxLibraryInput: rxAnalyzedDescriptor,
+                    reading: nil
+                )
+                let monitorSnap = WaveformMonitorDSP.analyze(
+                    record: WaveformMonitorCaptureRecord(
+                        id: resultItem.id,
+                        runID: batchRunID,
+                        sampleID: sampleID,
+                        appVersion: "0.9.0 (45)",
+                        sampleRateHz: analyzedLoaded.sampleRateHz,
+                        txReferenceID: assetMeta.assetID,
+                        txReferenceSHA256: assetMeta.sha256,
+                        txBufferProvenance: .scheduledExactScanBuffer,
+                        txSamples: playTimes.scheduledTXSamples,
+                        rxSamples: analyzedLoaded.samples
+                    )
+                )
+                let usableLosses = monitorSnap.insertionLossCurve.compactMap { $0.isUsable ? $0.insertionLossDB : nil }
+                let meanLoss = usableLosses.isEmpty ? nil : (usableLosses.reduce(0.0, +) / Double(usableLosses.count))
+                let receipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
+                    scanItem: resultItem,
+                    sampleID: sampleID,
+                    txHandshake: boundTXHandshake,
+                    rxHandshake: boundRXHandshake,
+                    insertionLossMeanDB: meanLoss,
+                    attenuationBinCount: usableLosses.count
+                )
+
                 // Preserve EVERY scan (including rejected quality & non-liquid controls) — never silently drop!
                 history.insert(resultItem, at: 0)
                 if history.count > 500 {
                     history = Array(history.prefix(500))
                 }
                 historyStore.saveAll(history)
+                recordWaveformMonitorSnapshot(
+                    scanID: resultItem.id,
+                    runID: batchRunID,
+                    sampleID: sampleID,
+                    scanSequenceNumber: currentSeq,
+                    batchScanIndex: batchIdx,
+                    sampleRateHz: playTimes.scheduledSampleRateHz ?? actualRate,
+                    txReferenceID: assetMeta.assetID,
+                    txReferenceSHA256: assetMeta.sha256,
+                    txScheduledStartUptimeSec: playTimes.startUptimeSeconds,
+                    txScheduledEndUptimeSec: playTimes.endUptimeSeconds,
+                    txSamples: playTimes.scheduledTXSamples,
+                    rxSamples: capturedSamples,
+                    preRollFrames: preRollFrames,
+                    temperatureInsignia: resultItem.temperatureInsignia,
+                    geometryCondition: geometryCondition,
+                    routeSummary: "\(routeSnapshot.outputPortName) -> \(routeSnapshot.inputPortName)",
+                    txHandshake: boundTXHandshake,
+                    rxHandshake: boundRXHandshake,
+                    librarySearchReceipt: receipt
+                )
                 lastResultItem = resultItem
                 scanProgress = Double(batchIdx) / Double(targetCount)
             }
@@ -1658,5 +1873,81 @@ public final class ConsumerScanCoordinator: ObservableObject {
         default:
             return "Could not capture a clean sound reflection (\(failure.localizedDescription)). Please unplug any audio accessories, turn up media volume, and try again."
         }
+    }
+
+    // MARK: - Read-Only Waveform Monitor Integration (Observer Only)
+
+    public func waveformMonitorRecord(for item: ConsumerScanItem? = nil) -> WaveformMonitorCaptureRecord {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "45"
+        let appVersion = "\(ver) (\(build))"
+        return waveformPairStore.record(
+            forScanID: item?.id,
+            expectedRunID: item?.batchRunID,
+            sampleID: item?.scanSequenceNumber.map { String(format: "SCAN_%04d", $0) },
+            scanSequenceNumber: item?.scanSequenceNumber,
+            batchScanIndex: item?.batchScanIndex,
+            appVersion: appVersion,
+            geometryCondition: item?.geometryCondition,
+            temperatureInsignia: item?.temperatureInsignia,
+            idlePreviewBuilder: { WaveformMonitorLiveController.defaultPreviewRecord(appVersion: appVersion) }
+        )
+    }
+
+    private func recordWaveformMonitorSnapshot(
+        scanID: UUID,
+        runID: String,
+        sampleID: String,
+        scanSequenceNumber: Int,
+        batchScanIndex: Int,
+        sampleRateHz: Double,
+        txReferenceID: String,
+        txReferenceSHA256: String,
+        txScheduledStartUptimeSec: Double,
+        txScheduledEndUptimeSec: Double,
+        txSamples: [Float],
+        rxSamples: [Float],
+        preRollFrames: Int,
+        temperatureInsignia: TemperatureInsigniaAssessment?,
+        geometryCondition: String?,
+        routeSummary: String,
+        txHandshake: TXHandshakeVerification? = nil,
+        rxHandshake: RXLibraryHandshakeVerification? = nil,
+        librarySearchReceipt: LibrarySearchReceipt? = nil
+    ) {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "45"
+        let provenance: WaveformTXBufferProvenance = txSamples.isEmpty
+            ? .unavailableMissingRawCapture
+            : .scheduledExactScanBuffer
+        let record = WaveformMonitorCaptureRecord(
+            id: scanID,
+            capturedAt: Date(),
+            runID: runID,
+            sampleID: sampleID,
+            scanSequenceNumber: scanSequenceNumber,
+            batchScanIndex: batchScanIndex,
+            appVersion: "\(ver) (\(build))",
+            sampleRateHz: sampleRateHz,
+            channelCount: 1,
+            txReferenceID: txReferenceID,
+            txReferenceSHA256: txReferenceSHA256,
+            txBufferProvenance: provenance,
+            txScheduledStartUptimeSec: txScheduledStartUptimeSec,
+            txScheduledEndUptimeSec: txScheduledEndUptimeSec,
+            txSamples: txSamples,
+            rxSamples: rxSamples,
+            preRollFrames: preRollFrames,
+            expectedEchoWindowUS: [1_369.9, 1_875.0],
+            pickerGateStatus: .notRunGated("P2-G0 NOT_RUN"),
+            audioRouteSummary: routeSummary,
+            temperatureInsignia: temperatureInsignia,
+            geometryCondition: geometryCondition,
+            txHandshake: txHandshake,
+            rxHandshake: rxHandshake,
+            librarySearchReceipt: librarySearchReceipt
+        )
+        waveformPairStore.store(record)
+        latestWaveformMonitorRecord = record
     }
 }
