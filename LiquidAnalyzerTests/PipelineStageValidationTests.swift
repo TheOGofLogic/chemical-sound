@@ -843,15 +843,16 @@ final class PipelineStageValidationTests: XCTestCase {
             thresholds: config.thresholds,
             mode: .quickScan1
         )
-        guard rxHS.isVerified, searchReceipt.compatibleProfilesCount >= 1, searchReceipt.profilesEvaluatedCount == searchReceipt.compatibleProfilesCount else {
+        guard rxHS.isVerified, searchReceipt.totalCompatibleProfilesCount >= 1, searchReceipt.profilesSearchedCount == searchReceipt.totalCompatibleProfilesCount else {
             receipts.append(StageValidationReceipt(stage: .stage4LibrarySearch, status: .fail, reasonCodes: ["STAGE4_LIBRARY_SEARCH_COVERAGE_FAIL"], inputDigestSHA256: dRX.sha256, outputDigestSHA256: config.library.libraryHashSHA256, detail: "Compatible library search coverage incomplete."))
             appendNotExecuted(from: .stage4LibrarySearch)
             return PipelineExecutionReport(testModeBanner: config.testModeBanner, stageReceipts: receipts, firstFailingStage: .stage4LibrarySearch, finalDecision: decision, searchReceipt: searchReceipt)
         }
-        receipts.append(StageValidationReceipt(stage: .stage4LibrarySearch, status: .pass, reasonCodes: ["STAGE4_ALL_COMPATIBLE_SEARCHED"], inputDigestSHA256: dRX.sha256, outputDigestSHA256: config.library.libraryHashSHA256, detail: "Evaluated \(searchReceipt.profilesEvaluatedCount)/\(searchReceipt.compatibleProfilesCount) compatible profiles."))
+        receipts.append(StageValidationReceipt(stage: .stage4LibrarySearch, status: .pass, reasonCodes: ["STAGE4_ALL_COMPATIBLE_SEARCHED"], inputDigestSHA256: dRX.sha256, outputDigestSHA256: config.library.libraryHashSHA256, detail: "Evaluated \(searchReceipt.profilesSearchedCount)/\(searchReceipt.totalCompatibleProfilesCount) compatible profiles."))
 
         // STAGE 5: Score Match Oracle
-        guard let topProfile = config.library.profiles.first,
+        guard let decision,
+              let topProfile = config.library.profiles.first,
               let reportedTop = decision.topCandidateScore else {
             receipts.append(StageValidationReceipt(stage: .stage5ScoreMatch, status: .fail, reasonCodes: ["STAGE5_TOP_SCORE_MISSING"], inputDigestSHA256: config.library.libraryHashSHA256, outputDigestSHA256: nil, detail: "No candidate score produced."))
             appendNotExecuted(from: .stage5ScoreMatch)
