@@ -990,6 +990,11 @@ public struct ConsumerScanFlowView: View {
                                 .padding(.horizontal, 16)
                             }
 
+                            BoundedReasoningSummaryCardView(
+                                bundle: coordinator.resolveOrEvaluateBoundedBundle(for: item)
+                            )
+                            .padding(.horizontal, 16)
+
                             AcousticResponseDashboardView(
                                 result: response,
                                 comparison: baselineComparison
@@ -1492,6 +1497,149 @@ private struct CalibrateKnownStandardSheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct BoundedReasoningSummaryCardView: View {
+    let bundle: ConsumerBoundedReasoningBundle?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let bundle {
+                let assessment = bundle.boundedAssessment
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Bounded Interpretation")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.14, green: 0.20, blue: 0.32))
+                    Spacer()
+                    Text(assessment.interpretationState.rawValue)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(interpretationColor(assessment.interpretationState).opacity(0.14), in: Capsule())
+                        .foregroundStyle(interpretationColor(assessment.interpretationState))
+                }
+
+                Text(assessment.explanationReceipt.permittedStatement)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 8) {
+                    labelPill("Evidence: \(assessment.evidenceState.rawValue)", color: .secondary)
+                    labelPill(assessment.supportTier.rawValue, color: .secondary)
+                }
+
+                if let rule = assessment.triggeredAbstentionRule {
+                    Text("Abstention Rule: \(rule.rawValue)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.orange)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("5-Axis Evidence Vector (No Hidden % Score)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    axisRow("Integrity", assessment.confidenceVector.integrity.rawValue)
+                    axisRow("Completeness", assessment.confidenceVector.completeness.rawValue)
+                    axisRow("Class Fit", assessment.confidenceVector.classFit.rawValue)
+                    axisRow("Separation", assessment.confidenceVector.separation.rawValue)
+                    axisRow("Contradiction", assessment.confidenceVector.contradiction.rawValue)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Channel Provenance")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Channel A: \(assessment.channelProvenance.channelA.channel.rawValue) (\(assessment.channelProvenance.channelA.couplingQualityState.rawValue))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if let chB = assessment.channelProvenance.channelB {
+                        Text("Channel B: \(chB.channel.rawValue) (\(chB.couplingQualityState.rawValue), \(chB.isExperimentallyValidated ? "Validated" : "Unvalidated Design Only"))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Channel B: Absent / Unvalidated (Structural/Contact Design Only)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                DisclosureGroup("5-Question Explanation & Legacy Receipt") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Q1 Observed: \(assessment.explanationReceipt.q1WhatWasObserved)")
+                        Text("Q2 Resembled: \(assessment.explanationReceipt.q2WhatDidItResemble)")
+                        Text("Q3 Contradictions: \(assessment.explanationReceipt.q3WhatContradictedMatch)")
+                        Text("Q4 Alternatives: \(assessment.explanationReceipt.q4AlternativesConsidered)")
+                        Text("Q5 Outcome: \(assessment.explanationReceipt.q5WhyOutcome)")
+                        Divider()
+                        Text("Legacy Disposition: \(bundle.legacyDecision.disposition.rawValue)")
+                        Text("Learning Mode: \(assessment.explanationReceipt.learningStatus)")
+                        Text("Library SHA-256: \(String(assessment.explanationReceipt.activeLibraryDigestSHA256.prefix(16)))...")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                }
+                .font(.caption.weight(.semibold))
+            } else {
+                HStack {
+                    Text("Bounded Interpretation")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.14, green: 0.20, blue: 0.32))
+                    Spacer()
+                    labelPill("RECEIPT UNAVAILABLE", color: .secondary)
+                }
+                Text("Historical scan without an in-memory TX/RX handshake receipt. Run a new live scan to inspect full 9-state bounded assessment and 5-axis evidence vector.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func labelPill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.12), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private func axisRow(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption2.monospaced().weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+    }
+
+    private func interpretationColor(_ state: InterpretationState) -> Color {
+        switch state {
+        case .identified:
+            return .green
+        case .resembles:
+            return .blue
+        case .ambiguous, .contextChange, .insufficientEvidence:
+            return .orange
+        case .unknown, .repeatedUnknown:
+            return .purple
+        case .measurementDegraded, .conflictingEvidence:
+            return .red
         }
     }
 }

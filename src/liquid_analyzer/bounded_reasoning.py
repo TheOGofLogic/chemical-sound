@@ -14,7 +14,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .library_comparator import LiquidProfileLibrary, SingleReadingDecision
+from .library_comparator import (
+    AppliedThresholds,
+    LiquidProfileLibrary,
+    LiquidReading,
+    SingleReadingDecision,
+    evaluate_single_reading,
+)
 
 SLICE1_SCHEMA_VERSION = "LA-SLICE1-REASONING-1.0"
 PROTOCOL_PARENT_VERSION = "LA-INTERPRETATION-AND-LEARNING-PROTOCOL-v0.2"
@@ -513,4 +519,81 @@ def evaluate_bounded_reasoning(
         top_candidate_label=None if top_entry is None else top_entry.liquid_label,
         reason_codes=dedup_reasons,
         explanation_receipt=receipt,
+    )
+
+
+@dataclass(frozen=True)
+class ConsumerPipelineWiringResult:
+    """Slice 2 read-only pipeline result pairing legacy decision with bounded assessment."""
+
+    legacy_decision: SingleReadingDecision
+    bounded_assessment: BoundedReasoningAssessment
+    store_b_hash_before: str
+    store_b_hash_after: str
+    thresholds_hash_before: str
+    thresholds_hash_after: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "legacy_decision": self.legacy_decision.to_dict(),
+            "bounded_assessment": self.bounded_assessment.to_dict(),
+            "store_b_hash_before": self.store_b_hash_before,
+            "store_b_hash_after": self.store_b_hash_after,
+            "thresholds_hash_before": self.thresholds_hash_before,
+            "thresholds_hash_after": self.thresholds_hash_after,
+        }
+
+
+def evaluate_consumer_pipeline(
+    reading: LiquidReading,
+    library: LiquidProfileLibrary,
+    dual_channel: DualChannelEvidenceContext | None = None,
+    thresholds: AppliedThresholds | None = None,
+    mode: str = "quickScan1",
+    tx_handshake_verified: bool = True,
+    rx_handshake_verified: bool = True,
+) -> ConsumerPipelineWiringResult:
+    """Slice 2 read-only consumer wiring entry point preserving legacy decisions & immutable Store B."""
+
+    active_thresholds = thresholds if thresholds is not None else AppliedThresholds()
+    store_b_hash_before = library.library_hash_sha256
+    thresholds_hash_before = active_thresholds.configuration_hash_sha256
+
+    resolved_channel = dual_channel if dual_channel is not None else DualChannelEvidenceContext(
+        channel_a=ChannelEvidenceDescriptor.default_airborne_present(container_spec=reading.geometry_condition),
+        channel_b=None,
+        cross_channel_agreement="SINGLE_CHANNEL_A_ONLY",
+    )
+
+    if not tx_handshake_verified or not rx_handshake_verified:
+        blocked_reading = LiquidReading(
+            **{
+                **reading.__dict__,
+                "quality_status": "INVALID",
+                "quality_flags": list(reading.quality_flags) + ["HANDSHAKE_VERIFICATION_FAILED"],
+            }
+        )
+        legacy_decision = evaluate_single_reading(
+            blocked_reading, library, thresholds=active_thresholds, mode=mode
+        )
+    else:
+        legacy_decision = evaluate_single_reading(
+            reading, library, thresholds=active_thresholds, mode=mode
+        )
+
+    bounded = evaluate_bounded_reasoning(
+        decision=legacy_decision,
+        library=library,
+        dual_channel=resolved_channel,
+        tx_handshake_verified=tx_handshake_verified,
+        rx_handshake_verified=rx_handshake_verified,
+    )
+
+    return ConsumerPipelineWiringResult(
+        legacy_decision=legacy_decision,
+        bounded_assessment=bounded,
+        store_b_hash_before=store_b_hash_before,
+        store_b_hash_after=library.library_hash_sha256,
+        thresholds_hash_before=thresholds_hash_before,
+        thresholds_hash_after=active_thresholds.configuration_hash_sha256,
     )

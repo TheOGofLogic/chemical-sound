@@ -155,7 +155,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
     @Published public var lastCompilerStatusBanner: String? = nil
     @Published public private(set) var latestWaveformMonitorRecord: WaveformMonitorCaptureRecord? = nil
+    @Published public private(set) var latestBoundedAssessment: BoundedReasoningAssessment? = nil
+    @Published public private(set) var latestLegacyDecision: SingleReadingDecision? = nil
+    @Published public private(set) var latestSearchReceipt: LibrarySearchReceipt? = nil
     private let waveformPairStore = WaveformScanPairStore(capacity: 20)
+    private var boundedBundlesByScanID: [UUID: ConsumerBoundedReasoningBundle] = [:]
 
     public struct CompilerTrainingRequest: Sendable {
         public let chemicalRecordID: String
@@ -1568,6 +1572,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                         rxHandshake: emptyRXHandshake,
                         librarySearchReceipt: failReceipt
                     )
+                    recordFailedHandshakeBoundedState(receipt: failReceipt, geometryCondition: geometryCondition)
                     flowStep = .home
                     scanProgress = 0.0
                     consumerAlertMessage = "TX_HANDSHAKE_FAILED: \(txHandshake.failureReasons.joined(separator: ", ")). Scan rejected before classification."
@@ -1659,6 +1664,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                         rxHandshake: rxHandshake,
                         librarySearchReceipt: failReceipt
                     )
+                    recordFailedHandshakeBoundedState(receipt: failReceipt, geometryCondition: geometryCondition)
                     flowStep = .home
                     scanProgress = 0.0
                     consumerAlertMessage = "LIBRARY_INPUT_HANDSHAKE_FAILED: \(rxHandshake.failureReasons.joined(separator: ", ")). Classification rejected."
@@ -1730,6 +1736,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     rxHandshake: boundRXHandshake,
                     insertionLossMeanDB: meanLoss,
                     attenuationBinCount: usableLosses.count
+                )
+                let _ = evaluateConsumerScanWithBoundedReasoning(
+                    scanItem: resultItem,
+                    searchReceipt: receipt,
+                    dualChannel: nil
                 )
 
                 // Preserve EVERY scan (including rejected quality & non-liquid controls) — never silently drop!
@@ -1893,6 +1904,127 @@ public final class ConsumerScanCoordinator: ObservableObject {
             temperatureInsignia: item?.temperatureInsignia,
             idlePreviewBuilder: { WaveformMonitorLiveController.defaultPreviewRecord(appVersion: appVersion) }
         )
+    }
+
+    // MARK: - Slice 2 Bounded Reasoning Consumer Pipeline Wiring (`LA-ILP-v0.2`, Read-Only)
+
+    /// Returns a cached Slice 2 `ConsumerBoundedReasoningBundle` for `item` if present.
+    public func boundedBundle(for item: ConsumerScanItem) -> ConsumerBoundedReasoningBundle? {
+        boundedBundlesByScanID[item.id]
+    }
+
+    /// Evaluates `scanItem` + `searchReceipt` through `BoundedReasoningEvaluator.evaluateConsumerScan`
+    /// with default Channel A (airborne) provenance, Channel B `nil`, and ZERO Store B/C mutations.
+    @discardableResult
+    public func evaluateConsumerScanWithBoundedReasoning(
+        scanItem: ConsumerScanItem,
+        searchReceipt: LibrarySearchReceipt,
+        dualChannel: DualChannelEvidenceContext? = nil,
+        thresholds: AppliedThresholds = .provisionalDefault
+    ) -> ConsumerBoundedReasoningBundle {
+        let bundle = BoundedReasoningEvaluator.evaluateConsumerScan(
+            scanItem: scanItem,
+            searchReceipt: searchReceipt,
+            calibratedPrototypeCount: calibratedPrototypes.count,
+            dualChannel: dualChannel,
+            thresholds: thresholds
+        )
+        boundedBundlesByScanID[scanItem.id] = bundle
+        latestSearchReceipt = bundle.searchReceipt
+        latestLegacyDecision = bundle.legacyDecision
+        latestBoundedAssessment = bundle.boundedAssessment
+        return bundle
+    }
+
+    /// Evaluates a direct `LiquidReading` + `LiquidProfileLibrary` through
+    /// `BoundedReasoningEvaluator.evaluateConsumerPipeline` preserving legacy `SingleReadingDecision`,
+    /// `LibrarySearchReceipt`, and `BoundedReasoningAssessment` side-by-side with zero Store B/C mutations.
+    @discardableResult
+    public func evaluateDirectReadingWithBoundedReasoning(
+        captureID: UUID = UUID(),
+        runID: String = "CONSUMER_DIRECT_RUN",
+        sampleID: String = "CONSUMER_DIRECT_READ",
+        reading: LiquidReading,
+        library: LiquidProfileLibrary,
+        txHandshake: TXHandshakeVerification,
+        rxHandshake: RXLibraryHandshakeVerification,
+        dualChannel: DualChannelEvidenceContext? = nil,
+        thresholds: AppliedThresholds = .provisionalDefault,
+        mode: AnalyzerMode = .quickScan1
+    ) -> ConsumerBoundedReasoningBundle {
+        let bundle = BoundedReasoningEvaluator.evaluateConsumerPipeline(
+            captureID: captureID,
+            runID: runID,
+            sampleID: sampleID,
+            reading: reading,
+            library: library,
+            txHandshake: txHandshake,
+            rxHandshake: rxHandshake,
+            dualChannel: dualChannel,
+            thresholds: thresholds,
+            mode: mode
+        )
+        boundedBundlesByScanID[captureID] = bundle
+        latestSearchReceipt = bundle.searchReceipt
+        latestLegacyDecision = bundle.legacyDecision
+        latestBoundedAssessment = bundle.boundedAssessment
+        return bundle
+    }
+
+    /// Resolves a read-only `ConsumerBoundedReasoningBundle` for `item` from memory cache or
+    /// stored `WaveformScanPairStore` receipt without mutating Store B prototypes or Store C history.
+    public func resolveOrEvaluateBoundedBundle(for item: ConsumerScanItem) -> ConsumerBoundedReasoningBundle? {
+        if let cached = boundedBundlesByScanID[item.id] {
+            return cached
+        }
+        guard let storedReceipt = waveformPairStore.record(
+            forScanID: item.id,
+            expectedRunID: item.batchRunID,
+            sampleID: nil
+        )?.librarySearchReceipt else {
+            return nil
+        }
+        return BoundedReasoningEvaluator.evaluateConsumerScan(
+            scanItem: item,
+            searchReceipt: storedReceipt,
+            calibratedPrototypeCount: calibratedPrototypes.count,
+            dualChannel: nil,
+            thresholds: .provisionalDefault
+        )
+    }
+
+    private func recordFailedHandshakeBoundedState(
+        receipt: LibrarySearchReceipt,
+        geometryCondition: String
+    ) {
+        let reading = LiquidReading(
+            readingID: receipt.captureID.uuidString,
+            timestampISO: ISO8601DateFormatter().string(from: Date()),
+            geometryCondition: geometryCondition,
+            couplingMode: AcousticChannelKind.channelA_Airborne.rawValue,
+            rawWaveformSHA256: receipt.rxHandshake.rxCapturedSHA256
+        )
+        let bundle = BoundedReasoningEvaluator.evaluateConsumerPipeline(
+            captureID: receipt.captureID,
+            runID: receipt.runID,
+            sampleID: receipt.sampleID,
+            reading: reading,
+            library: LiquidProfileLibrary(libraryID: "CONSUMER_ON_DEVICE_PROTOTYPES", profiles: []),
+            txHandshake: receipt.txHandshake,
+            rxHandshake: receipt.rxHandshake,
+            dualChannel: DualChannelEvidenceContext(
+                channelA: .defaultAirbornePresent(containerSpec: geometryCondition),
+                channelB: nil,
+                crossChannelAgreement: .singleChannelAOnly,
+                isCandidateStoreBEntryValidated: !calibratedPrototypes.isEmpty
+            ),
+            thresholds: .provisionalDefault,
+            mode: .quickScan1
+        )
+        boundedBundlesByScanID[receipt.captureID] = bundle
+        latestSearchReceipt = bundle.searchReceipt
+        latestLegacyDecision = bundle.legacyDecision
+        latestBoundedAssessment = bundle.boundedAssessment
     }
 
     private func recordWaveformMonitorSnapshot(

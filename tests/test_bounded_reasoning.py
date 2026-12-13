@@ -10,8 +10,10 @@ from liquid_analyzer.bounded_reasoning import (
     ChannelEvidenceDescriptor,
     DualChannelEvidenceContext,
     evaluate_bounded_reasoning,
+    evaluate_consumer_pipeline,
 )
 from liquid_analyzer.library_comparator import (
+    AppliedThresholds,
     AttenuationPoint,
     GaussianFeatureDistribution,
     LiquidProfile,
@@ -297,6 +299,93 @@ class TestSlice1BoundedReasoning(unittest.TestCase):
         self.assertEqual(res_dis.evidence_state, "CONTRADICTORY")
         self.assertEqual(res_dis.interpretation_state, "CONFLICTING EVIDENCE")
         self.assertEqual(res_dis.triggered_abstention_rule, "A5_CRITICAL_MODALITY_OR_PHYSICS_CONTRADICTION")
+
+
+class TestSlice2ConsumerPipelineWiring(unittest.TestCase):
+    def test_01_consumer_pipeline_preserves_legacy_decision_channel_a_default_and_immutable_store_b(self) -> None:
+        p1 = make_profile()
+        p2 = make_profile(profile_id="MILK_BENCH_V1", label="Reference Milk", peak_mean_hz=14000.0, tof_mean_s=0.0014500)
+        lib = LiquidProfileLibrary(library_id="SLICE2_PY_LIB", profiles=[p1, p2])
+        thresholds = AppliedThresholds()
+        before_lib_hash = lib.library_hash_sha256
+        before_thresh_hash = thresholds.configuration_hash_sha256
+
+        result = evaluate_consumer_pipeline(make_reading(), lib, thresholds=thresholds, mode="quickScan1")
+
+        self.assertEqual(result.legacy_decision.disposition, "IDENTIFIED")
+        self.assertEqual(result.legacy_decision.identified_profile_id, "WATER_BENCH_V1")
+        self.assertEqual(result.bounded_assessment.evidence_state, "VALID")
+        self.assertEqual(result.bounded_assessment.interpretation_state, "IDENTIFIED")
+        self.assertEqual(result.bounded_assessment.support_tier, "HIGH EVIDENCE SUPPORT")
+        self.assertEqual(result.bounded_assessment.channel_provenance.channel_a.channel, "CHANNEL_A_AIRBORNE")
+        self.assertEqual(result.bounded_assessment.channel_provenance.channel_a.coupling_quality_state, "QUALIFIED")
+        self.assertIsNone(result.bounded_assessment.channel_provenance.channel_b)
+        self.assertEqual(result.bounded_assessment.channel_provenance.cross_channel_agreement, "SINGLE_CHANNEL_A_ONLY")
+        self.assertEqual(result.bounded_assessment.explanation_receipt.learning_status, "DISABLED_SLICE1_NON_LEARNING")
+        self.assertEqual(result.bounded_assessment.explanation_receipt.protocol_parent_sha256, PROTOCOL_PARENT_SHA256)
+        self.assertEqual(result.store_b_hash_before, before_lib_hash)
+        self.assertEqual(result.store_b_hash_after, before_lib_hash)
+        self.assertEqual(result.thresholds_hash_before, before_thresh_hash)
+        self.assertEqual(result.thresholds_hash_after, before_thresh_hash)
+        self.assertEqual(lib.library_hash_sha256, before_lib_hash)
+
+    def test_02_handshake_failure_fails_closed_at_rule_a1_and_never_identifies(self) -> None:
+        lib = LiquidProfileLibrary(library_id="SLICE2_PY_FAIL_LIB", profiles=[make_profile()])
+        before_hash = lib.library_hash_sha256
+
+        tx_fail = evaluate_consumer_pipeline(
+            make_reading(),
+            lib,
+            tx_handshake_verified=False,
+            rx_handshake_verified=True,
+        )
+        self.assertNotEqual(tx_fail.legacy_decision.disposition, "IDENTIFIED")
+        self.assertEqual(tx_fail.bounded_assessment.evidence_state, "DEGRADED")
+        self.assertEqual(tx_fail.bounded_assessment.interpretation_state, "MEASUREMENT DEGRADED")
+        self.assertEqual(tx_fail.bounded_assessment.triggered_abstention_rule, "A1_INTEGRITY_FAILURE")
+        self.assertEqual(tx_fail.store_b_hash_before, before_hash)
+        self.assertEqual(tx_fail.store_b_hash_after, before_hash)
+
+        rx_fail = evaluate_consumer_pipeline(
+            make_reading(),
+            lib,
+            tx_handshake_verified=True,
+            rx_handshake_verified=False,
+        )
+        self.assertNotEqual(rx_fail.legacy_decision.disposition, "IDENTIFIED")
+        self.assertEqual(rx_fail.bounded_assessment.evidence_state, "DEGRADED")
+        self.assertEqual(rx_fail.bounded_assessment.interpretation_state, "MEASUREMENT DEGRADED")
+        self.assertEqual(rx_fail.bounded_assessment.triggered_abstention_rule, "A1_INTEGRITY_FAILURE")
+
+    def test_03_empty_store_b_and_unresolved_context_propagate_through_consumer_pipeline(self) -> None:
+        empty_lib = LiquidProfileLibrary(library_id="EMPTY_STORE_B", profiles=[])
+        empty_res = evaluate_consumer_pipeline(make_reading(), empty_lib)
+        self.assertEqual(empty_res.bounded_assessment.evidence_state, "MISSING")
+        self.assertEqual(empty_res.bounded_assessment.interpretation_state, "INSUFFICIENT EVIDENCE")
+        self.assertEqual(empty_res.bounded_assessment.triggered_abstention_rule, "A2_ESSENTIAL_ATTRIBUTE_OR_COMPATIBILITY_MISSING")
+
+        curve = ThermalFeatureCurve(linear_coeff_per_c=2.0, quadratic_coeff_per_c2=0.5)
+        t_model = ThermalCompensationModel(
+            is_calibrated=True,
+            calibration_id="CAL_SLICE2",
+            calibration_anchor_id="ANCHOR_SLICE2",
+            anchor_stable=True,
+            reference_temperature_c=20.0,
+            validated_min_temp_c=15.0,
+            validated_max_temp_c=30.0,
+            calibration_sample_count=20,
+            feature_curves={"peak_frequency_hz": curve},
+        )
+        ctx_lib = LiquidProfileLibrary(library_id="CTX_LIB", profiles=[make_profile(thermal_model=t_model)])
+        unresolved_reading = make_reading(temp_c=22.0, secondary_temp_c=22.0, anchor_stable=False)
+        ctx_res = evaluate_consumer_pipeline(
+            unresolved_reading,
+            ctx_lib,
+            dual_channel=DualChannelEvidenceContext(has_validated_context_shift_evidence=True),
+        )
+        self.assertEqual(ctx_res.bounded_assessment.evidence_state, "CONTEXT_UNRESOLVED")
+        self.assertEqual(ctx_res.bounded_assessment.interpretation_state, "INSUFFICIENT EVIDENCE")
+        self.assertEqual(ctx_res.bounded_assessment.triggered_abstention_rule, "A3_CONTEXT_UNRESOLVED")
 
 
 if __name__ == "__main__":

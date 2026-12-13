@@ -632,3 +632,255 @@ public enum BoundedReasoningEvaluator {
         a.couplingQualityState == .contradictory || (b?.isPresent == true && b?.couplingQualityState == .contradictory)
     }
 }
+
+// MARK: - Slice 2 Consumer Pipeline Wiring Bundle & Adapter
+
+/// Non-learning Slice 2 bundle pairing legacy comparator/receipt outputs with the new bounded assessment
+/// and immutable Store B / thresholds digest snapshots.
+public struct ConsumerBoundedReasoningBundle: Codable, Equatable, Sendable {
+    public let legacyDecision: SingleReadingDecision
+    public let searchReceipt: LibrarySearchReceipt
+    public let boundedAssessment: BoundedReasoningAssessment
+    public let storeBHashBefore: String
+    public let storeBHashAfter: String
+    public let thresholdsHashBefore: String
+    public let thresholdsHashAfter: String
+
+    private enum CodingKeys: String, CodingKey {
+        case legacyDecision = "legacy_decision"
+        case searchReceipt = "search_receipt"
+        case boundedAssessment = "bounded_assessment"
+        case storeBHashBefore = "store_b_hash_before"
+        case storeBHashAfter = "store_b_hash_after"
+        case thresholdsHashBefore = "thresholds_hash_before"
+        case thresholdsHashAfter = "thresholds_hash_after"
+    }
+}
+
+extension BoundedReasoningEvaluator {
+
+    /// Slice 2 wiring for direct `LiquidReading` + `LiquidProfileLibrary` evaluation.
+    /// Defaults acquisition provenance strictly to Channel A airborne; never mutates Store B or thresholds.
+    public static func evaluateConsumerPipeline(
+        captureID: UUID = UUID(),
+        runID: String = "CONSUMER_RUN",
+        sampleID: String = "CONSUMER_SCAN",
+        reading: LiquidReading,
+        library: LiquidProfileLibrary,
+        txHandshake: TXHandshakeVerification,
+        rxHandshake: RXLibraryHandshakeVerification,
+        dualChannel: DualChannelEvidenceContext? = nil,
+        thresholds: AppliedThresholds = .provisionalDefault,
+        mode: AnalyzerMode = .quickScan1
+    ) -> ConsumerBoundedReasoningBundle {
+        let storeBHashBefore = library.libraryHashSHA256
+        let thresholdsHashBefore = thresholds.configurationHashSHA256
+        let resolvedChannel = dualChannel ?? DualChannelEvidenceContext(
+            channelA: .defaultAirbornePresent(containerSpec: reading.geometryCondition),
+            channelB: nil,
+            crossChannelAgreement: .singleChannelAOnly
+        )
+
+        let (rawDecision, receipt) = SignalHandshakeEvaluator.evaluateWithReceipt(
+            captureID: captureID,
+            runID: runID,
+            sampleID: sampleID,
+            txHandshake: txHandshake,
+            rxHandshake: rxHandshake,
+            reading: reading,
+            library: library,
+            thresholds: thresholds,
+            mode: mode
+        )
+
+        let preservedDecision: SingleReadingDecision
+        if let rawDecision {
+            preservedDecision = rawDecision
+        } else {
+            let blockedReading = LiquidReading(
+                readingID: reading.readingID,
+                timestampISO: reading.timestampISO,
+                datasetPartition: reading.datasetPartition,
+                temperatureC: reading.temperatureC,
+                secondaryTemperatureC: reading.secondaryTemperatureC,
+                temperatureAnchorStable: reading.temperatureAnchorStable,
+                thermalEvidenceConflicting: reading.thermalEvidenceConflicting,
+                resonanceFrequencyHz: reading.resonanceFrequencyHz,
+                peakFrequencyHz: reading.peakFrequencyHz,
+                transmittedAmplitude: reading.transmittedAmplitude,
+                receivedAmplitude: reading.receivedAmplitude,
+                normalizedAmplitude: reading.normalizedAmplitude,
+                referenceFrequencyHz: reading.referenceFrequencyHz,
+                insertionLossDB: reading.insertionLossDB,
+                attenuationSpectrum: reading.attenuationSpectrum,
+                timeOfFlightSeconds: reading.timeOfFlightSeconds,
+                waveformShapeScore: reading.waveformShapeScore,
+                spectralShape: reading.spectralShape,
+                thermalResponse: reading.thermalResponse,
+                acousticPathLengthMeters: reading.acousticPathLengthMeters,
+                geometryCondition: reading.geometryCondition,
+                couplingMode: reading.couplingMode,
+                geometryDeviationMM: reading.geometryDeviationMM,
+                snrDB: reading.snrDB,
+                clippingFraction: reading.clippingFraction,
+                qualityStatus: .invalid,
+                qualityFlags: reading.qualityFlags + receipt.qualityFailures,
+                outlierFlag: reading.outlierFlag,
+                outlierReason: reading.outlierReason,
+                rawWaveformSHA256: reading.rawWaveformSHA256
+            )
+            preservedDecision = LiquidLibraryComparator.evaluateSingleReading(
+                reading: blockedReading,
+                library: library,
+                thresholds: thresholds,
+                mode: mode
+            )
+        }
+
+        let bounded = evaluate(
+            decision: preservedDecision,
+            library: library,
+            searchReceipt: receipt,
+            dualChannel: resolvedChannel,
+            txHandshakeVerified: txHandshake.isVerified,
+            rxHandshakeVerified: rxHandshake.isVerified
+        )
+
+        return ConsumerBoundedReasoningBundle(
+            legacyDecision: preservedDecision,
+            searchReceipt: receipt,
+            boundedAssessment: bounded,
+            storeBHashBefore: storeBHashBefore,
+            storeBHashAfter: library.libraryHashSHA256,
+            thresholdsHashBefore: thresholdsHashBefore,
+            thresholdsHashAfter: thresholds.configurationHashSHA256
+        )
+    }
+
+    /// Slice 2 live-consumer bridge wrapping `ConsumerScanItem` + `LibrarySearchReceipt`.
+    /// Defaults acquisition provenance strictly to Channel A airborne; leaves Channel B absent/unvalidated.
+    public static func evaluateConsumerScan(
+        scanItem: ConsumerScanItem,
+        searchReceipt: LibrarySearchReceipt,
+        calibratedPrototypeCount: Int,
+        dualChannel: DualChannelEvidenceContext? = nil,
+        thresholds: AppliedThresholds = .provisionalDefault
+    ) -> ConsumerBoundedReasoningBundle {
+        let geom = scanItem.geometryCondition ?? "STATIONARY_15IN_BASELINE"
+        let resolvedChannel = dualChannel ?? DualChannelEvidenceContext(
+            channelA: .defaultAirbornePresent(containerSpec: geom),
+            channelB: nil,
+            crossChannelAgreement: .singleChannelAOnly,
+            isCandidateStoreBEntryValidated: calibratedPrototypeCount > 0 || !searchReceipt.compatibleProfilesSearched.isEmpty
+        )
+        let tempInsignia = scanItem.temperatureInsignia ?? TemperatureInsigniaEvaluator.assessPassiveBounds(
+            temperatureC: nil,
+            secondaryTemperatureC: nil,
+            anchorStable: true,
+            hasConflictingEvidence: false
+        )
+        let activeSNR = scanItem.measuredFeatures?.activeSNRDB ?? (scanItem.status == .unclearScan ? 0.0 : 20.0)
+        let clippedFrac: Double = (scanItem.measuredFeatures?.clippedSamples ?? 0) > 0 ? 0.05 : 0.0
+        let readingSnapshot = LiquidReading(
+            readingID: scanItem.id.uuidString,
+            temperatureC: tempInsignia.measuredTemperatureC,
+            resonanceFrequencyHz: scanItem.measuredCentroidHz,
+            peakFrequencyHz: scanItem.measuredPeakHz,
+            normalizedAmplitude: scanItem.measuredFeatures.map { pow(10.0, $0.echoRMSDBFS / 20.0) },
+            geometryCondition: geom,
+            couplingMode: "AIRBORNE",
+            snrDB: activeSNR,
+            clippingFraction: clippedFrac,
+            qualityStatus: (scanItem.status == .unclearScan || !searchReceipt.qualityFailures.isEmpty) ? .invalid : .valid,
+            qualityFlags: searchReceipt.qualityFailures
+        )
+
+        let bridgeProfiles: [LiquidProfile] = searchReceipt.compatibleProfilesSearched.map { entry in
+            LiquidProfile(
+                profileID: entry.profileID,
+                liquidLabel: entry.liquidLabel,
+                geometryCondition: geom,
+                couplingMode: "AIRBORNE",
+                featureDistributions: [:]
+            )
+        }
+        let bridgeLibrary = LiquidProfileLibrary(
+            libraryID: "CONSUMER_STORE_B_BRIDGE",
+            profiles: bridgeProfiles
+        )
+        let storeBHash = searchReceipt.libraryHashSHA256 ?? bridgeLibrary.libraryHashSHA256
+        let thresholdsHash = thresholds.configurationHashSHA256
+
+        let scores = searchReceipt.compatibleProfilesSearched.map { entry in
+            CandidateScore(
+                profileID: entry.profileID,
+                liquidLabel: entry.liquidLabel,
+                totalScore: entry.totalScore,
+                featureScores: Dictionary(
+                    uniqueKeysWithValues: entry.featureExplanations.compactMap { exp in
+                        exp.similarityScore.map { (exp.featureKey, $0) }
+                    }
+                ),
+                attenuationSpectrumScore: entry.attenuationSpectrumScore,
+                temperatureInsigniaState: entry.temperatureInsigniaState,
+                criticalFailures: entry.criticalFailures,
+                missingFeatures: entry.missingFeatures
+            )
+        }
+
+        let qcFail = !searchReceipt.txHandshake.isVerified ||
+            !searchReceipt.rxHandshake.isVerified ||
+            !searchReceipt.qualityFailures.isEmpty ||
+            scanItem.status == .unclearScan
+        let tempFail = tempInsignia.failsClosed && !scores.isEmpty
+        let idOutcome: ThresholdOutcome = searchReceipt.finalDisposition == .identified ? .pass : .fail
+        let sepOutcome: ThresholdOutcome = searchReceipt.scoreSeparation.map {
+            $0 + 1e-12 >= thresholds.minimumWinnerSeparation ? .pass : .fail
+        } ?? .notEvaluated
+        let critOutcome: ThresholdOutcome = searchReceipt.rejectedFields.isEmpty ? .pass : .fail
+
+        let legacyDecision = SingleReadingDecision(
+            readingSnapshot: readingSnapshot,
+            modeUsed: .quickScan1,
+            confirmationTier: .singleScanScreened,
+            disposition: searchReceipt.finalDisposition,
+            identifiedProfileID: searchReceipt.finalDisposition == .identified ? searchReceipt.topCandidateProfileID : nil,
+            identifiedLabel: searchReceipt.finalDisposition == .identified ? searchReceipt.topCandidateLabel : nil,
+            topCandidateScore: searchReceipt.topCandidateScore,
+            secondCandidateScore: searchReceipt.runnerUpScore,
+            scoreSeparation: searchReceipt.scoreSeparation,
+            candidateScores: scores,
+            appliedThresholds: thresholds,
+            cutoffEvaluation: CutoffEvaluation(
+                qualityOutcome: qcFail ? .fail : .pass,
+                temperatureOutcome: tempFail ? .fail : .pass,
+                identificationScoreOutcome: idOutcome,
+                winnerSeparationOutcome: sepOutcome,
+                criticalFeaturesOutcome: critOutcome,
+                reasonCodes: searchReceipt.reasonCodes
+            ),
+            temperatureInsignia: tempInsignia,
+            reasonCodes: searchReceipt.reasonCodes,
+            libraryHashSHA256: storeBHash
+        )
+
+        let bounded = evaluate(
+            decision: legacyDecision,
+            library: bridgeLibrary,
+            searchReceipt: searchReceipt,
+            dualChannel: resolvedChannel,
+            txHandshakeVerified: searchReceipt.txHandshake.isVerified,
+            rxHandshakeVerified: searchReceipt.rxHandshake.isVerified
+        )
+
+        return ConsumerBoundedReasoningBundle(
+            legacyDecision: legacyDecision,
+            searchReceipt: searchReceipt,
+            boundedAssessment: bounded,
+            storeBHashBefore: storeBHash,
+            storeBHashAfter: storeBHash,
+            thresholdsHashBefore: thresholdsHash,
+            thresholdsHashAfter: thresholds.configurationHashSHA256
+        )
+    }
+}
