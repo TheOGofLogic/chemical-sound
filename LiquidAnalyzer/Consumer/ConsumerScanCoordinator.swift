@@ -1977,11 +1977,21 @@ public final class ConsumerScanCoordinator: ObservableObject {
         if let cached = boundedBundlesByScanID[item.id] {
             return cached
         }
-        guard let storedReceipt = waveformPairStore.record(
+        let currentAppVersion = appVersion
+        let record = waveformPairStore.record(
             forScanID: item.id,
             expectedRunID: item.batchRunID,
-            sampleID: nil
-        )?.librarySearchReceipt else {
+            sampleID: nil,
+            appVersion: currentAppVersion,
+            geometryCondition: item.geometryCondition,
+            temperatureInsignia: item.temperatureInsignia,
+            idlePreviewBuilder: {
+                WaveformMonitorLiveController.defaultPreviewRecord(appVersion: currentAppVersion)
+            }
+        )
+        guard record.txBufferProvenance != .unavailableMissingRawCapture,
+              record.verifyPairIntegrity(expectedScanID: item.id, expectedRunID: item.batchRunID),
+              let storedReceipt = record.librarySearchReceipt else {
             return nil
         }
         return BoundedReasoningEvaluator.evaluateConsumerScan(

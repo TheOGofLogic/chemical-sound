@@ -777,7 +777,9 @@ extension BoundedReasoningEvaluator {
             temperatureC: nil,
             secondaryTemperatureC: nil,
             anchorStable: true,
-            hasConflictingEvidence: false
+            hasConflictingEvidence: false,
+            minTempC: nil,
+            maxTempC: nil
         )
         let activeSNR = scanItem.measuredFeatures?.activeSNRDB ?? (scanItem.status == .unclearScan ? 0.0 : 20.0)
         let clippedFrac: Double = (scanItem.measuredFeatures?.clippedSamples ?? 0) > 0 ? 0.05 : 0.0
