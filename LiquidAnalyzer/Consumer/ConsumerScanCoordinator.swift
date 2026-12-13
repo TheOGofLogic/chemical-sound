@@ -1977,7 +1977,9 @@ public final class ConsumerScanCoordinator: ObservableObject {
         if let cached = boundedBundlesByScanID[item.id] {
             return cached
         }
-        let currentAppVersion = appVersion
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "45"
+        let currentAppVersion = "\(ver) (\(build))"
         let record = waveformPairStore.record(
             forScanID: item.id,
             expectedRunID: item.batchRunID,
@@ -1989,7 +1991,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 WaveformMonitorLiveController.defaultPreviewRecord(appVersion: currentAppVersion)
             }
         )
-        guard record.txBufferProvenance != .unavailableMissingRawCapture,
+        guard record.txBufferProvenance != WaveformTXBufferProvenance.unavailableMissingRawCapture,
               record.verifyPairIntegrity(expectedScanID: item.id, expectedRunID: item.batchRunID),
               let storedReceipt = record.librarySearchReceipt else {
             return nil
