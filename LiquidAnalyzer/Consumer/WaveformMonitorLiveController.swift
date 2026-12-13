@@ -88,6 +88,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
     @Published public var showTXTrace: Bool = true
     @Published public var showRXTrace: Bool = true
     @Published public var showLibraryTrace: Bool = true
+    @Published public var rxBoundaryTraceMode: RXBoundaryTraceMode = .overlayAB
 
     public let libraryReferences: [WaveformLibraryReference]
 
@@ -248,6 +249,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
         if showTXTrace { visible.append("Digital TX Reference") }
         if showRXTrace { visible.append("Recorded RX Waveform") }
         if showLibraryTrace { visible.append("Library Reference") }
+        visible.append("RX Boundary View: \(rxBoundaryTraceMode.rawValue)")
 
         return WaveformMonitorExportBundle(
             schemaVersion: "LA-WAVEFORM-MONITOR-EXPORT-1.0",
@@ -260,6 +262,7 @@ public final class WaveformMonitorLiveController: ObservableObject {
             traceProvenances: [
                 "tx": .commandedDigitalReference,
                 "rx": displayScaleMode == .displayNormalized ? .displayNormalizedPreviewOnly : .rawCaptured,
+                "rxAnalyzed": .rawCaptured,
                 "library": .libraryProfileMean,
             ],
             observationalDisclaimer: WaveformSignalMetrics.strengthDisclaimer

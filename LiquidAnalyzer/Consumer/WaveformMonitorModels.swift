@@ -108,6 +108,77 @@ public enum WaveformObservationSummaryState: String, Codable, Equatable, Sendabl
     }
 }
 
+public enum RXBoundaryTraceMode: String, CaseIterable, Codable, Sendable {
+    case overlayAB = "Overlay A+B"
+    case traceA = "Trace A: RX Captured"
+    case traceB = "Trace B: RX Analyzed"
+    case traceC = "Trace C: Diff (B - A)"
+
+    public var shortTabTitle: String {
+        switch self {
+        case .overlayAB: return "Overlay A+B"
+        case .traceA: return "Trace A"
+        case .traceB: return "Trace B"
+        case .traceC: return "Diff B−A"
+        }
+    }
+}
+
+public enum RXBoundaryHandshakeStatus: String, Codable, Equatable, Sendable {
+    case identical = "IDENTICAL"
+    case mismatch = "MISMATCH"
+    case unavailable = "UNAVAILABLE"
+}
+
+public struct RXBoundaryComparisonMetrics: Equatable, Sendable {
+    public let status: RXBoundaryHandshakeStatus
+    public let capturedSampleCount: Int
+    public let analyzedSampleCount: Int?
+    public let sampleRateHz: Double
+    public let analyzedSampleRateHz: Double?
+    public let capturedSHA256: String
+    public let analyzedSHA256: String?
+    public let firstMismatchSampleIndex: Int?
+    public let maxAbsoluteDifference: Double?
+    public let capturedDurationMs: Double
+    public let analyzedDurationMs: Double?
+    public let sharedPlotPeakAmplitude: Double
+    public let differencePlotPeakAmplitude: Double
+    public let statusDetail: String
+
+    public init(
+        status: RXBoundaryHandshakeStatus,
+        capturedSampleCount: Int,
+        analyzedSampleCount: Int?,
+        sampleRateHz: Double,
+        analyzedSampleRateHz: Double?,
+        capturedSHA256: String,
+        analyzedSHA256: String?,
+        firstMismatchSampleIndex: Int?,
+        maxAbsoluteDifference: Double?,
+        capturedDurationMs: Double,
+        analyzedDurationMs: Double?,
+        sharedPlotPeakAmplitude: Double,
+        differencePlotPeakAmplitude: Double,
+        statusDetail: String
+    ) {
+        self.status = status
+        self.capturedSampleCount = capturedSampleCount
+        self.analyzedSampleCount = analyzedSampleCount
+        self.sampleRateHz = sampleRateHz
+        self.analyzedSampleRateHz = analyzedSampleRateHz
+        self.capturedSHA256 = capturedSHA256
+        self.analyzedSHA256 = analyzedSHA256
+        self.firstMismatchSampleIndex = firstMismatchSampleIndex
+        self.maxAbsoluteDifference = maxAbsoluteDifference
+        self.capturedDurationMs = capturedDurationMs
+        self.analyzedDurationMs = analyzedDurationMs
+        self.sharedPlotPeakAmplitude = sharedPlotPeakAmplitude
+        self.differencePlotPeakAmplitude = differencePlotPeakAmplitude
+        self.statusDetail = statusDetail
+    }
+}
+
 /// Immutable raw signal snapshot fed into both the frozen classifier branch and this read-only monitor.
 public struct WaveformMonitorCaptureRecord: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
@@ -129,6 +200,9 @@ public struct WaveformMonitorCaptureRecord: Codable, Equatable, Identifiable, Se
     public let txSamplesSHA256: String
     public let rxSamples: [Float]
     public let rxSamplesSHA256: String
+    public let rxAnalyzedSamples: [Float]?
+    public let rxAnalyzedSamplesSHA256: String?
+    public let rxAnalyzedSampleRateHz: Double?
     public let capturePairDigestSHA256: String
     public let preRollFrames: Int
     public let expectedEchoWindowUS: [Double]?
@@ -162,6 +236,8 @@ public struct WaveformMonitorCaptureRecord: Codable, Equatable, Identifiable, Se
         txScheduledEndUptimeSec: Double? = nil,
         txSamples: [Float],
         rxSamples: [Float],
+        rxAnalyzedSamples: [Float]? = nil,
+        rxAnalyzedSampleRateHz: Double? = nil,
         preRollFrames: Int = 0,
         expectedEchoWindowUS: [Double]? = nil,
         pickerGateStatus: WaveformPickerGateStatus = .notRunGated("P2-G0 NOT_RUN"),
@@ -197,6 +273,9 @@ public struct WaveformMonitorCaptureRecord: Codable, Equatable, Identifiable, Se
         self.txSamplesSHA256 = txDigest
         self.rxSamples = rxSamples
         self.rxSamplesSHA256 = rxDigest
+        self.rxAnalyzedSamples = rxAnalyzedSamples
+        self.rxAnalyzedSamplesSHA256 = rxAnalyzedSamples.map { Self.floatArraySHA256($0) }
+        self.rxAnalyzedSampleRateHz = rxAnalyzedSamples != nil ? (rxAnalyzedSampleRateHz ?? sampleRateHz) : nil
         self.capturePairDigestSHA256 = Self.computePairDigest(
             scanID: id,
             runID: runID,
@@ -271,6 +350,10 @@ public struct WaveformMonitorCaptureRecord: Codable, Equatable, Identifiable, Se
         if let rxH = rxHandshake, rxH.captureID != id { return false }
         guard txSamplesSHA256 == Self.floatArraySHA256(txSamples),
               rxSamplesSHA256 == Self.floatArraySHA256(rxSamples) else {
+            return false
+        }
+        if let analyzed = rxAnalyzedSamples,
+           rxAnalyzedSamplesSHA256 != Self.floatArraySHA256(analyzed) {
             return false
         }
         let expectedPairDigest = Self.computePairDigest(
@@ -504,6 +587,10 @@ public struct WaveformMonitorAnalysisSnapshot: Equatable, Sendable {
     public let displayScaleApplied: WaveformDisplayScaleMode
     public let alignModeApplied: WaveformAlignMode
     public let preservedRXSHA256: String
+    public let rxCapturedBoundarySeries: [TimeSeriesPoint]
+    public let rxAnalyzedBoundarySeries: [TimeSeriesPoint]
+    public let rxDifferenceBoundarySeries: [TimeSeriesPoint]
+    public let rxBoundaryComparison: RXBoundaryComparisonMetrics
 }
 
 /// Exportable read-only diagnostic record preserving immutable samples, metadata, and provenance flags.

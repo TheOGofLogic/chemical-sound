@@ -10,7 +10,7 @@ public struct ConsumerScanFlowView: View {
         case libraryPairing([ConsumerScanItem])
         case comparator
         case quickTrain
-        case waveformMonitor(ConsumerScanItem)
+        case waveformMonitor(ConsumerScanItem?)
 
         var id: String {
             switch self {
@@ -18,7 +18,7 @@ public struct ConsumerScanFlowView: View {
             case .libraryPairing(let items): return "library-pair-\(items.first?.id.uuidString ?? "latest")"
             case .comparator: return "comparator"
             case .quickTrain: return "quick-train"
-            case .waveformMonitor(let item): return "waveform-monitor-\(item.id.uuidString)"
+            case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
             }
         }
     }
@@ -68,6 +68,12 @@ public struct ConsumerScanFlowView: View {
                 set: { if !$0 { coordinator.consumerAlertMessage = nil } }
             )
         ) {
+            if coordinator.latestWaveformMonitorRecord != nil {
+                Button("Inspect Waveform") {
+                    coordinator.consumerAlertMessage = nil
+                    activeSheet = .waveformMonitor(nil)
+                }
+            }
             Button("OK", role: .cancel) {
                 coordinator.consumerAlertMessage = nil
             }

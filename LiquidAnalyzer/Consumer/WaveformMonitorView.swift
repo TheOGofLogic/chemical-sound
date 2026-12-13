@@ -27,6 +27,8 @@ public struct WaveformMonitorView: View {
 
     @State private var horizontalZoom: Double = 1.0
     @State private var horizontalPanFraction: Double = 0.0
+    @State private var rxBoundaryZoom: Double = 1.0
+    @State private var rxBoundaryPanFraction: Double = 0.0
     @State private var showExporter: Bool = false
     @State private var exportDocument = WaveformExportJSONDocument()
     @State private var exportErrorMessage: String?
@@ -50,6 +52,7 @@ public struct WaveformMonitorView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     scopeAndLifecycleBanner
                     signalHandshakePanel
+                    rxHandshakeOscilloscopePanel
                     controlDeckCard
                     timeDomainPanel
                     frequencySpectrumPanel
@@ -616,6 +619,152 @@ public struct WaveformMonitorView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    // MARK: - Test 3A: RX Before/After Handshake Oscilloscope
+
+    private var rxHandshakeOscilloscopePanel: some View {
+        let rxB = controller.snapshot.rxBoundaryComparison
+        let badgeColor: Color = {
+            switch rxB.status {
+            case .identical: return .green
+            case .mismatch: return .red
+            case .unavailable: return .orange
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Test 3A: RX Before / After Handshake")
+                    .font(.headline)
+                Spacer()
+                Text(rxB.status.rawValue)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(badgeColor.opacity(0.20))
+                    .foregroundStyle(badgeColor)
+                    .clipShape(Capsule())
+            }
+
+            Text("Trace A (RX Before Handshake) = raw mic capture in memory. Trace B (RX After Storage/Reload, Before Brain) = WAV buffer reloaded immediately before feature extraction. Trace C = B − A.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            Picker("RX Boundary Trace", selection: $controller.rxBoundaryTraceMode) {
+                ForEach(RXBoundaryTraceMode.allCases, id: \.self) { mode in
+                    Text(mode.shortTabTitle).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.black.opacity(0.92))
+
+                if rxB.status == .unavailable && (controller.rxBoundaryTraceMode == .traceB || controller.rxBoundaryTraceMode == .traceC) {
+                    Text("Trace B / Diff Unavailable: \(rxB.statusDetail)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .padding(8)
+                } else if controller.snapshot.rxCapturedBoundarySeries.isEmpty && controller.snapshot.rxAnalyzedBoundarySeries.isEmpty {
+                    Text("No RX boundary samples recorded yet.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Canvas { ctx, size in
+                        drawGrid(ctx: ctx, size: size)
+                        let window = rxBoundaryZoomedTimeRange()
+                        switch controller.rxBoundaryTraceMode {
+                        case .overlayAB:
+                            drawWaveform(ctx: ctx, size: size, series: controller.snapshot.rxCapturedBoundarySeries, window: window, color: .green, lineWidth: 1.6)
+                            drawWaveform(ctx: ctx, size: size, series: controller.snapshot.rxAnalyzedBoundarySeries, window: window, color: .yellow.opacity(0.88), lineWidth: 1.3)
+                        case .traceA:
+                            drawWaveform(ctx: ctx, size: size, series: controller.snapshot.rxCapturedBoundarySeries, window: window, color: .green, lineWidth: 1.6)
+                        case .traceB:
+                            drawWaveform(ctx: ctx, size: size, series: controller.snapshot.rxAnalyzedBoundarySeries, window: window, color: .yellow, lineWidth: 1.6)
+                        case .traceC:
+                            drawWaveform(ctx: ctx, size: size, series: controller.snapshot.rxDifferenceBoundarySeries, window: window, color: .red, lineWidth: 1.6)
+                        }
+                        if let mismatchIdx = rxB.firstMismatchSampleIndex, rxB.sampleRateHz > 0 {
+                            let mismatchMs = (Double(mismatchIdx) / rxB.sampleRateHz) * 1_000.0
+                            if window.contains(mismatchMs) {
+                                let span = max(1e-6, window.upperBound - window.lowerBound)
+                                let x = ((mismatchMs - window.lowerBound) / span) * size.width
+                                var marker = Path()
+                                marker.move(to: CGPoint(x: x, y: 0))
+                                marker.addLine(to: CGPoint(x: x, y: size.height))
+                                ctx.stroke(marker, with: .color(.red.opacity(0.85)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(height: 170)
+
+            HStack {
+                Text("Zoom \(String(format: "%.1fx", rxBoundaryZoom))")
+                    .font(.caption2)
+                Slider(value: $rxBoundaryZoom, in: 1.0...16.0, step: 0.5)
+                if rxBoundaryZoom > 1.0 {
+                    Text("Pan")
+                        .font(.caption2)
+                    Slider(value: $rxBoundaryPanFraction, in: 0.0...1.0)
+                }
+            }
+
+            HStack(spacing: 12) {
+                legendDot(color: .green, title: "Trace A: RX Captured")
+                legendDot(color: .yellow, title: "Trace B: RX Analyzed")
+                legendDot(color: .red, title: "Trace C: Diff (B − A)")
+            }
+            .font(.caption2)
+
+            VStack(alignment: .leading, spacing: 3) {
+                rxMetricRow("Handshake Result", rxB.status.rawValue, valueColor: badgeColor)
+                rxMetricRow("Captured Sample Count", "\(rxB.capturedSampleCount)")
+                rxMetricRow("Analyzed Sample Count", rxB.analyzedSampleCount.map(String.init) ?? "Unavailable")
+                rxMetricRow(
+                    "Sample Rate",
+                    rxB.analyzedSampleRateHz.map { String(format: "%.0f Hz (Analyzed: %.0f Hz)", rxB.sampleRateHz, $0) }
+                        ?? String(format: "%.0f Hz", rxB.sampleRateHz)
+                )
+                rxMetricRow("Captured SHA-256 Prefix", String(rxB.capturedSHA256.prefix(16)))
+                rxMetricRow("Analyzed SHA-256 Prefix", rxB.analyzedSHA256.map { String($0.prefix(16)) } ?? "Unavailable")
+                rxMetricRow("First Mismatch Sample Index", rxB.firstMismatchSampleIndex.map(String.init) ?? "None")
+                rxMetricRow(
+                    "Max Absolute Difference",
+                    rxB.maxAbsoluteDifference.map { String(format: "%.6g FS", $0) } ?? "Unavailable"
+                )
+                rxMetricRow(
+                    "Waveform Duration",
+                    rxB.analyzedDurationMs.map { String(format: "%.2f ms (Analyzed: %.2f ms)", rxB.capturedDurationMs, $0) }
+                        ?? String(format: "%.2f ms", rxB.capturedDurationMs)
+                )
+            }
+            .padding(8)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Text(rxB.statusDetail)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(badgeColor)
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func rxMetricRow(_ label: String, _ value: String, valueColor: Color = .primary) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(valueColor)
+        }
+    }
+
     // MARK: - Stage 5 Library Input & Search Receipt Panel
 
     private var librarySearchReceiptPanel: some View {
@@ -776,6 +925,19 @@ public struct WaveformMonitorView: View {
         let visibleSpan = fullSpan / max(1.0, horizontalZoom)
         let maxStart = max(minT, maxT - visibleSpan)
         let start = minT + (maxStart - minT) * min(1.0, max(0.0, horizontalPanFraction))
+        return start...(start + visibleSpan)
+    }
+
+    private func rxBoundaryZoomedTimeRange() -> ClosedRange<Double> {
+        let allTimes = controller.snapshot.rxCapturedBoundarySeries.map(\.timeMs)
+            + controller.snapshot.rxAnalyzedBoundarySeries.map(\.timeMs)
+            + controller.snapshot.rxDifferenceBoundarySeries.map(\.timeMs)
+        let minT = allTimes.min() ?? 0.0
+        let maxT = max(minT + 0.1, allTimes.max() ?? 10.0)
+        let fullSpan = maxT - minT
+        let visibleSpan = fullSpan / max(1.0, rxBoundaryZoom)
+        let maxStart = max(minT, maxT - visibleSpan)
+        let start = minT + (maxStart - minT) * min(1.0, max(0.0, rxBoundaryPanFraction))
         return start...(start + visibleSpan)
     }
 

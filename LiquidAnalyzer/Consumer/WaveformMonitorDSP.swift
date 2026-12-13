@@ -177,6 +177,12 @@ public enum WaveformMonitorDSP {
             windowName: fftSize > 0 ? "Hann" : "Unavailable"
         )
 
+        let (rxBoundaryComparison, rxCapturedBoundarySeries, rxAnalyzedBoundarySeries, rxDifferenceBoundarySeries) = buildRXBoundaryComparison(
+            record: record,
+            displayScale: displayScale,
+            maxDisplayBins: maxDisplayBins
+        )
+
         return WaveformMonitorAnalysisSnapshot(
             metrics: metrics,
             txTimeSeries: txSeries,
@@ -194,7 +200,11 @@ public enum WaveformMonitorDSP {
             spectrumUnavailableReason: spectrumUnavailableReason,
             displayScaleApplied: displayScale,
             alignModeApplied: alignMode,
-            preservedRXSHA256: record.rxSamplesSHA256
+            preservedRXSHA256: record.rxSamplesSHA256,
+            rxCapturedBoundarySeries: rxCapturedBoundarySeries,
+            rxAnalyzedBoundarySeries: rxAnalyzedBoundarySeries,
+            rxDifferenceBoundarySeries: rxDifferenceBoundarySeries,
+            rxBoundaryComparison: rxBoundaryComparison
         )
     }
 
@@ -700,5 +710,157 @@ public enum WaveformMonitorDSP {
             criticalFailureFlags: criticalFlags,
             observationalSummary: summary
         )
+    }
+
+    // MARK: - Test 3A: RX Before/After Storage/Reload Handshake Boundary
+
+    public static func buildRXBoundaryComparison(
+        record: WaveformMonitorCaptureRecord,
+        displayScale: WaveformDisplayScaleMode,
+        maxDisplayBins: Int
+    ) -> (
+        metrics: RXBoundaryComparisonMetrics,
+        capturedSeries: [TimeSeriesPoint],
+        analyzedSeries: [TimeSeriesPoint],
+        differenceSeries: [TimeSeriesPoint]
+    ) {
+        let fs = (record.sampleRateHz > 0 && record.sampleRateHz.isFinite) ? record.sampleRateHz : 48_000.0
+        let captured = record.rxSamples
+        let capturedSHA = record.rxSamplesSHA256
+        let capturedDurationMs = (Double(captured.count) / fs) * 1_000.0
+
+        let peakA = peakAmplitude(captured) ?? 0.0
+        let peakB = record.rxAnalyzedSamples.flatMap { peakAmplitude($0) } ?? 0.0
+        let commonPeak = max(1e-9, max(peakA, peakB))
+        let abScale = (displayScale == .displayNormalized) ? commonPeak : 1.0
+
+        let capturedSeries = decimateTimeSeries(
+            samples: captured.map { Double($0) / abScale },
+            sampleRateHz: fs,
+            maxBins: maxDisplayBins,
+            clipThreshold: (displayScale == .displayNormalized) ? Double.infinity : Double(clippingThresholdFS)
+        )
+
+        guard let analyzed = record.rxAnalyzedSamples else {
+            let detail = record.rxHandshake.map {
+                "RX after storage/reload sample array not attached (Handshake: \($0.status.rawValue))."
+            } ?? "RX after storage/reload buffer not attached for this record."
+            let metrics = RXBoundaryComparisonMetrics(
+                status: .unavailable,
+                capturedSampleCount: captured.count,
+                analyzedSampleCount: nil,
+                sampleRateHz: fs,
+                analyzedSampleRateHz: nil,
+                capturedSHA256: capturedSHA,
+                analyzedSHA256: record.rxHandshake?.rxAnalyzedSHA256,
+                firstMismatchSampleIndex: nil,
+                maxAbsoluteDifference: nil,
+                capturedDurationMs: capturedDurationMs,
+                analyzedDurationMs: nil,
+                sharedPlotPeakAmplitude: abScale,
+                differencePlotPeakAmplitude: 1.0,
+                statusDetail: detail
+            )
+            return (metrics, capturedSeries, [], [])
+        }
+
+        let analyzedFS = record.rxAnalyzedSampleRateHz ?? fs
+        let effectiveAnalyzedFS = (analyzedFS > 0 && analyzedFS.isFinite) ? analyzedFS : fs
+        let analyzedSHA = record.rxAnalyzedSamplesSHA256 ?? WaveformMonitorCaptureRecord.floatArraySHA256(analyzed)
+        let analyzedDurationMs = (Double(analyzed.count) / effectiveAnalyzedFS) * 1_000.0
+
+        let analyzedSeries = decimateTimeSeries(
+            samples: analyzed.map { Double($0) / abScale },
+            sampleRateHz: effectiveAnalyzedFS,
+            maxBins: maxDisplayBins,
+            clipThreshold: (displayScale == .displayNormalized) ? Double.infinity : Double(clippingThresholdFS)
+        )
+
+        let maxCount = max(captured.count, analyzed.count)
+        let commonCount = min(captured.count, analyzed.count)
+        var firstMismatchIndex: Int? = nil
+        var maxAbsDiff: Double = 0.0
+        var hasNonFiniteDiff = false
+        var diffRaw: [Double] = []
+        diffRaw.reserveCapacity(maxCount)
+
+        for idx in 0..<maxCount {
+            if idx < commonCount {
+                let a = captured[idx]
+                let b = analyzed[idx]
+                if firstMismatchIndex == nil && a.bitPattern != b.bitPattern {
+                    firstMismatchIndex = idx
+                }
+                if a.isFinite && b.isFinite {
+                    let d = Double(b) - Double(a)
+                    diffRaw.append(d)
+                    let absD = abs(d)
+                    if absD > maxAbsDiff { maxAbsDiff = absD }
+                } else {
+                    hasNonFiniteDiff = true
+                    diffRaw.append(0.0)
+                }
+            } else {
+                if firstMismatchIndex == nil {
+                    firstMismatchIndex = idx
+                }
+                let aVal = (idx < captured.count && captured[idx].isFinite) ? Double(captured[idx]) : 0.0
+                let bVal = (idx < analyzed.count && analyzed[idx].isFinite) ? Double(analyzed[idx]) : 0.0
+                if (idx < captured.count && !captured[idx].isFinite) || (idx < analyzed.count && !analyzed[idx].isFinite) {
+                    hasNonFiniteDiff = true
+                }
+                let d = bVal - aVal
+                diffRaw.append(d)
+                let absD = abs(d)
+                if absD > maxAbsDiff { maxAbsDiff = absD }
+            }
+        }
+
+        let diffScale = (displayScale == .displayNormalized && maxAbsDiff > 1e-12) ? maxAbsDiff : 1.0
+        let diffSeries = decimateTimeSeries(
+            samples: diffRaw.map { $0 / diffScale },
+            sampleRateHz: fs,
+            maxBins: maxDisplayBins,
+            clipThreshold: Double.infinity
+        )
+
+        let nonEmpty = !captured.isEmpty && !analyzed.isEmpty
+        let countsMatch = (captured.count == analyzed.count)
+        let ratesMatch = fs.isFinite && effectiveAnalyzedFS.isFinite && abs(fs - effectiveAnalyzedFS) <= 1e-6
+        let shaMatch = (capturedSHA == analyzedSHA)
+        let handshakeOK = record.rxHandshake?.isVerified ?? true
+        let isIdentical = nonEmpty && countsMatch && ratesMatch && shaMatch && !hasNonFiniteDiff && (firstMismatchIndex == nil) && (maxAbsDiff == 0.0) && handshakeOK
+
+        var reasons: [String] = []
+        if !nonEmpty { reasons.append("EMPTY_RX_BUFFER") }
+        if !countsMatch { reasons.append("COUNT(\(captured.count) vs \(analyzed.count))") }
+        if !ratesMatch { reasons.append("RATE(\(Int(fs)) vs \(Int(effectiveAnalyzedFS)))") }
+        if !shaMatch { reasons.append("SHA256_MISMATCH") }
+        if hasNonFiniteDiff { reasons.append("NON_FINITE_SAMPLE") }
+        if let rxH = record.rxHandshake, !rxH.isVerified {
+            reasons.append(contentsOf: rxH.failureReasons)
+        }
+
+        let statusDetail = isIdentical
+            ? "PASS: Trace A (RX Captured) and Trace B (RX Analyzed) are sample-for-sample and SHA-256 identical."
+            : "MISMATCH: \(reasons.isEmpty ? "SAMPLE_VALUE_DRIFT" : reasons.joined(separator: ", "))"
+
+        let metrics = RXBoundaryComparisonMetrics(
+            status: isIdentical ? .identical : .mismatch,
+            capturedSampleCount: captured.count,
+            analyzedSampleCount: analyzed.count,
+            sampleRateHz: fs,
+            analyzedSampleRateHz: effectiveAnalyzedFS,
+            capturedSHA256: capturedSHA,
+            analyzedSHA256: analyzedSHA,
+            firstMismatchSampleIndex: firstMismatchIndex,
+            maxAbsoluteDifference: maxAbsDiff,
+            capturedDurationMs: capturedDurationMs,
+            analyzedDurationMs: analyzedDurationMs,
+            sharedPlotPeakAmplitude: abScale,
+            differencePlotPeakAmplitude: diffScale,
+            statusDetail: statusDetail
+        )
+        return (metrics, capturedSeries, analyzedSeries, diffSeries)
     }
 }

@@ -391,4 +391,147 @@ final class WaveformMonitorTests: XCTestCase {
         XCTAssertEqual(snap.rxUnavailableReason, "PAIRED_RAW_BUFFERS_UNAVAILABLE_NO_SUBSTITUTION")
         XCTAssertEqual(snap.diagnosticComparison.observationalSummary, .unavailable)
     }
+
+    func testRXBoundaryIdenticalProducesZeroDifferenceAndMatchingDigests() {
+        let tx = makeSine(frequencyHz: 4_000.0, amplitude: 0.8, count: 512)
+        let rx = makeSine(frequencyHz: 2_400.0, amplitude: 0.25, count: 512)
+        let rec = WaveformMonitorCaptureRecord(
+            runID: "TEST_3A_IDENTICAL",
+            sampleID: "SCAN_0001",
+            appVersion: "0.9.0 (46)",
+            sampleRateHz: 48_000.0,
+            txReferenceID: "SIG_ESS_v1",
+            txReferenceSHA256: WaveformMonitorCaptureRecord.floatArraySHA256(tx),
+            txSamples: tx,
+            rxSamples: rx,
+            rxAnalyzedSamples: rx,
+            rxAnalyzedSampleRateHz: 48_000.0
+        )
+
+        let snap = WaveformMonitorDSP.analyze(record: rec)
+        let b = snap.rxBoundaryComparison
+        XCTAssertEqual(b.status, .identical)
+        XCTAssertEqual(b.capturedSampleCount, 512)
+        XCTAssertEqual(b.analyzedSampleCount, 512)
+        XCTAssertEqual(b.sampleRateHz, 48_000.0, accuracy: 1e-6)
+        XCTAssertEqual(b.analyzedSampleRateHz ?? -1, 48_000.0, accuracy: 1e-6)
+        XCTAssertEqual(b.capturedSHA256, b.analyzedSHA256)
+        XCTAssertNil(b.firstMismatchSampleIndex)
+        XCTAssertEqual(b.maxAbsoluteDifference ?? -1, 0.0, accuracy: 1e-12)
+        XCTAssertFalse(snap.rxDifferenceBoundarySeries.isEmpty)
+        XCTAssertTrue(snap.rxDifferenceBoundarySeries.allSatisfy { $0.minVal == 0.0 && $0.maxVal == 0.0 })
+    }
+
+    func testRXBoundaryMismatchesReportExactSampleIndexCountAndMaxDifference() {
+        let tx = makeSine(frequencyHz: 4_000.0, amplitude: 0.8, count: 256)
+        let rx = makeSine(frequencyHz: 2_400.0, amplitude: 0.30, count: 256)
+
+        // Case A: Truncated reload (count mismatch, matching prefix) -> firstMismatchSampleIndex == 200
+        let truncated = Array(rx.prefix(200))
+        let truncRec = WaveformMonitorCaptureRecord(
+            runID: "TEST_3A_TRUNC",
+            sampleID: "SCAN_0002",
+            appVersion: "0.9.0 (46)",
+            sampleRateHz: 48_000.0,
+            txReferenceID: "SIG_ESS_v1",
+            txReferenceSHA256: WaveformMonitorCaptureRecord.floatArraySHA256(tx),
+            txSamples: tx,
+            rxSamples: rx,
+            rxAnalyzedSamples: truncated,
+            rxAnalyzedSampleRateHz: 48_000.0
+        )
+        let truncSnap = WaveformMonitorDSP.analyze(record: truncRec)
+        XCTAssertEqual(truncSnap.rxBoundaryComparison.status, .mismatch)
+        XCTAssertEqual(truncSnap.rxBoundaryComparison.capturedSampleCount, 256)
+        XCTAssertEqual(truncSnap.rxBoundaryComparison.analyzedSampleCount, 200)
+        XCTAssertEqual(truncSnap.rxBoundaryComparison.firstMismatchSampleIndex, 200)
+        XCTAssertGreaterThan(truncSnap.rxBoundaryComparison.maxAbsoluteDifference ?? 0.0, 0.01)
+        XCTAssertNotEqual(truncSnap.rxBoundaryComparison.capturedSHA256, truncSnap.rxBoundaryComparison.analyzedSHA256)
+
+        // Case B: Sample value drift at exact index 42
+        var drifted = rx
+        drifted[42] += 0.025
+        let driftRec = WaveformMonitorCaptureRecord(
+            runID: "TEST_3A_DRIFT",
+            sampleID: "SCAN_0003",
+            appVersion: "0.9.0 (46)",
+            sampleRateHz: 48_000.0,
+            txReferenceID: "SIG_ESS_v1",
+            txReferenceSHA256: WaveformMonitorCaptureRecord.floatArraySHA256(tx),
+            txSamples: tx,
+            rxSamples: rx,
+            rxAnalyzedSamples: drifted,
+            rxAnalyzedSampleRateHz: 48_000.0
+        )
+        let driftSnap = WaveformMonitorDSP.analyze(record: driftRec)
+        XCTAssertEqual(driftSnap.rxBoundaryComparison.status, .mismatch)
+        XCTAssertEqual(driftSnap.rxBoundaryComparison.firstMismatchSampleIndex, 42)
+        XCTAssertEqual(driftSnap.rxBoundaryComparison.maxAbsoluteDifference ?? -1, 0.025, accuracy: 1e-5)
+
+        // Case C: Missing post-reload RX array -> UNAVAILABLE (no silent substitution)
+        let unattachedSnap = WaveformMonitorDSP.analyze(record: makeRecord(tx: tx, rx: rx))
+        XCTAssertEqual(unattachedSnap.rxBoundaryComparison.status, .unavailable)
+        XCTAssertNil(unattachedSnap.rxBoundaryComparison.analyzedSampleCount)
+        XCTAssertTrue(unattachedSnap.rxAnalyzedBoundarySeries.isEmpty)
+        XCTAssertTrue(unattachedSnap.rxDifferenceBoundarySeries.isEmpty)
+    }
+
+    func testRXBoundaryStorageRoundTripWriteCommitAndReadBack() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("la_test3a_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = AcquisitionStore(rootDirectoryURL: tempRoot)
+        let rxCaptured = makeSine(frequencyHz: 2_336.5, amplitude: 0.18, sampleRateHz: 48_000.0, count: 27_000)
+        let sessionID = "TEST_3A_SESS"
+        let sampleID = "SCAN_0001"
+        let tempURL = try await store.temporaryRecordingURL(sessionID: sessionID, sampleID: sampleID, repetition: 1)
+
+        try WarmBatchAudioEngine.writeLosslessMonoWAV(
+            samples: rxCaptured,
+            sampleRateHz: 48_000.0,
+            to: tempURL
+        )
+        let committed = try await store.commitRecordingFile(
+            temporaryURL: tempURL,
+            sessionID: sessionID,
+            sampleID: sampleID,
+            repetition: 1
+        )
+        let reloaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: committed.finalURL)
+
+        let captureID = UUID()
+        let capturedDesc = SignalHandoffStageDescriptor(waveformID: sampleID, samples: rxCaptured, sampleRateHz: 48_000.0)
+        let analyzedDesc = SignalHandoffStageDescriptor(waveformID: sampleID, samples: reloaded.samples, sampleRateHz: reloaded.sampleRateHz)
+        let handshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+            captureID: captureID,
+            runID: "TEST_3A_ROUNDTRIP",
+            expectedCaptureID: captureID,
+            expectedRunID: "TEST_3A_ROUNDTRIP",
+            rxCaptured: capturedDesc,
+            rxAnalyzed: analyzedDesc,
+            rxLibraryInput: analyzedDesc,
+            reading: nil
+        )
+        let rec = WaveformMonitorCaptureRecord(
+            id: captureID,
+            runID: "TEST_3A_ROUNDTRIP",
+            sampleID: sampleID,
+            appVersion: "0.9.0 (46)",
+            sampleRateHz: 48_000.0,
+            txReferenceID: "SIG_ESS_v1",
+            txReferenceSHA256: "SYNTH",
+            txSamples: [],
+            rxSamples: rxCaptured,
+            rxAnalyzedSamples: reloaded.samples,
+            rxAnalyzedSampleRateHz: reloaded.sampleRateHz,
+            rxHandshake: handshake
+        )
+        let snap = WaveformMonitorDSP.analyze(record: rec)
+        XCTAssertTrue(handshake.isVerified, "Expected clean Float32 WAV round-trip but got: \(handshake.failureReasons)")
+        XCTAssertEqual(snap.rxBoundaryComparison.status, .identical)
+        XCTAssertEqual(snap.rxBoundaryComparison.capturedSampleCount, 27_000)
+        XCTAssertEqual(snap.rxBoundaryComparison.analyzedSampleCount, 27_000)
+        XCTAssertNil(snap.rxBoundaryComparison.firstMismatchSampleIndex)
+    }
 }
