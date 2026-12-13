@@ -609,7 +609,7 @@ public enum LabelProvenanceCoordinator {
                 record,
                 scanner: record.scannerProvenance,
                 proposedLabel: nil,
-                authorityType: .none,
+                authorityType: LabelAuthorityType.none,
                 status: .unlabeled,
                 extraReasons: []
             )

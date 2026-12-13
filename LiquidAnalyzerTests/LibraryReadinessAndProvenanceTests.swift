@@ -292,4 +292,58 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         )
         XCTAssertEqual(postRevokeReview.labelStatus, .revoked)
     }
+
+    func testSlice3_ClearingManualLabelResetsAuthorityTypeToNoneAndStatusToUnlabeled() {
+        let capID = UUID()
+        let digest = String(repeating: "7", count: 64)
+        let base = LabelProvenanceCoordinator.createUnidentifiedPendingRecord(
+            sampleID: "SAMPLE_CLEAR_01",
+            captureID: capID,
+            originalInterpretationState: .unknown,
+            originalEvidenceState: .valid,
+            geometryCondition: "GLASS_250ML",
+            measurementDigest: digest
+        )
+
+        let labeled = LabelProvenanceCoordinator.attachManualLabel(
+            to: base,
+            proposedLabel: "Spring Water",
+            authorityType: .knownSourceManual,
+            sourceIdentifier: "LOT_CLEAR_01"
+        )
+        XCTAssertEqual(labeled.labelAuthorityType, .knownSourceManual)
+        XCTAssertEqual(labeled.labelStatus, .sourceVerifiedPending)
+
+        // Clearing with blank label must reset authorityType to LabelAuthorityType.none (never retain prior authority)
+        let clearedByEmpty = LabelProvenanceCoordinator.attachManualLabel(
+            to: labeled,
+            proposedLabel: "   ",
+            authorityType: .knownSourceManual
+        )
+        XCTAssertNil(clearedByEmpty.proposedLabel)
+        XCTAssertEqual(clearedByEmpty.labelAuthorityType, LabelAuthorityType.none)
+        XCTAssertEqual(clearedByEmpty.labelStatus, .unlabeled)
+        XCTAssertEqual(clearedByEmpty.originalInterpretationState, .unknown)
+        XCTAssertEqual(clearedByEmpty.measurementDigest, digest)
+        XCTAssertNil(clearedByEmpty.admissionAuthorityID)
+
+        // Clearing via authorityType == LabelAuthorityType.none resets ordinaryUser claim cleanly
+        let userLabeled = LabelProvenanceCoordinator.attachManualLabel(
+            to: base,
+            proposedLabel: "Tap Water",
+            authorityType: .ordinaryUser
+        )
+        XCTAssertEqual(userLabeled.labelAuthorityType, .ordinaryUser)
+        let clearedByNoneAuthority = LabelProvenanceCoordinator.attachManualLabel(
+            to: userLabeled,
+            proposedLabel: "Tap Water",
+            authorityType: LabelAuthorityType.none
+        )
+        XCTAssertNil(clearedByNoneAuthority.proposedLabel)
+        XCTAssertEqual(clearedByNoneAuthority.labelAuthorityType, LabelAuthorityType.none)
+        XCTAssertEqual(clearedByNoneAuthority.labelStatus, .unlabeled)
+        XCTAssertEqual(clearedByNoneAuthority.originalInterpretationState, .unknown)
+        XCTAssertEqual(clearedByNoneAuthority.measurementDigest, digest)
+        XCTAssertNil(clearedByNoneAuthority.admissionAuthorityID)
+    }
 }
