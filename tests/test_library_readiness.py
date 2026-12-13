@@ -1,0 +1,257 @@
+"""Deterministic Python tests for Slice 3 Read-Only Library Readiness & Label Provenance."""
+
+from __future__ import annotations
+
+import unittest
+
+from liquid_analyzer.library_comparator import (
+    GaussianFeatureDistribution,
+    LiquidProfile,
+    LiquidProfileLibrary,
+)
+from liquid_analyzer.library_readiness import (
+    ReferenceObservationContext,
+    ReferenceProfileProvenance,
+    ScannerProvenanceMetadata,
+    attach_manual_label,
+    attach_scanner_provenance,
+    create_unidentified_pending_record,
+    evaluate_admission_review_eligibility,
+    evaluate_library_readiness,
+    evaluate_profile_eligibility,
+    revoke_provenance,
+)
+from liquid_analyzer.temperature_insignia import ThermalCompensationModel, ThermalFeatureCurve
+
+
+def make_test_library(requires_temp: bool = False) -> tuple[LiquidProfileLibrary, LiquidProfile]:
+    t_model = (
+        ThermalCompensationModel(
+            is_calibrated=True,
+            calibration_id="CAL_SLICE3",
+            calibration_anchor_id="ANCHOR_SLICE3",
+            anchor_stable=True,
+            reference_temperature_c=20.0,
+            validated_min_temp_c=15.0,
+            validated_max_temp_c=30.0,
+            calibration_sample_count=20,
+            feature_curves={"peak_frequency_hz": ThermalFeatureCurve(linear_coeff_per_c=1.5)},
+        )
+        if requires_temp
+        else None
+    )
+    profile = LiquidProfile(
+        profile_id="WATER_SLICE3_V1",
+        version="1.2.0",
+        liquid_label="Reference Water",
+        geometry_condition="FIXED_JIG_V1",
+        coupling_mode="AIR_COUPLED_FIXED",
+        feature_distributions={
+            "peak_frequency_hz": GaussianFeatureDistribution(mean=2314.5, standard_deviation=80.0, weight=0.5, critical=False, minimum_similarity=0.60),
+            "normalized_amplitude": GaussianFeatureDistribution(mean=0.500, standard_deviation=0.03, weight=0.5, critical=True, minimum_similarity=0.70),
+        },
+        thermal_model=t_model,
+        requires_temperature_validation=requires_temp,
+    )
+    library = LiquidProfileLibrary(library_id="SLICE3_LIB", library_version="3.0.0", profiles=[profile])
+    return library, profile
+
+
+class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
+    def test_01_compatible_vs_channel_geometry_coupling_thermal_and_revocation(self) -> None:
+        lib, prof = make_test_library(requires_temp=True)
+        before_hash = lib.library_hash_sha256
+
+        prov_a = ReferenceProfileProvenance.from_profile(
+            prof,
+            lib,
+            supported_channel="CHANNEL_A_AIRBORNE",
+            is_channel_experimentally_validated=True,
+            supported_container_specs=("GLASS_250ML",),
+        )
+        ok_obs = ReferenceObservationContext(
+            channel="CHANNEL_A_AIRBORNE",
+            is_channel_experimentally_validated=True,
+            geometry_condition="FIXED_JIG_V1",
+            container_spec="GLASS_250ML",
+            coupling_mode="AIR_COUPLED_FIXED",
+            coupling_quality_state="QUALIFIED",
+            temperature_c=22.0,
+            secondary_temperature_c=22.0,
+            temperature_anchor_stable=True,
+            thermal_evidence_conflicting=False,
+        )
+
+        readiness = evaluate_library_readiness(lib, [prov_a], ok_obs)
+        self.assertEqual(readiness.store_b_hash_before, before_hash)
+        self.assertEqual(readiness.store_b_hash_after, before_hash)
+        self.assertEqual(readiness.eligible_profile_ids, ("WATER_SLICE3_V1",))
+        self.assertEqual(readiness.ineligible_profile_ids, ())
+        self.assertIsNone(readiness.decisions[0].recommended_abstention_rule)
+
+        # Channel B mismatch + unvalidated block
+        prov_b = ReferenceProfileProvenance.from_profile(
+            prof,
+            lib,
+            supported_channel="CHANNEL_B_STRUCTURAL_CONTACT",
+            is_channel_experimentally_validated=False,
+        )
+        dec_b = evaluate_profile_eligibility(prov_b, ok_obs)
+        self.assertFalse(dec_b.is_eligible_for_comparison)
+        self.assertIn("CHANNEL_MISMATCH", dec_b.ineligibility_reasons)
+        self.assertIn("UNVALIDATED_CHANNEL_BLOCKED", dec_b.ineligibility_reasons)
+        self.assertEqual(dec_b.recommended_abstention_rule, "A8_UNVALIDATED_SOURCE_BLOCK")
+
+        # Geometry, container, coupling quality mismatch
+        bad_geom_obs = ReferenceObservationContext(
+            geometry_condition="HANDHELD_FREE_AIR",
+            container_spec="PLASTIC_500ML",
+            coupling_mode="UNKNOWN_COUPLING",
+            coupling_quality_state="UNRESOLVED",
+            temperature_c=22.0,
+        )
+        dec_geom = evaluate_profile_eligibility(prov_a, bad_geom_obs)
+        self.assertFalse(dec_geom.is_eligible_for_comparison)
+        self.assertIn("GEOMETRY_MISMATCH", dec_geom.ineligibility_reasons)
+        self.assertIn("CONTAINER_MISMATCH", dec_geom.ineligibility_reasons)
+        self.assertIn("COUPLING_MODE_MISMATCH", dec_geom.ineligibility_reasons)
+        self.assertIn("COUPLING_QUALITY_NOT_QUALIFIED", dec_geom.ineligibility_reasons)
+        self.assertEqual(dec_geom.recommended_abstention_rule, "A3_CONTEXT_UNRESOLVED")
+
+        # Thermal mismatch / unstable anchor / conflict
+        bad_temp_obs = ReferenceObservationContext(
+            geometry_condition="FIXED_JIG_V1",
+            container_spec="GLASS_250ML",
+            coupling_mode="AIR_COUPLED_FIXED",
+            temperature_c=4.0,
+            temperature_anchor_stable=False,
+            thermal_evidence_conflicting=True,
+        )
+        dec_temp = evaluate_profile_eligibility(prov_a, bad_temp_obs)
+        self.assertFalse(dec_temp.is_eligible_for_comparison)
+        self.assertIn("THERMAL_CONFLICTING", dec_temp.ineligibility_reasons)
+        self.assertIn("THERMAL_ANCHOR_UNSTABLE", dec_temp.ineligibility_reasons)
+        self.assertIn("THERMAL_MISSING_OR_OUT_OF_RANGE", dec_temp.ineligibility_reasons)
+        self.assertEqual(dec_temp.recommended_abstention_rule, "A5_CRITICAL_MODALITY_OR_PHYSICS_CONTRADICTION")
+
+        # Revoked reference
+        prov_rev = ReferenceProfileProvenance.from_profile(
+            prof,
+            lib,
+            supported_container_specs=("GLASS_250ML",),
+            is_revoked=True,
+            revocation_reason="Audit revocation",
+        )
+        dec_rev = evaluate_profile_eligibility(prov_rev, ok_obs)
+        self.assertFalse(dec_rev.is_eligible_for_comparison)
+        self.assertIn("REFERENCE_REVOKED", dec_rev.ineligibility_reasons)
+        self.assertEqual(lib.library_hash_sha256, before_hash)
+
+    def test_02_authoritative_scanner_vs_ordinary_user_and_decanted_restraint(self) -> None:
+        cap_id = "11111111-1111-1111-1111-111111111111"
+        digest = "a" * 64
+        base = create_unidentified_pending_record(
+            sample_id="SAMPLE_PY_001",
+            capture_id=cap_id,
+            original_interpretation_state="UNKNOWN",
+            original_evidence_state="VALID",
+            measurement_digest=digest,
+            geometry_condition="BOTTLE_PET_500ML",
+        )
+        self.assertEqual(base.label_status, "UNLABELED")
+        self.assertIsNone(base.admission_authority_id)
+
+        scan_meta = ScannerProvenanceMetadata(
+            scanner_symbology="QR",
+            raw_payload_digest_sha256="b" * 64,
+            source_identifier="GTIN:00123456789012",
+            source_issuer_or_catalog="GS1_VERIFIED_REGISTRY",
+            resolved_product_label="Sugar Water Standard 10%",
+            expected_container_spec="BOTTLE_PET_500ML",
+            resolver_status="RESOLVED_VERIFIED",
+            capture_link_id=cap_id,
+        )
+        self.assertFalse(scan_meta.is_container_content_verified)
+        self.assertIn("does not establish chemical composition", scan_meta.package_boundary_statement)
+
+        scan_pending = attach_scanner_provenance(base, scan_meta)
+        self.assertEqual(scan_pending.original_interpretation_state, "UNKNOWN")
+        self.assertEqual(scan_pending.measurement_digest, digest)
+        self.assertEqual(scan_pending.label_authority_type, "AUTHORITATIVE_SCANNED_SOURCE")
+        self.assertEqual(scan_pending.label_status, "SOURCE_VERIFIED_PENDING")
+        self.assertIsNone(scan_pending.admission_authority_id)
+
+        review_ready = evaluate_admission_review_eligibility(scan_pending, has_gate_5a_authority_verified=True)
+        self.assertEqual(review_ready.label_status, "ELIGIBLE_FOR_ADMISSION_REVIEW")
+        self.assertNotEqual(review_ready.label_status, "ADMITTED")
+        self.assertIsNone(review_ready.admission_authority_id)
+        self.assertEqual(review_ready.original_interpretation_state, "UNKNOWN")
+
+        user_rec = attach_manual_label(base, proposed_label="Sugar Water", authority_type="ORDINARY_USER")
+        self.assertEqual(user_rec.label_status, "USER_PROPOSED")
+        blocked = evaluate_admission_review_eligibility(user_rec, has_gate_5a_authority_verified=True)
+        self.assertEqual(blocked.label_status, "USER_PROPOSED")
+        self.assertIsNone(blocked.admission_authority_id)
+        self.assertIn(
+            "ORDINARY_OR_UNVERIFIED_LABEL_CANNOT_ENTER_ADMISSION_REVIEW",
+            blocked.quarantine_or_rejection_reasons,
+        )
+
+    def test_03_scanner_failures_conflicts_and_revocation_preserve_unknown(self) -> None:
+        cap_id = "22222222-2222-2222-2222-222222222222"
+        base = create_unidentified_pending_record(
+            sample_id="SAMPLE_PY_FAIL",
+            capture_id=cap_id,
+            original_interpretation_state="UNKNOWN",
+            original_evidence_state="VALID",
+            measurement_digest="c" * 64,
+            geometry_condition="GLASS_250ML",
+        )
+
+        for status, expected in (
+            ("MALFORMED_PAYLOAD", "SCAN_MALFORMED_OR_MISSING_DIGEST"),
+            ("RESOLVED_CATALOG_MISS", "SCAN_CATALOG_MISS"),
+            ("OFFLINE_UNRESOLVED", "SCAN_OFFLINE_UNRESOLVED"),
+        ):
+            bad = ScannerProvenanceMetadata(
+                scanner_symbology="EAN_UPC",
+                raw_payload_digest_sha256="d" * 64,
+                source_identifier="UPC:000",
+                source_issuer_or_catalog="CATALOG_A",
+                resolver_status=status,
+                capture_link_id=cap_id,
+            )
+            res = attach_scanner_provenance(base, bad)
+            self.assertEqual(res.label_status, "UNLABELED")
+            self.assertIn(expected, res.quarantine_or_rejection_reasons)
+            self.assertEqual(res.original_interpretation_state, "UNKNOWN")
+
+        manual_first = attach_manual_label(
+            base,
+            proposed_label="Distilled Water",
+            authority_type="KNOWN_SOURCE_MANUAL",
+            source_identifier="LAB_PREP_01",
+        )
+        conflict_scan = ScannerProvenanceMetadata(
+            scanner_symbology="QR",
+            raw_payload_digest_sha256="e" * 64,
+            source_identifier="SKU:APPLE",
+            source_issuer_or_catalog="REGISTRY_B",
+            resolved_product_label="Apple Juice",
+            expected_container_spec="GLASS_250ML",
+            resolver_status="RESOLVED_VERIFIED",
+            capture_link_id=cap_id,
+        )
+        conflicted = attach_scanner_provenance(manual_first, conflict_scan)
+        self.assertEqual(conflicted.label_status, "QUARANTINED")
+        self.assertIn("CONFLICTING_LABEL_PROVENANCE", conflicted.quarantine_or_rejection_reasons)
+        self.assertEqual(conflicted.original_interpretation_state, "UNKNOWN")
+
+        revoked = revoke_provenance(manual_first, reason="Lot recalled")
+        self.assertEqual(revoked.label_status, "REVOKED")
+        self.assertEqual(revoked.original_interpretation_state, "UNKNOWN")
+        self.assertIsNone(revoked.admission_authority_id)
+
+
+if __name__ == "__main__":
+    unittest.main()
