@@ -106,10 +106,23 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         )
     }
 
+    private func makeValidQCFeatures() -> ExtractedConsumerFeatures {
+        ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: -12.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_314.5,
+            spectralCentroidHz: 3_390.2,
+            midToHighBandDB: -4.2,
+            decaySlopeDBPerSec: 84.0
+        )
+    }
+
     private func makeScanItem(
         id: UUID = UUID(),
         status: ConsumerMatchStatus = .referenceMatch,
         title: String = "Reference Water",
+        measuredFeatures: ExtractedConsumerFeatures? = nil,
         temperatureInsignia: TemperatureInsigniaAssessment? = nil
     ) -> ConsumerScanItem {
         let prof = ReferenceLiquidProfile.provisionalLibrary[0]
@@ -137,6 +150,7 @@ final class ConsumerSlice2WiringTests: XCTestCase {
             measuredPeakHz: 2_314.5,
             measuredCentroidHz: 3_390.2,
             measuredDecayDBPerSec: 84.0,
+            measuredFeatures: measuredFeatures,
             temperatureInsignia: temperatureInsignia
         )
     }
@@ -268,7 +282,11 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let (coord, histStore, protoStore) = try makeCoordinator(tempDir: tempDir)
-        let item = makeScanItem(status: .unmatchedSignature, title: "No Validated Match")
+        let item = makeScanItem(
+            status: .unmatchedSignature,
+            title: "No Validated Match",
+            measuredFeatures: makeValidQCFeatures()
+        )
 
         // Unreceipted history item returns nil honestly instead of forging a SHA-256 handshake
         XCTAssertNil(coord.resolveOrEvaluateBoundedBundle(for: item))
@@ -285,8 +303,9 @@ final class ConsumerSlice2WiringTests: XCTestCase {
             txHandshake: txOK,
             rxHandshake: rxOK
         )
+        XCTAssertTrue(receipt.qualityFailures.isEmpty)
 
-        // Empty calibratedPrototypes (0 prototypes) -> Rule A2 (INSUFFICIENT EVIDENCE, evidenceState == .missing)
+        // Valid QC + empty calibratedPrototypes (0 prototypes) -> Rule A2 (INSUFFICIENT EVIDENCE, evidenceState == .missing)
         let emptyBundle = coord.evaluateConsumerScanWithBoundedReasoning(scanItem: item, searchReceipt: receipt)
         XCTAssertEqual(emptyBundle.boundedAssessment.evidenceState, .missing)
         XCTAssertEqual(emptyBundle.boundedAssessment.interpretationState, .insufficientEvidence)
@@ -295,6 +314,38 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         XCTAssertNil(emptyBundle.boundedAssessment.channelProvenance.channelB)
         XCTAssertEqual(coord.boundedBundle(for: item), emptyBundle)
         XCTAssertEqual(coord.resolveOrEvaluateBoundedBundle(for: item), emptyBundle)
+        XCTAssertTrue(coord.history.isEmpty)
+        XCTAssertTrue(histStore.loadAll().isEmpty)
+        XCTAssertTrue(protoStore.loadAll().isEmpty)
+    }
+
+    func testSlice2_MissingMeasuredFeaturesInScanItemFailsClosedAtRuleA1AheadOfEmptyStoreB() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_SLICE2_NILQC_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (coord, histStore, protoStore) = try makeCoordinator(tempDir: tempDir)
+        let itemWithoutQC = makeScanItem(status: .unmatchedSignature, title: "Unchecked QC Scan", measuredFeatures: nil)
+
+        let txSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.5) }
+        let rxSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.2) }
+        let dTX = SignalHandoffStageDescriptor(waveformID: "TX_SCAN_NILQC", samples: txSamples, sampleRateHz: 48_000.0)
+        let dRX = SignalHandoffStageDescriptor(waveformID: "RX_SCAN_NILQC", samples: rxSamples, sampleRateHz: 48_000.0)
+        let txOK = SignalHandshakeEvaluator.verifyTXHandshake(captureID: itemWithoutQC.id, runID: "SLICE2_RUN_01", generated: dTX, scheduled: dTX)
+        let rxOK = SignalHandshakeEvaluator.verifyRXLibraryHandshake(captureID: itemWithoutQC.id, runID: "SLICE2_RUN_01", rxCaptured: dRX, rxAnalyzed: dRX, rxLibraryInput: dRX, reading: nil)
+        let receipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
+            scanItem: itemWithoutQC,
+            sampleID: "MISSING_QC_SAMPLE",
+            txHandshake: txOK,
+            rxHandshake: rxOK
+        )
+        XCTAssertFalse(receipt.qualityFailures.isEmpty)
+
+        // When measuredFeatures is nil, QC fails and Rule A1 (DEGRADED / MEASUREMENT DEGRADED) preempts Rule A2.
+        let degradedBundle = coord.evaluateConsumerScanWithBoundedReasoning(scanItem: itemWithoutQC, searchReceipt: receipt)
+        XCTAssertEqual(degradedBundle.boundedAssessment.evidenceState, .degraded)
+        XCTAssertEqual(degradedBundle.boundedAssessment.interpretationState, .measurementDegraded)
+        XCTAssertEqual(degradedBundle.boundedAssessment.triggeredAbstentionRule, .ruleA1IntegrityFailure)
+        XCTAssertEqual(degradedBundle.boundedAssessment.confidenceVector.integrity, .degraded)
         XCTAssertTrue(coord.history.isEmpty)
         XCTAssertTrue(histStore.loadAll().isEmpty)
         XCTAssertTrue(protoStore.loadAll().isEmpty)
