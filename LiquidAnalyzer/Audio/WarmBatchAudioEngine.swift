@@ -568,49 +568,75 @@ public final class WarmBatchAudioEngine {
         sampleRateHz: Double,
         to destinationURL: URL
     ) throws {
-        guard let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: sampleRateHz,
-            channels: 1,
-            interleaved: false
-        ) else {
-            throw AcquisitionFailure.audioEngineFailure("Unable to construct mono Float32 WAV format.")
+        guard !samples.isEmpty else {
+            throw AcquisitionFailure.fileWriteFailure("Cannot archive empty mono Float32 WAV buffer.")
         }
-        let frameCap = AVAudioFrameCount(max(1, samples.count))
-        guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCap),
-              let dst = pcmBuffer.floatChannelData?[0] else {
-            throw AcquisitionFailure.fileWriteFailure("Unable to allocate PCM buffer for WAV archival.")
+        guard sampleRateHz.isFinite, sampleRateHz >= 1.0, sampleRateHz <= Double(UInt32.max / 4) else {
+            throw AcquisitionFailure.audioEngineFailure("Invalid sample rate for mono Float32 WAV: \(sampleRateHz)")
         }
-        if samples.isEmpty {
-            pcmBuffer.frameLength = 1
-            dst[0] = 0.0
-        } else {
-            pcmBuffer.frameLength = AVAudioFrameCount(samples.count)
-            samples.withUnsafeBufferPointer { src in
-                if let base = src.baseAddress {
-                    dst.update(from: base, count: samples.count)
-                }
-            }
+        guard samples.count <= Int((UInt32.max - 56) / 4) else {
+            throw AcquisitionFailure.fileWriteFailure("Mono Float32 WAV sample count exceeds 32-bit RIFF container limit.")
         }
-        let wavSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRateHz,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
+
+        let sr = UInt32(sampleRateHz.rounded())
+        let channelCount: UInt16 = 1
+        let bitsPerSample: UInt16 = 32
+        let blockAlign: UInt16 = channelCount * (bitsPerSample / 8)
+        let byteRate: UInt32 = sr * UInt32(blockAlign)
+        let payloadByteCount = UInt32(samples.count * 4)
+        // Standard RIFF + fmt(24B) + fact(12B) + data(8B + payload) => RIFF size = 4 + 24 + 12 + 8 + payload = 48 + payload
+        let riffSize = UInt32(48) + payloadByteCount
+
+        var wavData = Data(capacity: 56 + samples.count * 4)
+        func appendASCII(_ s: String) {
+            wavData.append(contentsOf: s.utf8)
+        }
+        func appendLE16(_ v: UInt16) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { wavData.append(contentsOf: $0) }
+        }
+        func appendLE32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { wavData.append(contentsOf: $0) }
+        }
+
+        appendASCII("RIFF")
+        appendLE32(riffSize)
+        appendASCII("WAVE")
+        appendASCII("fmt ")
+        appendLE32(16)
+        appendLE16(3) // IEEE-754 Float32 PCM
+        appendLE16(channelCount)
+        appendLE32(sr)
+        appendLE32(byteRate)
+        appendLE16(blockAlign)
+        appendLE16(bitsPerSample)
+        appendASCII("fact")
+        appendLE32(4)
+        appendLE32(UInt32(samples.count))
+        appendASCII("data")
+        appendLE32(payloadByteCount)
+
+        for sample in samples {
+            var le = sample.bitPattern.littleEndian
+            withUnsafeBytes(of: &le) { wavData.append(contentsOf: $0) }
+        }
+
         if FileManager.default.fileExists(atPath: destinationURL.path) {
             try? FileManager.default.removeItem(at: destinationURL)
         }
-        let outFile = try AVAudioFile(
-            forWriting: destinationURL,
-            settings: wavSettings,
-            commonFormat: .pcmFormatFloat32,
-            interleaved: false
-        )
-        try outFile.write(from: pcmBuffer)
+        try wavData.write(to: destinationURL, options: [.atomic])
+
+        let verifyFile = try AVAudioFile(forReading: destinationURL)
+        let writtenLength = verifyFile.length
+        if #available(iOS 18.0, macOS 15.0, *) {
+            verifyFile.close()
+        }
+        guard writtenLength == AVAudioFramePosition(samples.count) else {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV archival verification mismatch: wrote \(samples.count) frames, file header reports \(writtenLength)."
+            )
+        }
     }
 
     private func currentRouteSnapshot(fallbackRate: Double) -> RouteSnapshot {

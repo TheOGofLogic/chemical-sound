@@ -532,6 +532,116 @@ final class WaveformMonitorTests: XCTestCase {
         XCTAssertEqual(snap.rxBoundaryComparison.status, .identical)
         XCTAssertEqual(snap.rxBoundaryComparison.capturedSampleCount, 27_000)
         XCTAssertEqual(snap.rxBoundaryComparison.analyzedSampleCount, 27_000)
+        XCTAssertEqual(snap.rxBoundaryComparison.sampleRateHz, 48_000.0, accuracy: 1e-6)
+        XCTAssertEqual(snap.rxBoundaryComparison.analyzedSampleRateHz ?? -1, 48_000.0, accuracy: 1e-6)
+        XCTAssertEqual(snap.rxBoundaryComparison.capturedSHA256, snap.rxBoundaryComparison.analyzedSHA256)
         XCTAssertNil(snap.rxBoundaryComparison.firstMismatchSampleIndex)
+        XCTAssertEqual(snap.rxBoundaryComparison.maxAbsoluteDifference ?? -1, 0.0, accuracy: 1e-12)
+        XCTAssertTrue(snap.rxDifferenceBoundarySeries.allSatisfy { $0.minVal == 0.0 && $0.maxVal == 0.0 })
+    }
+
+    func testRXBoundaryStorageRoundTripAcrossAlignedAndUnalignedBlockLengths() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("la_test3a_bounds_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = AcquisitionStore(rootDirectoryURL: tempRoot)
+        let boundaryCases: [(count: Int, sampleRateHz: Double)] = [
+            (1, 48_000.0),
+            (1_023, 48_000.0),
+            (1_024, 48_000.0),
+            (1_025, 48_000.0),
+            (26_624, 48_000.0),
+            (27_000, 48_000.0),
+            (48_000, 48_000.0),
+            (27_137, 44_100.0)
+        ]
+
+        for (idx, tc) in boundaryCases.enumerated() {
+            let rxCaptured = makeSine(frequencyHz: 2_336.5, amplitude: 0.22, sampleRateHz: tc.sampleRateHz, count: tc.count)
+            let sessionID = "TEST_3A_BOUNDS"
+            let sampleID = String(format: "BOUND_%02d", idx + 1)
+            let tempURL = try await store.temporaryRecordingURL(sessionID: sessionID, sampleID: sampleID, repetition: 1)
+
+            try WarmBatchAudioEngine.writeLosslessMonoWAV(
+                samples: rxCaptured,
+                sampleRateHz: tc.sampleRateHz,
+                to: tempURL
+            )
+            let committed = try await store.commitRecordingFile(
+                temporaryURL: tempURL,
+                sessionID: sessionID,
+                sampleID: sampleID,
+                repetition: 1
+            )
+            let reloaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: committed.finalURL)
+
+            XCTAssertEqual(reloaded.samples.count, tc.count, "Sample count mismatch for case \(tc)")
+            XCTAssertEqual(reloaded.sampleRateHz, tc.sampleRateHz, accuracy: 1e-6, "Rate mismatch for case \(tc)")
+            for sIdx in 0..<tc.count {
+                XCTAssertEqual(
+                    reloaded.samples[sIdx].bitPattern,
+                    rxCaptured[sIdx].bitPattern,
+                    "Float32 bitPattern mismatch at sample \(sIdx) for case \(tc)"
+                )
+            }
+
+            let captureID = UUID()
+            let capturedDesc = SignalHandoffStageDescriptor(waveformID: sampleID, samples: rxCaptured, sampleRateHz: tc.sampleRateHz)
+            let analyzedDesc = SignalHandoffStageDescriptor(waveformID: sampleID, samples: reloaded.samples, sampleRateHz: reloaded.sampleRateHz)
+            let handshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+                captureID: captureID,
+                runID: "TEST_3A_BOUNDS",
+                expectedCaptureID: captureID,
+                expectedRunID: "TEST_3A_BOUNDS",
+                rxCaptured: capturedDesc,
+                rxAnalyzed: analyzedDesc,
+                rxLibraryInput: analyzedDesc,
+                reading: nil
+            )
+            XCTAssertTrue(handshake.isVerified, "Case \(tc) failed handshake: \(handshake.failureReasons)")
+
+            let rec = WaveformMonitorCaptureRecord(
+                id: captureID,
+                runID: "TEST_3A_BOUNDS",
+                sampleID: sampleID,
+                appVersion: "0.9.0 (46)",
+                sampleRateHz: tc.sampleRateHz,
+                txReferenceID: "SIG_ESS_v1",
+                txReferenceSHA256: "SYNTH",
+                txSamples: [],
+                rxSamples: rxCaptured,
+                rxAnalyzedSamples: reloaded.samples,
+                rxAnalyzedSampleRateHz: reloaded.sampleRateHz,
+                rxHandshake: handshake
+            )
+            let snap = WaveformMonitorDSP.analyze(record: rec)
+            let b = snap.rxBoundaryComparison
+            XCTAssertEqual(b.status, .identical, "Case \(tc) failed Test 3A status")
+            XCTAssertEqual(b.capturedSampleCount, tc.count)
+            XCTAssertEqual(b.analyzedSampleCount, tc.count)
+            XCTAssertEqual(b.capturedSHA256, b.analyzedSHA256)
+            XCTAssertNil(b.firstMismatchSampleIndex)
+            XCTAssertEqual(b.maxAbsoluteDifference ?? -1, 0.0, accuracy: 1e-12)
+            XCTAssertFalse(snap.rxDifferenceBoundarySeries.isEmpty)
+            XCTAssertTrue(snap.rxDifferenceBoundarySeries.allSatisfy { $0.minVal == 0.0 && $0.maxVal == 0.0 })
+        }
+    }
+
+    func testRXBoundaryStorageReaderFailsClosedOnTruncatedWAVFile() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("la_test3a_trunc_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let wavURL = tempDir.appendingPathComponent("truncated.wav")
+        let samples = makeSine(frequencyHz: 2_336.5, amplitude: 0.25, sampleRateHz: 48_000.0, count: 2_048)
+        try WarmBatchAudioEngine.writeLosslessMonoWAV(samples: samples, sampleRateHz: 48_000.0, to: wavURL)
+
+        let fullData = try Data(contentsOf: wavURL)
+        let truncatedData = fullData.prefix(max(56, fullData.count - 400))
+        try Data(truncatedData).write(to: wavURL, options: [.atomic])
+
+        XCTAssertThrowsError(try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: wavURL)) { _ in }
     }
 }

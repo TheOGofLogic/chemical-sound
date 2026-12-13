@@ -3358,19 +3358,51 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
     static func readMonoFloatSamplesAndRate(from url: URL) throws -> (samples: [Float], sampleRateHz: Double) {
         let file = try AVAudioFile(forReading: url)
-        let sr = file.processingFormat.sampleRate > 0 ? file.processingFormat.sampleRate : 48_000.0
-        let count = Int(file.length)
-        guard count > 0,
-              let buf = AVAudioPCMBuffer(
-                  pcmFormat: file.processingFormat,
-                  frameCapacity: AVAudioFrameCount(count)
-              ) else {
-            return ([], sr)
+        defer {
+            if #available(iOS 18.0, macOS 15.0, *) {
+                file.close()
+            }
         }
-        try file.read(into: buf)
-        guard let ptr = buf.floatChannelData?[0] else { return ([], sr) }
-        let n = Int(buf.frameLength)
-        return (Array(UnsafeBufferPointer(start: ptr, count: n)), sr)
+        let rawSR = file.fileFormat.sampleRate > 0 ? file.fileFormat.sampleRate : file.processingFormat.sampleRate
+        let sr = rawSR > 0 ? rawSR : 48_000.0
+        let expectedFrames = Int(file.length)
+        guard expectedFrames > 0 else {
+            throw AcquisitionFailure.fileWriteFailure("WAV read failed: empty or zero-length file at \(url.lastPathComponent).")
+        }
+
+        let chunkCapacity = AVAudioFrameCount(min(expectedFrames, 8_192))
+        guard let buf = AVAudioPCMBuffer(
+            pcmFormat: file.processingFormat,
+            frameCapacity: chunkCapacity
+        ) else {
+            throw AcquisitionFailure.fileWriteFailure("WAV read failed: unable to allocate Float32 PCM buffer for \(url.lastPathComponent).")
+        }
+
+        file.framePosition = 0
+        var collected: [Float] = []
+        collected.reserveCapacity(expectedFrames)
+
+        while collected.count < expectedFrames {
+            let remaining = expectedFrames - collected.count
+            let toRead = AVAudioFrameCount(min(remaining, Int(chunkCapacity)))
+            buf.frameLength = 0
+            try file.read(into: buf, frameCount: toRead)
+            let framesRead = Int(buf.frameLength)
+            if framesRead == 0 {
+                break
+            }
+            guard let ptr = buf.floatChannelData?[0] else {
+                throw AcquisitionFailure.fileWriteFailure("WAV read failed: missing Float32 channel data for \(url.lastPathComponent).")
+            }
+            collected.append(contentsOf: UnsafeBufferPointer(start: ptr, count: framesRead))
+        }
+
+        guard collected.count == expectedFrames else {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV read truncated for \(url.lastPathComponent): expected \(expectedFrames) frames, got \(collected.count)."
+            )
+        }
+        return (collected, sr)
     }
 
     private static func segmentRMS(_ samples: [Float], start: Int, end: Int) -> Double {
