@@ -1,6 +1,6 @@
 workflows:
   liquid-analyzer-testflight:
-    name: Liquid Analyzer v0.9.0 — Stage R1 Qualified Brain (Slices 1-3 Read-Only, Build 46)
+    name: Liquid Analyzer v0.9.0 — Test 3A + Stage R1 Qualified Brain (Build 47)
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
@@ -18,7 +18,7 @@ workflows:
         script: |
           set -euo pipefail
           {
-            echo "=== LIQUID ANALYZER v0.9.0 (BUILD 46) TOOLCHAIN MANIFEST ==="
+            echo "=== LIQUID ANALYZER v0.9.0 (BUILD 47) TOOLCHAIN MANIFEST ==="
             sw_vers
             xcodebuild -version
             xcodebuild -showsdks | grep -E "iphoneos|macosx" || true
