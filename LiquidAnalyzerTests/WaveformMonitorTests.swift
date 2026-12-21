@@ -639,9 +639,97 @@ final class WaveformMonitorTests: XCTestCase {
         try WarmBatchAudioEngine.writeLosslessMonoWAV(samples: samples, sampleRateHz: 48_000.0, to: wavURL)
 
         let fullData = try Data(contentsOf: wavURL)
-        let truncatedData = fullData.prefix(max(56, fullData.count - 400))
-        try Data(truncatedData).write(to: wavURL, options: [.atomic])
+        XCTAssertEqual(fullData.count, 56 + 2_048 * 4)
 
-        XCTAssertThrowsError(try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: wavURL)) { _ in }
+        // Frame-aligned (-400 B = 100 frames), non-4B-multiple / mixed (-364 B = 91 frames), and sub-frame (-1 B) truncations all fail closed
+        for cutBytes in [400, 364, 1] {
+            let truncatedData = fullData.prefix(max(56, fullData.count - cutBytes))
+            try Data(truncatedData).write(to: wavURL, options: [.atomic])
+            XCTAssertThrowsError(
+                try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: wavURL),
+                "Expected fail-closed throw when \(cutBytes) bytes are truncated from WAV"
+            )
+        }
+    }
+
+    func testRXBoundaryByteLevelContainerAndSingleBitCorruptionHandshake() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("la_test3a_bytes_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let wavURL = tempDir.appendingPathComponent("byte_exact.wav")
+        let rxCaptured = makeSine(frequencyHz: 2_336.5, amplitude: 0.25, sampleRateHz: 48_000.0, count: 512)
+        try WarmBatchAudioEngine.writeLosslessMonoWAV(samples: rxCaptured, sampleRateHz: 48_000.0, to: wavURL)
+
+        var diskBytes = try Data(contentsOf: wavURL)
+        XCTAssertEqual(diskBytes.count, 56 + 512 * 4)
+        XCTAssertEqual(String(decoding: diskBytes[0..<4], as: UTF8.self), "RIFF")
+        XCTAssertEqual(String(decoding: diskBytes[8..<12], as: UTF8.self), "WAVE")
+        XCTAssertEqual(String(decoding: diskBytes[12..<16], as: UTF8.self), "fmt ")
+        XCTAssertEqual(String(decoding: diskBytes[36..<40], as: UTF8.self), "fact")
+        XCTAssertEqual(String(decoding: diskBytes[48..<52], as: UTF8.self), "data")
+
+        // Verify disk Float32 payload bytes [56...] match memory samples bit-for-bit
+        var expectedPayload = Data(capacity: rxCaptured.count * 4)
+        for sample in rxCaptured {
+            var le = sample.bitPattern.littleEndian
+            withUnsafeBytes(of: &le) { expectedPayload.append(contentsOf: $0) }
+        }
+        XCTAssertEqual(Data(diskBytes[56...]), expectedPayload)
+
+        let cleanReloaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: wavURL)
+        let captureID = UUID()
+        let capturedDesc = SignalHandoffStageDescriptor(waveformID: "BYTE_TEST", samples: rxCaptured, sampleRateHz: 48_000.0)
+        let cleanDesc = SignalHandoffStageDescriptor(waveformID: "BYTE_TEST", samples: cleanReloaded.samples, sampleRateHz: cleanReloaded.sampleRateHz)
+        let cleanHandshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+            captureID: captureID,
+            runID: "TEST_3A_BYTE_CLEAN",
+            expectedCaptureID: captureID,
+            expectedRunID: "TEST_3A_BYTE_CLEAN",
+            rxCaptured: capturedDesc,
+            rxAnalyzed: cleanDesc,
+            rxLibraryInput: cleanDesc,
+            reading: nil
+        )
+        XCTAssertTrue(cleanHandshake.isVerified)
+
+        // Flip 1 LSB bit in sample index 123 (byte 56 + 123 * 4) on disk; counts match, byte-level SHA-256 & index catch it
+        let corruptedByteOffset = 56 + 123 * 4
+        diskBytes[corruptedByteOffset] ^= 0x01
+        try diskBytes.write(to: wavURL, options: [.atomic])
+
+        let corruptedReloaded = try OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: wavURL)
+        let corruptedDesc = SignalHandoffStageDescriptor(waveformID: "BYTE_TEST", samples: corruptedReloaded.samples, sampleRateHz: corruptedReloaded.sampleRateHz)
+        let corruptedHandshake = SignalHandshakeEvaluator.verifyRXLibraryHandshake(
+            captureID: captureID,
+            runID: "TEST_3A_BYTE_FLIP",
+            expectedCaptureID: captureID,
+            expectedRunID: "TEST_3A_BYTE_FLIP",
+            rxCaptured: capturedDesc,
+            rxAnalyzed: corruptedDesc,
+            rxLibraryInput: corruptedDesc,
+            reading: nil
+        )
+        XCTAssertFalse(corruptedHandshake.isVerified)
+        XCTAssertEqual(corruptedHandshake.failureReasons, ["RX_CAPTURE_VS_ANALYZED_SHA256_MISMATCH"])
+
+        let rec = WaveformMonitorCaptureRecord(
+            id: captureID,
+            runID: "TEST_3A_BYTE_FLIP",
+            sampleID: "BYTE_TEST",
+            appVersion: "0.9.0 (46)",
+            sampleRateHz: 48_000.0,
+            txReferenceID: "SIG_ESS_v1",
+            txReferenceSHA256: "SYNTH",
+            txSamples: [],
+            rxSamples: rxCaptured,
+            rxAnalyzedSamples: corruptedReloaded.samples,
+            rxAnalyzedSampleRateHz: corruptedReloaded.sampleRateHz,
+            rxHandshake: corruptedHandshake
+        )
+        let snap = WaveformMonitorDSP.analyze(record: rec)
+        XCTAssertEqual(snap.rxBoundaryComparison.status, .mismatch)
+        XCTAssertEqual(snap.rxBoundaryComparison.firstMismatchSampleIndex, 123)
     }
 }

@@ -3363,6 +3363,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 file.close()
             }
         }
+        try Self.validateWAVContainerIntegrityIfApplicable(url: url, reportedAudioFrames: file.length)
         let rawSR = file.fileFormat.sampleRate > 0 ? file.fileFormat.sampleRate : file.processingFormat.sampleRate
         let sr = rawSR > 0 ? rawSR : 48_000.0
         let expectedFrames = Int(file.length)
@@ -3403,6 +3404,102 @@ public struct OnDeviceAcousticClassifier: Sendable {
             )
         }
         return (collected, sr)
+    }
+
+    private static func validateWAVContainerIntegrityIfApplicable(
+        url: URL,
+        reportedAudioFrames: AVAudioFramePosition
+    ) throws {
+        guard url.pathExtension.lowercased() == "wav" else { return }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count >= 44 else {
+            throw AcquisitionFailure.fileWriteFailure("WAV container too small in \(url.lastPathComponent): \(data.count) bytes.")
+        }
+
+        func ascii4(at idx: Int) -> String {
+            String(decoding: data[idx..<(idx + 4)], as: UTF8.self)
+        }
+        func readLE16(at idx: Int) -> UInt16 {
+            UInt16(data[idx]) | (UInt16(data[idx + 1]) << 8)
+        }
+        func readLE32(at idx: Int) -> UInt32 {
+            UInt32(data[idx])
+                | (UInt32(data[idx + 1]) << 8)
+                | (UInt32(data[idx + 2]) << 16)
+                | (UInt32(data[idx + 3]) << 24)
+        }
+
+        guard ascii4(at: 0) == "RIFF", ascii4(at: 8) == "WAVE" else {
+            throw AcquisitionFailure.fileWriteFailure("Invalid RIFF/WAVE header in \(url.lastPathComponent).")
+        }
+        let riffBodySize = readLE32(at: 4)
+        let riffDeclaredTotal64 = Int64(8) + Int64(riffBodySize)
+        guard riffBodySize >= 36, Int64(data.count) >= riffDeclaredTotal64 else {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV RIFF container truncated in \(url.lastPathComponent): header declares \(riffDeclaredTotal64) bytes, disk file has \(data.count) bytes."
+            )
+        }
+        let riffDeclaredTotal = Int(riffDeclaredTotal64)
+
+        var fmtBlockAlign: Int?
+        var factSampleLength: Int?
+        var dataChunkBytes: Int?
+        var offset = 12
+
+        while offset < riffDeclaredTotal {
+            guard offset + 8 <= riffDeclaredTotal else {
+                throw AcquisitionFailure.fileWriteFailure("WAV chunk header truncated in \(url.lastPathComponent) at byte \(offset).")
+            }
+            let chunkID = ascii4(at: offset)
+            let chunkSize = Int(readLE32(at: offset + 4))
+            let payloadStart = offset + 8
+            let payloadEnd = payloadStart + chunkSize
+            guard chunkSize >= 0, payloadEnd <= data.count, payloadEnd <= riffDeclaredTotal else {
+                throw AcquisitionFailure.fileWriteFailure(
+                    "WAV chunk '\(chunkID)' truncated in \(url.lastPathComponent): declares \(chunkSize) bytes."
+                )
+            }
+
+            if chunkID == "fmt " {
+                guard chunkSize >= 16 else {
+                    throw AcquisitionFailure.fileWriteFailure("WAV fmt chunk invalid in \(url.lastPathComponent).")
+                }
+                let align = Int(readLE16(at: payloadStart + 12))
+                guard align > 0 else {
+                    throw AcquisitionFailure.fileWriteFailure("WAV fmt blockAlign zero in \(url.lastPathComponent).")
+                }
+                fmtBlockAlign = align
+            } else if chunkID == "fact" {
+                guard chunkSize >= 4 else {
+                    throw AcquisitionFailure.fileWriteFailure("WAV fact chunk invalid in \(url.lastPathComponent).")
+                }
+                factSampleLength = Int(readLE32(at: payloadStart))
+            } else if chunkID == "data" {
+                dataChunkBytes = chunkSize
+            }
+
+            offset = payloadEnd + (chunkSize & 1)
+        }
+
+        guard let align = fmtBlockAlign, let dataBytes = dataChunkBytes, dataBytes > 0 else {
+            throw AcquisitionFailure.fileWriteFailure("WAV missing valid fmt or non-empty data chunk in \(url.lastPathComponent).")
+        }
+        guard dataBytes % align == 0 else {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV data chunk byte length \(dataBytes) not divisible by blockAlign \(align) in \(url.lastPathComponent)."
+            )
+        }
+        let headerFrames = dataBytes / align
+        guard AVAudioFramePosition(headerFrames) == reportedAudioFrames else {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV frame count mismatch in \(url.lastPathComponent): header declares \(headerFrames) frames, AVAudioFile reports \(reportedAudioFrames)."
+            )
+        }
+        if let factFrames = factSampleLength, factFrames != headerFrames {
+            throw AcquisitionFailure.fileWriteFailure(
+                "WAV fact/data frame mismatch in \(url.lastPathComponent): fact=\(factFrames), data=\(headerFrames)."
+            )
+        }
     }
 
     private static func segmentRMS(_ samples: [Float], start: Int, end: Int) -> Double {
