@@ -299,7 +299,11 @@ public final class WarmBatchAudioEngine {
         }
 
         do {
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [])
+            do {
+                try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
+            } catch {
+                try session.setCategory(.playAndRecord, mode: .measurement, options: [])
+            }
             try? session.setPreferredSampleRate(48_000)
             try? session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
@@ -343,9 +347,13 @@ public final class WarmBatchAudioEngine {
             try? session.setPreferredInputNumberOfChannels(1)
         }
 
+        // Re-assert bottom speaker after input/dataSource negotiation (which can reset temporary overrides on iOS)
+        try? session.overrideOutputAudioPort(.speaker)
+
         try await Task.sleep(for: .milliseconds(120))
 
         if session.outputVolume < 0.03 {
+            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
             throw WarmAudioEngineError.mutedOutputVolume
         }
         #endif
@@ -397,9 +405,31 @@ public final class WarmBatchAudioEngine {
         try await Task.sleep(for: .milliseconds(120))
         storeRef.reset()
 
-        registerNotifications()
+        #if os(iOS)
+        // Re-apply bottom speaker override after AVAudioEngine.start() so .measurement mode cannot silently fall back to Receiver
+        let postStartSession = AVAudioSession.sharedInstance()
+        try? postStartSession.overrideOutputAudioPort(.speaker)
+        if !postStartSession.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) {
+            try await Task.sleep(for: .milliseconds(60))
+            try? postStartSession.overrideOutputAudioPort(.speaker)
+        }
+        #endif
 
         let snapshot = currentRouteSnapshot(fallbackRate: inputFormat.sampleRate)
+        do {
+            try Self.validateBuiltInSpeakerOutputPorts(snapshot.outputPorts)
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            newEngine.stop()
+            storeRef.reset()
+            #if os(iOS)
+            try? postStartSession.setActive(false, options: [.notifyOthersOnDeactivation])
+            #endif
+            throw error
+        }
+
+        registerNotifications()
+
         self.engine = newEngine
         self.player = newPlayer
         self.routeSnapshot = snapshot
@@ -540,6 +570,29 @@ public final class WarmBatchAudioEngine {
         routeSnapshot = nil
     }
 
+    /// Fail-closed check ensuring output is routed to the built-in bottom Speaker and never Receiver or external devices.
+    nonisolated public static func validateBuiltInSpeakerOutputPorts(_ outputPorts: [String]) throws {
+        guard !outputPorts.isEmpty else {
+            throw AcquisitionFailure.unsupportedAudioRoute("No audio output ports reported.")
+        }
+        for desc in outputPorts {
+            let lower = desc.lowercased()
+            if AudioRouteValidator.prohibitedPortSubstrings.contains(where: { lower.contains($0) }) {
+                throw AcquisitionFailure.externalAudioRoute(desc)
+            }
+        }
+        if outputPorts.contains(where: { $0.lowercased().contains("receiver") }) {
+            throw AcquisitionFailure.unsupportedAudioRoute(
+                "Expected built-in bottom Speaker output, got Receiver (\(outputPorts.joined(separator: ", ")))."
+            )
+        }
+        guard outputPorts.allSatisfy({ $0.lowercased().contains("speaker") }) else {
+            throw AcquisitionFailure.unsupportedAudioRoute(
+                "Expected built-in Speaker output, got \(outputPorts.joined(separator: ", "))."
+            )
+        }
+    }
+
     public func validateRouteUnchanged() throws {
         guard let original = routeSnapshot, isRunning else {
             throw WarmAudioEngineError.notRunning
@@ -552,6 +605,7 @@ public final class WarmBatchAudioEngine {
         }
 
         let current = currentRouteSnapshot(fallbackRate: original.sampleRate)
+        try Self.validateBuiltInSpeakerOutputPorts(current.outputPorts)
         let rateChanged = abs(current.sampleRate - original.sampleRate) > 1.0
         let portsChanged = (current.inputPorts != original.inputPorts)
             || (current.outputPorts != original.outputPorts)

@@ -85,4 +85,38 @@ final class RouteValidationTests: XCTestCase {
         )
         XCTAssertTrue(flags.contains(.volumeMismatch))
     }
+
+    @MainActor
+    func testWarmEngineAcceptsBuiltInSpeakerOutputAndRejectsReceiverOrExternal() throws {
+        XCTAssertNoThrow(try WarmBatchAudioEngine.validateBuiltInSpeakerOutputPorts(["Speaker:Speaker"]))
+        XCTAssertNoThrow(try WarmBatchAudioEngine.validateBuiltInSpeakerOutputPorts(["Speaker:Built-In Speaker"]))
+
+        for receiverRoute in [["Receiver:Receiver"], ["Receiver:Built-In Receiver"], ["Receiver:iPhone Ear Receiver"]] {
+            XCTAssertThrowsError(try WarmBatchAudioEngine.validateBuiltInSpeakerOutputPorts(receiverRoute)) { error in
+                guard case AcquisitionFailure.unsupportedAudioRoute(let detail) = error else {
+                    return XCTFail("Expected unsupportedAudioRoute for \(receiverRoute), got \(error)")
+                }
+                XCTAssertTrue(detail.lowercased().contains("receiver"))
+            }
+        }
+
+        XCTAssertThrowsError(try WarmBatchAudioEngine.validateBuiltInSpeakerOutputPorts([])) { error in
+            guard case AcquisitionFailure.unsupportedAudioRoute = error else {
+                return XCTFail("Expected unsupportedAudioRoute for empty outputs, got \(error)")
+            }
+        }
+
+        for extRoute in [["BluetoothA2DPOutput:AirPods Pro"], ["Headphones:Wired Headphones"]] {
+            XCTAssertThrowsError(try WarmBatchAudioEngine.validateBuiltInSpeakerOutputPorts(extRoute)) { error in
+                guard case AcquisitionFailure.externalAudioRoute = error else {
+                    return XCTFail("Expected externalAudioRoute for \(extRoute), got \(error)")
+                }
+            }
+        }
+
+        let engine = WarmBatchAudioEngine()
+        XCTAssertThrowsError(try engine.validateRouteUnchanged()) { error in
+            XCTAssertEqual(error as? WarmAudioEngineError, .notRunning)
+        }
+    }
 }
