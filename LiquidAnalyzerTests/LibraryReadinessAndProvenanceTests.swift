@@ -953,7 +953,9 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             calibratedPrototypes: [],
             inferenceModeOverride: .signatureLibraryStrict
         )
-        XCTAssertEqual(emptyResult.gateDecision, "LSL_UNKNOWN")
+        XCTAssertEqual(emptyResult.gateDecision, "REJECTED_SIGNAL_QUALITY")
+        XCTAssertEqual(emptyResult.status, .unclearScan)
+        XCTAssertFalse(emptyResult.measuredFeatures?.hasValidAcousticMeasurement ?? true)
         XCTAssertNil(BatchSteadyStateFeatureAggregator.aggregate(items: [emptyResult], targetID: "H2O_DIST"))
     }
 
