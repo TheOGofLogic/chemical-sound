@@ -1373,13 +1373,19 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 confidencePercent: nil,
                 scientificNote: "Empty or missing acoustic waveform cannot enter library comparison or training.",
                 constituents: [],
-                tuneProfile: LSLPostAnalysisSonifier.unknownTuneProfile(),
+                tuneProfile: ChemicalTuneProfile(
+                    formulaDisplay: "INSUFFICIENT EVIDENCE",
+                    mappingSummary: "Muted neutral tone for empty or insufficient acoustic evidence.",
+                    baseFrequenciesHz: [220.0],
+                    shimmerMultiplier: 0.65,
+                    warmthDecayPerSec: 2.9
+                ),
                 measuredPeakHz: 0.0,
                 measuredCentroidHz: 0.0,
                 measuredDecayDBPerSec: 0.0,
                 measuredFeatures: features,
                 thumbnailJPEGData: thumbnailJPEGData,
-                modeAScreeningState: .unknown,
+                modeAScreeningState: .noValidatedMatch,
                 deltaEmptyBaseline: deltaEmpty,
                 deltaWaterBaseline: deltaWater
             )
