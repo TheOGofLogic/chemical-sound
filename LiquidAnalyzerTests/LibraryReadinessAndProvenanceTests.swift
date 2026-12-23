@@ -718,4 +718,34 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertTrue(conflictEval.missingReasons.isEmpty)
         XCTAssertNil(conflictEval.admissionAuthorityID)
     }
+
+    func testB2_SessionIDPreservesNonEmptyAndKeepsMissingNilWithoutInventedUUID() {
+        XCTAssertEqual(
+            ConsumerScanItem.normalizedSessionID("R1_20X_20261223_130000"),
+            "R1_20X_20261223_130000"
+        )
+        XCTAssertEqual(
+            ConsumerScanItem.normalizedSessionID("  SINGLE_20261223_130001  "),
+            "SINGLE_20261223_130001"
+        )
+        XCTAssertNil(ConsumerScanItem.normalizedSessionID(nil))
+        XCTAssertNil(ConsumerScanItem.normalizedSessionID(""))
+        XCTAssertNil(ConsumerScanItem.normalizedSessionID("   \n\t  "))
+
+        // Two captures missing session identity remain nil (`EVIDENCE_MISSING_INDEPENDENT_VALIDATION`), never synthetic UUIDs
+        let missingSessionEvidence = B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [UUID()],
+            trainingRawWavSHA256s: [String(repeating: "a", count: 64)],
+            trainingSessionIDs: [""],
+            trainingPhysicalSampleIDs: ["PHY_1"],
+            heldOutValidationCaptureIDs: [UUID()],
+            heldOutValidationRawWavSHA256s: [String(repeating: "b", count: 64)],
+            heldOutValidationSessionIDs: [""],
+            heldOutValidationPhysicalSampleIDs: ["PHY_2"],
+            negativeControlPassed: true
+        )
+        // Note: empty string session IDs must not qualify as independent sessions
+        XCTAssertFalse(missingSessionEvidence.isQualifiedAndLeakageFree)
+    }
 }

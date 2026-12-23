@@ -1190,7 +1190,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
             featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs,
             rawWavSHA256: rawWAVs.first,
             captureID: firstItem?.id,
-            measurementSessionID: firstItem?.measurementSessionID ?? agg.batchRunID,
+            measurementSessionID: ConsumerScanItem.normalizedSessionID(firstItem?.measurementSessionID)
+                ?? ConsumerScanItem.normalizedSessionID(agg.batchRunID),
             physicalSampleID: firstItem?.physicalSampleID,
             containerID: firstItem?.containerID ?? agg.geometryCondition,
             recordingConditions: firstItem?.recordingConditions,
@@ -1294,7 +1295,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
             geometryCondition: item.geometryCondition,
             rawWavSHA256: item.rawWavSHA256,
             captureID: item.id,
-            measurementSessionID: item.measurementSessionID ?? item.batchRunID,
+            measurementSessionID: ConsumerScanItem.normalizedSessionID(item.measurementSessionID)
+                ?? ConsumerScanItem.normalizedSessionID(item.batchRunID),
             physicalSampleID: item.physicalSampleID,
             containerID: item.containerID ?? item.geometryCondition,
             recordingConditions: item.recordingConditions,
@@ -1764,7 +1766,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 )
                 resultItem = resultItem.withB2Provenance(
                     rawWavSHA256: rxCapturedDescriptor.sha256,
-                    measurementSessionID: batchRunID ?? resultItem.id.uuidString,
+                    measurementSessionID: ConsumerScanItem.normalizedSessionID(batchRunID),
                     containerID: geometryCondition
                 )
                 let monitorSnap = WaveformMonitorDSP.analyze(

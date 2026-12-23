@@ -953,13 +953,21 @@ class B2AcousticValidationEvidence:
         )
 
     @property
+    def has_non_empty_session_ids(self) -> bool:
+        return (
+            bool(self.training_session_ids)
+            and bool(self.held_out_validation_session_ids)
+            and all(bool(s.strip()) for s in self.training_session_ids)
+            and all(bool(s.strip()) for s in self.held_out_validation_session_ids)
+        )
+
+    @property
     def is_qualified_and_leakage_free(self) -> bool:
         return (
             self.is_independently_validated
             and bool(self.training_capture_ids)
             and bool(self.held_out_validation_capture_ids)
-            and bool(self.training_session_ids)
-            and bool(self.held_out_validation_session_ids)
+            and self.has_non_empty_session_ids
             and self.negative_control_passed
             and not self.has_data_leakage
             and self.has_valid_raw_wav_sha256s
@@ -975,7 +983,7 @@ class B2AcousticValidationEvidence:
                     detail="Requires valid 64-hex raw WAV SHA-256 digests on training and held-out sets.",
                 )
             )
-        if not self.held_out_validation_capture_ids or not self.held_out_validation_session_ids:
+        if not self.held_out_validation_capture_ids or not self.has_non_empty_session_ids:
             findings.append(
                 B2DiagnosticFinding(
                     category=B2EvidenceFailureCategory.MISSING,
@@ -1031,6 +1039,14 @@ class B2ThreeGateAssessment:
     invalid_reasons: _B1Tuple[str, ...]
     final_disposition: str
     admission_authority_id: _B1Optional[str] = None
+
+
+def normalized_session_id(raw_id: _B1Optional[str]) -> _B1Optional[str]:
+    """Preserve non-empty session identifiers verbatim and keep empty/whitespace IDs as None."""
+    if raw_id is None:
+        return None
+    trimmed = raw_id.strip()
+    return trimmed if trimmed else None
 
 
 def is_local_prototype_deployable(

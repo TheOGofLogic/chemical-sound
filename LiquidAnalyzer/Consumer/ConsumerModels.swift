@@ -876,12 +876,18 @@ public struct B2AcousticValidationEvidence: Codable, Equatable, Sendable {
             && heldOutValidationRawWavSHA256s.allSatisfy { Self.isValidSHA256Hex($0) }
     }
 
+    public var hasNonEmptySessionIDs: Bool {
+        !trainingSessionIDs.isEmpty
+            && !heldOutValidationSessionIDs.isEmpty
+            && trainingSessionIDs.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            && heldOutValidationSessionIDs.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     public var isQualifiedAndLeakageFree: Bool {
         isIndependentlyValidated
             && !trainingCaptureIDs.isEmpty
             && !heldOutValidationCaptureIDs.isEmpty
-            && !trainingSessionIDs.isEmpty
-            && !heldOutValidationSessionIDs.isEmpty
+            && hasNonEmptySessionIDs
             && negativeControlPassed
             && !hasDataLeakage
             && hasValidRawWavSHA256s
@@ -896,7 +902,7 @@ public struct B2AcousticValidationEvidence: Codable, Equatable, Sendable {
                 detail: "Requires valid 64-hex raw WAV SHA-256 digests on both training and held-out sets."
             ))
         }
-        if heldOutValidationCaptureIDs.isEmpty || heldOutValidationSessionIDs.isEmpty {
+        if heldOutValidationCaptureIDs.isEmpty || !hasNonEmptySessionIDs {
             findings.append(B2DiagnosticFinding(
                 category: .missing,
                 code: "EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
@@ -2201,7 +2207,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
             fusionAttribution: fusionAttribution,
             temperatureInsignia: temperatureInsignia,
             rawWavSHA256: rawWavSHA256 ?? self.rawWavSHA256,
-            measurementSessionID: measurementSessionID ?? self.measurementSessionID,
+            measurementSessionID: Self.normalizedSessionID(measurementSessionID) ?? Self.normalizedSessionID(self.measurementSessionID),
             physicalSampleID: physicalSampleID ?? self.physicalSampleID,
             containerID: containerID ?? self.containerID,
             recordingConditions: recordingConditions ?? self.recordingConditions,
@@ -2209,6 +2215,16 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
             measuredAmbientTempC: measuredAmbientTempC ?? self.measuredAmbientTempC,
             barcodeProvenance: barcodeProvenance ?? self.barcodeProvenance
         )
+    }
+
+    /// Preserves non-empty session identifiers verbatim and keeps empty or whitespace-only IDs as `nil`
+    /// so missing session metadata never receives a synthetic UUID fallback.
+    public static func normalizedSessionID(_ rawID: String?) -> String? {
+        guard let trimmed = rawID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }
 

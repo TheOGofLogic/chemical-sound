@@ -507,6 +507,33 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         self.assertEqual(conflict_res.missing_reasons, ())
         self.assertIsNone(conflict_res.admission_authority_id)
 
+    def test_b2_session_id_preserves_nonempty_and_rejects_empty_sessions(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            B2AcousticValidationEvidence,
+            normalized_session_id,
+        )
+
+        self.assertEqual(normalized_session_id("R1_20X_20261223_130000"), "R1_20X_20261223_130000")
+        self.assertEqual(normalized_session_id("  SINGLE_20261223_130001  "), "SINGLE_20261223_130001")
+        self.assertIsNone(normalized_session_id(None))
+        self.assertIsNone(normalized_session_id(""))
+        self.assertIsNone(normalized_session_id("   \n\t  "))
+
+        missing_session_ev = B2AcousticValidationEvidence(
+            is_independently_validated=True,
+            training_capture_ids=("cap-t1",),
+            training_raw_wav_sha256s=("a" * 64,),
+            training_session_ids=("",),
+            training_physical_sample_ids=("PHY_1",),
+            held_out_validation_capture_ids=("cap-v1",),
+            held_out_validation_raw_wav_sha256s=("b" * 64,),
+            held_out_validation_session_ids=("",),
+            held_out_validation_physical_sample_ids=("PHY_2",),
+            negative_control_passed=True,
+        )
+        self.assertFalse(missing_session_ev.has_non_empty_session_ids)
+        self.assertFalse(missing_session_ev.is_qualified_and_leakage_free)
+
 
 if __name__ == "__main__":
     unittest.main()
