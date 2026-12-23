@@ -374,7 +374,7 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
 
         // Verify backward-compatible JSON decoding when legacy records omit `referenceRole`
         let classifier = OnDeviceAcousticClassifier()
-        let features = classifier.extractFeatures(samples: [Float](repeating: 0.0, count: 4_800), inverseFilter: nil)
+        let features = classifier.extractFeatures(samples: [Float](repeating: 0.0, count: 24_000), inverseFilter: nil)
         let encodedFeatures = try JSONEncoder().encode(features)
         let featuresJSON = try XCTUnwrap(String(data: encodedFeatures, encoding: .utf8))
 
