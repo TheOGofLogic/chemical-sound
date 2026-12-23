@@ -255,6 +255,16 @@ public final class AcousticCompilerStore: @unchecked Sendable {
                 sourceNotes: "Static chemical knowledge entry; acoustic translation requires supervised training and validation."
             ),
             ChemicalRecord(
+                id: "EMPTY_CONTAINER",
+                commonName: "Empty Cup (Control)",
+                formula: "Air-Filled Vessel",
+                category: "CONTROL_BASELINE",
+                description: "Canonical negative control class representing the dry empty container in the same setup.",
+                aliases: ["EMPTY_VESSEL_CTRL", "Empty Cup", "Dry Beaker"],
+                properties: ["Role": "Control"],
+                sourceNotes: "Vessel control only; separated from liquid references."
+            ),
+            ChemicalRecord(
                 id: "EMPTY_VESSEL_CTRL",
                 commonName: "Empty Container (Control)",
                 formula: "Air-Filled Vessel",
@@ -263,6 +273,26 @@ public final class AcousticCompilerStore: @unchecked Sendable {
                 aliases: ["Empty Cup", "Dry Beaker"],
                 properties: ["Role": "Negative Control"],
                 sourceNotes: "Used as a negative control during signature validation."
+            ),
+            ChemicalRecord(
+                id: "H2O_H2O2_3PCT",
+                commonName: "Hydrogen Peroxide (3%)",
+                formula: "H₂O + 3% H₂O₂",
+                category: "AQUEOUS_OXIDIZER",
+                description: "Canonical 3% aqueous hydrogen peroxide liquid reference (distinct from 10% or pure peroxide).",
+                aliases: ["Stabilized OTC 3% H2O2"],
+                properties: ["Solute": "Hydrogen Peroxide (3% w/w)"],
+                sourceNotes: "Static chemical knowledge entry; ineligible for active reference admission until B2-B5 close and validation passes."
+            ),
+            ChemicalRecord(
+                id: "SUC_SIMPLE_SYRUP",
+                commonName: "Simple Syrup",
+                formula: "H₂O + C₁₂H₂₂O₁₁ (50–65% Brix)",
+                category: "SUGARS_AND_SYRUPS",
+                description: "Canonical sucrose-water simple syrup liquid reference (distinct from corn syrup, maple syrup, or dilute sucrose drink).",
+                aliases: ["Simple Syrup (1:1 / 2:1)"],
+                properties: ["Solute": "Sucrose (~50-65% Brix)"],
+                sourceNotes: "Static chemical knowledge entry; ineligible for active reference admission until B2-B5 close and validation passes."
             ),
             ChemicalRecord(
                 id: "NACL_AQ_BRINE_MED",

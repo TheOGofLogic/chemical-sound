@@ -285,6 +285,7 @@ public enum ReferencePhysicsCatalogLoader {
     /// withheld (`nil`) until backed by explicit primary citations inside `Assets/physics_properties_v1.json`.
     /// Maps Chemical Library IDs (`catalog_v1_100plus.json` / core records) to canonical `physics_properties_v1.json` substance IDs.
     public static let chemicalIDToPhysicsSubstanceID: [String: String] = [
+        "EMPTY_CONTAINER": "AIR_DRY_20C",
         "EMPTY_VESSEL_CTRL": "AIR_DRY_20C",
         "H2O_DIST": "WATER_DISTILLED",
         "H2O_TAP": "WATER_TAP_LOCAL",

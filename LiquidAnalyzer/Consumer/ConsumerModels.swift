@@ -479,15 +479,267 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
     }
 }
 
+/// Explicit scientific role separating vessel/fixture controls from liquid references (`B1`).
+public enum ReferenceClassRole: String, Codable, Equatable, CaseIterable, Sendable {
+    case control = "CONTROL"
+    case liquid = "LIQUID"
+    case solidControl = "SOLID_CONTROL"
+    case unresolved = "UNRESOLVED"
+}
+
+public enum CanonicalReferenceResolutionStatus: String, Codable, Equatable, Sendable {
+    case resolvedCanonical = "RESOLVED_CANONICAL"
+    case unresolvedMissingConcentration = "UNRESOLVED_MISSING_CONCENTRATION"
+    case unresolvedAmbiguousFormulation = "UNRESOLVED_AMBIGUOUS_FORMULATION"
+    case distinctFormulation = "DISTINCT_FORMULATION"
+}
+
+public struct CanonicalReferenceResolution: Equatable, Sendable {
+    public let rawID: String
+    public let canonicalID: String?
+    public let role: ReferenceClassRole
+    public let status: CanonicalReferenceResolutionStatus
+    public let reason: String
+
+    public init(
+        rawID: String,
+        canonicalID: String?,
+        role: ReferenceClassRole,
+        status: CanonicalReferenceResolutionStatus,
+        reason: String
+    ) {
+        self.rawID = rawID
+        self.canonicalID = canonicalID
+        self.role = role
+        self.status = status
+        self.reason = reason
+    }
+}
+
+public struct CanonicalBenchEntryDefinition: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let role: ReferenceClassRole
+    public let isPrematureAdmissionBlocked: Bool
+
+    public init(
+        id: String,
+        displayName: String,
+        role: ReferenceClassRole,
+        isPrematureAdmissionBlocked: Bool
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.role = role
+        self.isPrematureAdmissionBlocked = isPrematureAdmissionBlocked
+    }
+}
+
+/// Frozen `B1` canonical `1` Control + `4` Liquids registry with strict provenance-gated legacy alias safeguards.
+public enum CanonicalReferenceRegistry {
+    public static let emptyContainerID = "EMPTY_CONTAINER"
+    public static let waterDistilledID = "H2O_DIST"
+    public static let vegetableOilSoyID = "OIL_VEG_SOY"
+    public static let hydrogenPeroxide3PctID = "H2O_H2O2_3PCT"
+    public static let simpleSyrupID = "SUC_SIMPLE_SYRUP"
+
+    public static let authorizedFiveClassEntries: [CanonicalBenchEntryDefinition] = [
+        CanonicalBenchEntryDefinition(
+            id: emptyContainerID,
+            displayName: "Empty Cup (Control)",
+            role: .control,
+            isPrematureAdmissionBlocked: false
+        ),
+        CanonicalBenchEntryDefinition(
+            id: waterDistilledID,
+            displayName: "Water (Distilled)",
+            role: .liquid,
+            isPrematureAdmissionBlocked: false
+        ),
+        CanonicalBenchEntryDefinition(
+            id: vegetableOilSoyID,
+            displayName: "Vegetable Oil (Soybean)",
+            role: .liquid,
+            isPrematureAdmissionBlocked: false
+        ),
+        CanonicalBenchEntryDefinition(
+            id: hydrogenPeroxide3PctID,
+            displayName: "Hydrogen Peroxide (3%)",
+            role: .liquid,
+            isPrematureAdmissionBlocked: true
+        ),
+        CanonicalBenchEntryDefinition(
+            id: simpleSyrupID,
+            displayName: "Simple Syrup",
+            role: .liquid,
+            isPrematureAdmissionBlocked: true
+        ),
+    ]
+
+    public static func role(for targetID: String) -> ReferenceClassRole {
+        let key = targetID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if key.isEmpty {
+            return .unresolved
+        }
+        if key == emptyContainerID
+            || key == "EMPTY_VESSEL_CTRL"
+            || key == "CAL_START_EMPTY_CONTAINER"
+            || key == "CONTROL_A_EMPTY_CONTAINER" {
+            return .control
+        }
+        if key == CalibratedAcousticPrototype.solidSurfaceTargetID {
+            return .solidControl
+        }
+        return .liquid
+    }
+
+    /// Resolves canonical IDs while refusing to conflate distinct formulations or promote ambiguous legacy IDs
+    /// (`H2O2_AQ` requires verified `3%` concentration; `OIL_VEG` requires verified soybean/vegetable formulation).
+    public static func resolveCanonicalID(
+        rawID: String,
+        verifiedConcentrationNote: String? = nil,
+        verifiedFormulationNote: String? = nil
+    ) -> CanonicalReferenceResolution {
+        let key = rawID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !key.isEmpty else {
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: nil,
+                role: .unresolved,
+                status: .unresolvedAmbiguousFormulation,
+                reason: "Empty reference identifier."
+            )
+        }
+
+        // Exact frozen 5 canonical IDs
+        switch key {
+        case emptyContainerID, "EMPTY_VESSEL_CTRL", "CAL_START_EMPTY_CONTAINER", "CONTROL_A_EMPTY_CONTAINER":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: emptyContainerID,
+                role: .control,
+                status: .resolvedCanonical,
+                reason: "Canonical empty vessel control."
+            )
+        case waterDistilledID, "WATER_DISTILLED":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: waterDistilledID,
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Canonical distilled water liquid reference."
+            )
+        case vegetableOilSoyID, "OIL_SOY_GREAT_VALUE":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: vegetableOilSoyID,
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Canonical soybean vegetable oil liquid reference."
+            )
+        case hydrogenPeroxide3PctID:
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: hydrogenPeroxide3PctID,
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Canonical 3% aqueous hydrogen peroxide liquid reference."
+            )
+        case simpleSyrupID:
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: simpleSyrupID,
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Canonical simple syrup liquid reference."
+            )
+        case "H2O2_AQ":
+            let note = (verifiedConcentrationNote ?? "").lowercased()
+            let hasThreePct = note.contains("3%") || note.contains("3.0%") || note.contains("3_pct") || note.contains("3 pct") || note.contains("h2o_h2o2_3pct")
+            let hasOtherPct = note.contains("10%") || note.contains("12%") || note.contains("pure") || note.contains("100%") || note.contains("6%")
+            if hasThreePct && !hasOtherPct {
+                return CanonicalReferenceResolution(
+                    rawID: rawID,
+                    canonicalID: hydrogenPeroxide3PctID,
+                    role: .liquid,
+                    status: .resolvedCanonical,
+                    reason: "Legacy H2O2_AQ resolved to H2O_H2O2_3PCT with verified 3% concentration provenance."
+                )
+            }
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: nil,
+                role: .liquid,
+                status: .unresolvedMissingConcentration,
+                reason: "Legacy H2O2_AQ lacks verified 3% concentration provenance; kept unresolved."
+            )
+        case "OIL_VEG":
+            let form = (verifiedFormulationNote ?? "").lowercased()
+            let isVerifiedSoy = form.contains("soy") || form.contains("oil_veg_soy") || form.contains("oil_soy_great_value")
+            let hasDifferentOil = form.contains("olive") || form.contains("canola") || form.contains("corn") || form.contains("mineral") || form.contains("peanut")
+            if isVerifiedSoy && !hasDifferentOil {
+                return CanonicalReferenceResolution(
+                    rawID: rawID,
+                    canonicalID: vegetableOilSoyID,
+                    role: .liquid,
+                    status: .resolvedCanonical,
+                    reason: "Legacy OIL_VEG resolved to OIL_VEG_SOY with verified soybean formulation provenance."
+                )
+            }
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: nil,
+                role: .liquid,
+                status: .unresolvedAmbiguousFormulation,
+                reason: "Legacy OIL_VEG lacks verified soybean formulation provenance; kept unresolved."
+            )
+        case "VIN_WHITE":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: "VIN_WHITE_5PCT",
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Legacy white vinegar key."
+            )
+        case "NACL_AQ":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: "NACL_AQ_BRINE_MED",
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Legacy medium NaCl brine key."
+            )
+        case "MILK_DAIRY":
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: "MILK_WHOLE",
+                role: .liquid,
+                status: .resolvedCanonical,
+                reason: "Legacy whole milk key (held out under B5)."
+            )
+        default:
+            // Preserve tap water, corn/maple syrup, sucrose drink, 10% peroxide, etc. as distinct non-conflated formulations
+            return CanonicalReferenceResolution(
+                rawID: rawID,
+                canonicalID: key,
+                role: role(for: key),
+                status: .distinctFormulation,
+                reason: "Preserved as distinct formulation without cross-formulation aliasing."
+            )
+        }
+    }
+}
+
 /// Empirical known-standard prototype saved on-device for calibrated indirect acoustic/optical inference.
 public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sendable {
     public static let solidSurfaceTargetID = "SOLID_SURFACE"
-    public static let emptyContainerTargetID = "EMPTY_CONTAINER"
-    public static let waterReferenceTargetID = "H2O_DIST"
+    public static let emptyContainerTargetID = CanonicalReferenceRegistry.emptyContainerID
+    public static let waterReferenceTargetID = CanonicalReferenceRegistry.waterDistilledID
 
     public let id: UUID
     public let createdAt: Date
     public let targetID: String
+    public let referenceRole: ReferenceClassRole
     public let features: ExtractedConsumerFeatures
     public let geometryCondition: String?
     public let sourceBatchRunID: String?
@@ -499,6 +751,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         id: UUID = UUID(),
         createdAt: Date = Date(),
         targetID: String,
+        referenceRole: ReferenceClassRole? = nil,
         features: ExtractedConsumerFeatures,
         geometryCondition: String? = nil,
         sourceBatchRunID: String? = nil,
@@ -509,6 +762,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.id = id
         self.createdAt = createdAt
         self.targetID = targetID
+        self.referenceRole = referenceRole ?? CanonicalReferenceRegistry.role(for: targetID)
         self.features = features
         self.geometryCondition = geometryCondition
         self.sourceBatchRunID = sourceBatchRunID
@@ -518,14 +772,17 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, createdAt, targetID, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs, placementTrainingReport
+        case id, createdAt, targetID, referenceRole, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs, placementTrainingReport
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decode(UUID.self, forKey: .id)
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
-        self.targetID = try c.decode(String.self, forKey: .targetID)
+        let decodedTargetID = try c.decode(String.self, forKey: .targetID)
+        self.targetID = decodedTargetID
+        self.referenceRole = try c.decodeIfPresent(ReferenceClassRole.self, forKey: .referenceRole)
+            ?? CanonicalReferenceRegistry.role(for: decodedTargetID)
         self.features = try c.decode(ExtractedConsumerFeatures.self, forKey: .features)
         self.geometryCondition = try c.decodeIfPresent(String.self, forKey: .geometryCondition)
         self.sourceBatchRunID = try c.decodeIfPresent(String.self, forKey: .sourceBatchRunID)

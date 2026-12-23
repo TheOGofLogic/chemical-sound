@@ -628,3 +628,230 @@ def revoke_provenance(record: LabelProvenanceRecord, *, reason: str) -> LabelPro
             record.quarantine_or_rejection_reasons, [f"REVOKED: {reason}"]
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Scoped B1: Canonical 5-Class Reference Registry & Control/Liquid Roles
+# ---------------------------------------------------------------------------
+
+from dataclasses import dataclass as _b1_dataclass
+from enum import Enum as _b1_Enum
+from typing import Optional as _B1Optional, Tuple as _B1Tuple
+
+
+class ReferenceClassRole(_b1_Enum):
+    CONTROL = "control"
+    LIQUID = "liquid"
+    SOLID_CONTROL = "solid_control"
+    UNRESOLVED = "unresolved"
+
+
+class CanonicalReferenceResolutionStatus(_b1_Enum):
+    RESOLVED_CANONICAL = "resolved_canonical"
+    UNRESOLVED_MISSING_CONCENTRATION = "unresolved_missing_concentration"
+    UNRESOLVED_AMBIGUOUS_FORMULATION = "unresolved_ambiguous_formulation"
+    DISTINCT_FORMULATION = "distinct_formulation"
+
+
+@_b1_dataclass(frozen=True)
+class CanonicalBenchEntry:
+    id: str
+    display_name: str
+    role: ReferenceClassRole
+    is_premature_admission_blocked: bool
+
+
+@_b1_dataclass(frozen=True)
+class CanonicalReferenceResolution:
+    raw_id: str
+    canonical_id: _B1Optional[str]
+    role: ReferenceClassRole
+    status: CanonicalReferenceResolutionStatus
+    reason: _B1Optional[str] = None
+
+
+class CanonicalReferenceRegistry:
+    """Frozen B1 five-class canonical registry (1 control + 4 liquids)."""
+
+    EMPTY_CONTAINER_ID = "EMPTY_CONTAINER"
+    WATER_DISTILLED_ID = "H2O_DIST"
+    VEGETABLE_OIL_SOY_ID = "OIL_VEG_SOY"
+    HYDROGEN_PEROXIDE_3PCT_ID = "H2O_H2O2_3PCT"
+    SIMPLE_SYRUP_ID = "SUC_SIMPLE_SYRUP"
+
+    AUTHORIZED_FIVE_CLASS_ENTRIES: _B1Tuple[CanonicalBenchEntry, ...] = (
+        CanonicalBenchEntry(
+            id=EMPTY_CONTAINER_ID,
+            display_name="Empty Cup (Control)",
+            role=ReferenceClassRole.CONTROL,
+            is_premature_admission_blocked=False,
+        ),
+        CanonicalBenchEntry(
+            id=WATER_DISTILLED_ID,
+            display_name="Water (Distilled)",
+            role=ReferenceClassRole.LIQUID,
+            is_premature_admission_blocked=False,
+        ),
+        CanonicalBenchEntry(
+            id=VEGETABLE_OIL_SOY_ID,
+            display_name="Vegetable Oil (Soybean)",
+            role=ReferenceClassRole.LIQUID,
+            is_premature_admission_blocked=True,
+        ),
+        CanonicalBenchEntry(
+            id=HYDROGEN_PEROXIDE_3PCT_ID,
+            display_name="Hydrogen Peroxide (3%)",
+            role=ReferenceClassRole.LIQUID,
+            is_premature_admission_blocked=True,
+        ),
+        CanonicalBenchEntry(
+            id=SIMPLE_SYRUP_ID,
+            display_name="Simple Syrup",
+            role=ReferenceClassRole.LIQUID,
+            is_premature_admission_blocked=True,
+        ),
+    )
+
+    _CONTROL_IDS = frozenset({
+        EMPTY_CONTAINER_ID,
+        "EMPTY_VESSEL_CTRL",
+        "CAL_START_EMPTY_CONTAINER",
+        "CONTROL_A_EMPTY_CONTAINER",
+    })
+
+    _SOLID_CONTROL_IDS = frozenset({
+        "GLASS_EMPTY",
+        "VESSEL_CONTROL",
+    })
+
+    _DISTINCT_LIQUID_IDS = frozenset({
+        "H2O_TAP",
+        "WATER_TAP_LOCAL",
+        "H2O_H2O2_10PCT",
+        "CORN_SYRUP",
+        "MAPLE_SYRUP",
+        "HONEY_RAW",
+        "SUC_AQ",
+        "SUC_AQ_25PCT",
+        "SUC_AQ_50PCT",
+        "OIL_OLIVE",
+        "OIL_MINERAL",
+        "NACL_AQ_BRINE_MED",
+        "VIN_WHITE_5PCT",
+        "MILK_WHOLE",
+        "MILK_DAIRY",
+    })
+
+    @classmethod
+    def entry(cls, target_id: str) -> _B1Optional[CanonicalBenchEntry]:
+        normalized = target_id.strip().upper()
+        for item in cls.AUTHORIZED_FIVE_CLASS_ENTRIES:
+            if item.id == normalized:
+                return item
+        return None
+
+    @classmethod
+    def role_for(cls, target_id: str) -> ReferenceClassRole:
+        normalized = target_id.strip().upper()
+        if normalized in cls._CONTROL_IDS:
+            return ReferenceClassRole.CONTROL
+        if normalized in cls._SOLID_CONTROL_IDS:
+            return ReferenceClassRole.SOLID_CONTROL
+        if normalized in {
+            cls.WATER_DISTILLED_ID,
+            cls.VEGETABLE_OIL_SOY_ID,
+            cls.HYDROGEN_PEROXIDE_3PCT_ID,
+            cls.SIMPLE_SYRUP_ID,
+        }:
+            return ReferenceClassRole.LIQUID
+        if normalized in cls._DISTINCT_LIQUID_IDS:
+            return ReferenceClassRole.LIQUID
+        return ReferenceClassRole.UNRESOLVED
+
+    @classmethod
+    def resolve_canonical_reference_id(
+        cls,
+        raw_id: str,
+        *,
+        verified_concentration_note: _B1Optional[str] = None,
+        verified_formulation_note: _B1Optional[str] = None,
+    ) -> CanonicalReferenceResolution:
+        normalized = raw_id.strip().upper()
+
+        # Equivalent empty-container control aliases resolve cleanly.
+        if normalized in cls._CONTROL_IDS:
+            return CanonicalReferenceResolution(
+                raw_id=raw_id,
+                canonical_id=cls.EMPTY_CONTAINER_ID,
+                role=ReferenceClassRole.CONTROL,
+                status=CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL,
+            )
+
+        # Direct canonical liquid IDs.
+        if normalized in {
+            cls.WATER_DISTILLED_ID,
+            cls.VEGETABLE_OIL_SOY_ID,
+            cls.HYDROGEN_PEROXIDE_3PCT_ID,
+            cls.SIMPLE_SYRUP_ID,
+        }:
+            return CanonicalReferenceResolution(
+                raw_id=raw_id,
+                canonical_id=normalized,
+                role=ReferenceClassRole.LIQUID,
+                status=CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL,
+            )
+
+        # Safeguard B1-P1: H2O2_AQ requires verified 3% concentration before mapping.
+        if normalized == "H2O2_AQ":
+            note = (verified_concentration_note or "").strip().lower()
+            if "3%" in note or "3 pct" in note or "3_pct" in note or "3pct" in note:
+                return CanonicalReferenceResolution(
+                    raw_id=raw_id,
+                    canonical_id=cls.HYDROGEN_PEROXIDE_3PCT_ID,
+                    role=ReferenceClassRole.LIQUID,
+                    status=CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL,
+                )
+            return CanonicalReferenceResolution(
+                raw_id=raw_id,
+                canonical_id=None,
+                role=ReferenceClassRole.UNRESOLVED,
+                status=CanonicalReferenceResolutionStatus.UNRESOLVED_MISSING_CONCENTRATION,
+                reason="B1_UNRESOLVED_H2O2_CONCENTRATION",
+            )
+
+        # Safeguard B1-P2: OIL_VEG requires verified soybean/vegetable-oil formulation.
+        if normalized == "OIL_VEG":
+            note = (verified_formulation_note or "").strip().lower()
+            if "soy" in note or "soybean" in note:
+                return CanonicalReferenceResolution(
+                    raw_id=raw_id,
+                    canonical_id=cls.VEGETABLE_OIL_SOY_ID,
+                    role=ReferenceClassRole.LIQUID,
+                    status=CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL,
+                )
+            return CanonicalReferenceResolution(
+                raw_id=raw_id,
+                canonical_id=None,
+                role=ReferenceClassRole.UNRESOLVED,
+                status=CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,
+                reason="B1_UNRESOLVED_OIL_FORMULATION",
+            )
+
+        # Distinct formulations must never be silently collapsed into the 5 canonical classes.
+        if normalized in cls._DISTINCT_LIQUID_IDS:
+            return CanonicalReferenceResolution(
+                raw_id=raw_id,
+                canonical_id=None,
+                role=ReferenceClassRole.LIQUID,
+                status=CanonicalReferenceResolutionStatus.DISTINCT_FORMULATION,
+                reason=f"B1_DISTINCT_FORMULATION:{normalized}",
+            )
+
+        return CanonicalReferenceResolution(
+            raw_id=raw_id,
+            canonical_id=None,
+            role=cls.role_for(normalized),
+            status=CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,
+            reason=f"B1_UNRESOLVED_REFERENCE_ID:{normalized}",
+        )
+

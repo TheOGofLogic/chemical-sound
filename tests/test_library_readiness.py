@@ -252,6 +252,100 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         self.assertEqual(revoked.original_interpretation_state, "UNKNOWN")
         self.assertIsNone(revoked.admission_authority_id)
 
+    def test_b1_canonical_five_class_registry_and_role_separation(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            CanonicalReferenceRegistry,
+            CanonicalReferenceResolutionStatus,
+            ReferenceClassRole,
+        )
+
+        entries = CanonicalReferenceRegistry.AUTHORIZED_FIVE_CLASS_ENTRIES
+        self.assertEqual(
+            [e.id for e in entries],
+            [
+                "EMPTY_CONTAINER",
+                "H2O_DIST",
+                "OIL_VEG_SOY",
+                "H2O_H2O2_3PCT",
+                "SUC_SIMPLE_SYRUP",
+            ],
+        )
+        roles = {e.id: e.role for e in entries}
+        self.assertEqual(roles["EMPTY_CONTAINER"], ReferenceClassRole.CONTROL)
+        for liquid_id in ("H2O_DIST", "OIL_VEG_SOY", "H2O_H2O2_3PCT", "SUC_SIMPLE_SYRUP"):
+            self.assertEqual(roles[liquid_id], ReferenceClassRole.LIQUID)
+
+        # Equivalent empty-container alias maps to EMPTY_CONTAINER control role.
+        alias_empty = CanonicalReferenceRegistry.resolve_canonical_reference_id("EMPTY_VESSEL_CTRL")
+        self.assertEqual(alias_empty.canonical_id, "EMPTY_CONTAINER")
+        self.assertEqual(alias_empty.role, ReferenceClassRole.CONTROL)
+        self.assertEqual(alias_empty.status, CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL)
+
+        # Non-conflation of distinct formulations (B1-2).
+        for distinct_id in ("H2O_TAP", "WATER_TAP_LOCAL", "H2O_H2O2_10PCT", "CORN_SYRUP", "MAPLE_SYRUP", "SUC_AQ"):
+            res = CanonicalReferenceRegistry.resolve_canonical_reference_id(distinct_id)
+            self.assertIsNone(res.canonical_id)
+            self.assertEqual(res.role, ReferenceClassRole.LIQUID)
+            self.assertEqual(res.status, CanonicalReferenceResolutionStatus.DISTINCT_FORMULATION)
+
+    def test_b1_provenance_safeguards_for_h2o2_and_vegetable_oil(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            CanonicalReferenceRegistry,
+            CanonicalReferenceResolutionStatus,
+            ReferenceClassRole,
+        )
+
+        # B1-P1: H2O2_AQ without verified 3% concentration stays unresolved.
+        unverified_h2o2 = CanonicalReferenceRegistry.resolve_canonical_reference_id("H2O2_AQ")
+        self.assertIsNone(unverified_h2o2.canonical_id)
+        self.assertEqual(unverified_h2o2.role, ReferenceClassRole.UNRESOLVED)
+        self.assertEqual(
+            unverified_h2o2.status,
+            CanonicalReferenceResolutionStatus.UNRESOLVED_MISSING_CONCENTRATION,
+        )
+
+        wrong_h2o2 = CanonicalReferenceRegistry.resolve_canonical_reference_id(
+            "H2O2_AQ", verified_concentration_note="10% food grade"
+        )
+        self.assertIsNone(wrong_h2o2.canonical_id)
+        self.assertEqual(
+            wrong_h2o2.status,
+            CanonicalReferenceResolutionStatus.UNRESOLVED_MISSING_CONCENTRATION,
+        )
+
+        verified_h2o2 = CanonicalReferenceRegistry.resolve_canonical_reference_id(
+            "H2O2_AQ", verified_concentration_note="USP 3% aqueous solution"
+        )
+        self.assertEqual(verified_h2o2.canonical_id, "H2O_H2O2_3PCT")
+        self.assertEqual(verified_h2o2.role, ReferenceClassRole.LIQUID)
+        self.assertEqual(verified_h2o2.status, CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL)
+
+        # B1-P2: OIL_VEG without verified soybean formulation stays unresolved.
+        unverified_oil = CanonicalReferenceRegistry.resolve_canonical_reference_id("OIL_VEG")
+        self.assertIsNone(unverified_oil.canonical_id)
+        self.assertEqual(unverified_oil.role, ReferenceClassRole.UNRESOLVED)
+        self.assertEqual(
+            unverified_oil.status,
+            CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,
+        )
+
+        verified_oil = CanonicalReferenceRegistry.resolve_canonical_reference_id(
+            "OIL_VEG", verified_formulation_note="100% soybean vegetable oil"
+        )
+        self.assertEqual(verified_oil.canonical_id, "OIL_VEG_SOY")
+        self.assertEqual(verified_oil.role, ReferenceClassRole.LIQUID)
+        self.assertEqual(verified_oil.status, CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL)
+
+    def test_b1_premature_admission_blocked_for_new_bench_entries(self) -> None:
+        from liquid_analyzer.library_readiness import CanonicalReferenceRegistry
+
+        # B1-P3: New B1 bench entries must remain admission-blocked until B2-B5 close.
+        for blocked_id in ("OIL_VEG_SOY", "H2O_H2O2_3PCT", "SUC_SIMPLE_SYRUP"):
+            entry = CanonicalReferenceRegistry.entry(blocked_id)
+            self.assertIsNotNone(entry)
+            assert entry is not None
+            self.assertTrue(entry.is_premature_admission_blocked)
+
 
 if __name__ == "__main__":
     unittest.main()

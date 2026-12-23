@@ -1251,18 +1251,21 @@ public final class ConsumerScanCoordinator: ObservableObject {
     /// (enabling calibrated indirect acoustic inference for blind testing in clear or opaque containers).
     public func teachCalibratedStandard(from item: ConsumerScanItem, targetID: String) {
         guard let features = item.measuredFeatures else { return }
-        // Normalize legacy target IDs to match ActiveLibraryBrowserView core bench IDs so both matchers stay 100% synced
-        let normalizedTargetID: String = {
-            switch targetID {
-            case "OIL_VEG": return "OIL_VEG_SOY"
-            case "MILK_DAIRY": return "MILK_WHOLE"
-            case "VIN_WHITE": return "VIN_WHITE_5PCT"
-            case "NACL_AQ": return "NACL_AQ_BRINE_MED"
-            default: return targetID
-            }
-        }()
+        let resolved = CanonicalReferenceRegistry.resolveCanonicalID(rawID: targetID)
+        // Guard against premature training/admission of newly added B1 entries or unresolved legacy aliases
+        if resolved.status == .unresolvedMissingConcentration || resolved.status == .unresolvedAmbiguousFormulation {
+            consumerAlertMessage = resolved.reason
+            return
+        }
+        let normalizedTargetID = resolved.canonicalID ?? targetID
+        if let entryDef = CanonicalReferenceRegistry.authorizedFiveClassEntries.first(where: { $0.id == normalizedTargetID }),
+           entryDef.isPrematureAdmissionBlocked {
+            consumerAlertMessage = "\(entryDef.displayName) (\(entryDef.id)) is locked against reference enrollment until Blockers B2-B5 close."
+            return
+        }
         let proto = CalibratedAcousticPrototype(
             targetID: normalizedTargetID,
+            referenceRole: resolved.role,
             features: features,
             geometryCondition: item.geometryCondition
         )

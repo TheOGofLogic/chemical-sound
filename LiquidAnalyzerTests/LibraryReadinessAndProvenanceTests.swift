@@ -346,4 +346,172 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertEqual(clearedByNoneAuthority.measurementDigest, digest)
         XCTAssertNil(clearedByNoneAuthority.admissionAuthorityID)
     }
+
+    func testB1_CanonicalFiveClassRegistryRolesAndBackwardCompatDecoding() throws {
+        let entries = CanonicalReferenceRegistry.authorizedFiveClassEntries
+        XCTAssertEqual(
+            entries.map(\.id),
+            [
+                "EMPTY_CONTAINER",
+                "H2O_DIST",
+                "OIL_VEG_SOY",
+                "H2O_H2O2_3PCT",
+                "SUC_SIMPLE_SYRUP"
+            ]
+        )
+
+        let rolesByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.role) })
+        XCTAssertEqual(rolesByID["EMPTY_CONTAINER"], .control)
+        XCTAssertEqual(rolesByID["H2O_DIST"], .liquid)
+        XCTAssertEqual(rolesByID["OIL_VEG_SOY"], .liquid)
+        XCTAssertEqual(rolesByID["H2O_H2O2_3PCT"], .liquid)
+        XCTAssertEqual(rolesByID["SUC_SIMPLE_SYRUP"], .liquid)
+        XCTAssertEqual(CanonicalReferenceRegistry.role(for: "EMPTY_VESSEL_CTRL"), .control)
+        XCTAssertEqual(
+            ReferencePhysicsCatalogLoader.chemicalIDToPhysicsSubstanceID["EMPTY_CONTAINER"],
+            "AIR_DRY_20C"
+        )
+
+        // Verify backward-compatible JSON decoding when legacy records omit `referenceRole`
+        let classifier = OnDeviceAcousticClassifier()
+        let features = classifier.extractFeatures(samples: [Float](repeating: 0.0, count: 4_800), inverseFilter: nil)
+        let encodedFeatures = try JSONEncoder().encode(features)
+        let featuresJSON = try XCTUnwrap(String(data: encodedFeatures, encoding: .utf8))
+
+        for (targetID, expectedRole) in [
+            ("EMPTY_CONTAINER", ReferenceClassRole.control),
+            ("EMPTY_VESSEL_CTRL", ReferenceClassRole.control),
+            ("H2O_DIST", ReferenceClassRole.liquid),
+            ("H2O_H2O2_3PCT", ReferenceClassRole.liquid),
+            ("SUC_SIMPLE_SYRUP", ReferenceClassRole.liquid)
+        ] {
+            let legacyJSON = """
+            {"targetID":"\(targetID)","features":\(featuresJSON)}
+            """
+            let decoded = try JSONDecoder().decode(CalibratedAcousticPrototype.self, from: Data(legacyJSON.utf8))
+            XCTAssertEqual(decoded.targetID, targetID)
+            XCTAssertEqual(decoded.referenceRole, expectedRole)
+        }
+    }
+
+    func testB1_ProvenanceSafeguardsAndFormulationNonConflation() {
+        // B1-P1: H2O2_AQ must not resolve to 3% peroxide without verified 3% provenance
+        let missingH2O2 = CanonicalReferenceRegistry.resolveCanonicalID(rawID: "H2O2_AQ")
+        XCTAssertNil(missingH2O2.canonicalID)
+        XCTAssertEqual(missingH2O2.role, .unresolved)
+        XCTAssertEqual(missingH2O2.status, .unresolvedMissingConcentration)
+
+        let wrongH2O2 = CanonicalReferenceRegistry.resolveCanonicalID(
+            rawID: "H2O2_AQ",
+            verifiedConcentrationNote: "10% solution"
+        )
+        XCTAssertNil(wrongH2O2.canonicalID)
+        XCTAssertEqual(wrongH2O2.status, .unresolvedMissingConcentration)
+
+        let verifiedH2O2 = CanonicalReferenceRegistry.resolveCanonicalID(
+            rawID: "H2O2_AQ",
+            verifiedConcentrationNote: "USP 3% topical solution"
+        )
+        XCTAssertEqual(verifiedH2O2.canonicalID, CanonicalReferenceRegistry.hydrogenPeroxide3PctID)
+        XCTAssertEqual(verifiedH2O2.role, .liquid)
+        XCTAssertEqual(verifiedH2O2.status, .resolvedCanonical)
+
+        // B1-P2: OIL_VEG must not resolve to soybean oil without verified formulation provenance
+        let missingOil = CanonicalReferenceRegistry.resolveCanonicalID(rawID: "OIL_VEG")
+        XCTAssertNil(missingOil.canonicalID)
+        XCTAssertEqual(missingOil.role, .unresolved)
+        XCTAssertEqual(missingOil.status, .unresolvedAmbiguousFormulation)
+
+        let verifiedOil = CanonicalReferenceRegistry.resolveCanonicalID(
+            rawID: "OIL_VEG",
+            verifiedFormulationNote: "100% soybean vegetable oil"
+        )
+        XCTAssertEqual(verifiedOil.canonicalID, CanonicalReferenceRegistry.vegetableOilSoyID)
+        XCTAssertEqual(verifiedOil.role, .liquid)
+        XCTAssertEqual(verifiedOil.status, .resolvedCanonical)
+
+        // B1-2: Distinct formulations remain uncollapsed, while empty-container aliases normalize cleanly
+        for distinctID in ["H2O_TAP", "WATER_TAP_LOCAL", "H2O_H2O2_10PCT", "CORN_SYRUP", "MAPLE_SYRUP", "SUC_AQ"] {
+            let distinct = CanonicalReferenceRegistry.resolveCanonicalID(rawID: distinctID)
+            XCTAssertNil(distinct.canonicalID)
+            XCTAssertEqual(distinct.role, .liquid)
+            XCTAssertEqual(distinct.status, .distinctFormulation)
+        }
+
+        let aliasEmpty = CanonicalReferenceRegistry.resolveCanonicalID(rawID: "EMPTY_VESSEL_CTRL")
+        XCTAssertEqual(aliasEmpty.canonicalID, CanonicalReferenceRegistry.emptyContainerID)
+        XCTAssertEqual(aliasEmpty.role, .control)
+        XCTAssertEqual(aliasEmpty.status, .resolvedCanonical)
+    }
+
+    func testB1_NewBenchEntriesRemainIneligibleForActiveAdmission() throws {
+        // B1-P3: Expanding the bench schema must keep Store B admission locked until B2-B5 close
+        let blockedEntries = Dictionary(
+            uniqueKeysWithValues: CanonicalReferenceRegistry.authorizedFiveClassEntries.map {
+                ($0.id, $0.isPrematureAdmissionBlocked)
+            }
+        )
+        XCTAssertEqual(blockedEntries["OIL_VEG_SOY"], true)
+        XCTAssertEqual(blockedEntries["H2O_H2O2_3PCT"], true)
+        XCTAssertEqual(blockedEntries["SUC_SIMPLE_SYRUP"], true)
+
+        let capID = UUID()
+        let pending = LabelProvenanceCoordinator.createUnidentifiedPendingRecord(
+            sampleID: "B1_PEROXIDE_PROBE",
+            captureID: capID,
+            originalInterpretationState: .unknown,
+            originalEvidenceState: .valid,
+            geometryCondition: "PLASTIC_BEAKER_100ML",
+            measurementDigest: String(repeating: "9", count: 64)
+        )
+        let reviewed = LabelProvenanceCoordinator.evaluateAdmissionReviewEligibility(
+            record: LabelProvenanceCoordinator.attachManualLabel(
+                to: pending,
+                proposedLabel: CanonicalReferenceRegistry.hydrogenPeroxide3PctID,
+                authorityType: .knownSourceManual,
+                sourceIdentifier: "B1_PROVISIONAL_UI"
+            ),
+            hasGate5AAuthorityVerified: true
+        )
+        XCTAssertNil(reviewed.admissionAuthorityID)
+        XCTAssertNotEqual(reviewed.labelStatus, .admitted)
+
+        // Empty active compiler reservoir still refuses identification despite expanded B1 seeds
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("B1CompilerGuard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = AcousticCompilerStore(directoryURL: tempDir, preloadBundledSignatures: false)
+        let compiler = AcousticChemicalCompiler(store: store, policy: .frozen)
+        let features = AcousticFeatureVector(
+            dominantPeakHz: 2_350.0,
+            decaySlopeDBPerSecond: 450.0,
+            spectralCentroidHz: 2_900.0,
+            midToHighBandDB: 1.5,
+            highFreqScatterDB: -6.0,
+            subBandEnergy1: 0.0,
+            subBandEnergy2: 0.0,
+            subBandEnergy3: 0.0,
+            subBandEnergy4: 0.0,
+            subBandEnergy5: 0.0,
+            subBandEnergy6: 0.0,
+            modalPeak1Hz: 1_800.0,
+            modalPeak2Hz: 2_350.0,
+            modalPeak3Hz: nil,
+            modalPeak4Hz: nil
+        )
+        let quality = AcquisitionQualitySnapshot(activeSNRDB: 18.0, tailSNRDB: 12.0, clippedSamples: 0)
+        let context = AcquisitionContext(
+            deviceModel: "iPhone",
+            vesselType: "Plastic Beaker 100mL",
+            fillVolumeML: 100.0,
+            temperatureC: 20.0,
+            placementID: "STATIONARY_15IN_BASELINE"
+        )
+        let result = compiler.classify(features: features, quality: quality, context: context)
+        XCTAssertEqual(result.status, .noValidatedModels)
+        XCTAssertNil(result.acceptedChemicalRecordID)
+        XCTAssertEqual(result.reasonCodes, ["NO_VALIDATED_MODELS_IN_ACTIVE_LIBRARY"])
+    }
 }
