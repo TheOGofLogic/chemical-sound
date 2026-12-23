@@ -560,7 +560,7 @@ public enum CanonicalReferenceRegistry {
             id: vegetableOilSoyID,
             displayName: "Vegetable Oil (Soybean)",
             role: .liquid,
-            isPrematureAdmissionBlocked: false
+            isPrematureAdmissionBlocked: true
         ),
         CanonicalBenchEntryDefinition(
             id: hydrogenPeroxide3PctID,

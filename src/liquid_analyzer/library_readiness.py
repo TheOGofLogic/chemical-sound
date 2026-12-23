@@ -814,7 +814,7 @@ class CanonicalReferenceRegistry:
             return CanonicalReferenceResolution(
                 raw_id=raw_id,
                 canonical_id=None,
-                role=ReferenceClassRole.UNRESOLVED,
+                role=ReferenceClassRole.LIQUID,
                 status=CanonicalReferenceResolutionStatus.UNRESOLVED_MISSING_CONCENTRATION,
                 reason="B1_UNRESOLVED_H2O2_CONCENTRATION",
             )
@@ -832,7 +832,7 @@ class CanonicalReferenceRegistry:
             return CanonicalReferenceResolution(
                 raw_id=raw_id,
                 canonical_id=None,
-                role=ReferenceClassRole.UNRESOLVED,
+                role=ReferenceClassRole.LIQUID,
                 status=CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,
                 reason="B1_UNRESOLVED_OIL_FORMULATION",
             )
@@ -841,7 +841,7 @@ class CanonicalReferenceRegistry:
         if normalized in cls._DISTINCT_LIQUID_IDS:
             return CanonicalReferenceResolution(
                 raw_id=raw_id,
-                canonical_id=None,
+                canonical_id=normalized,
                 role=ReferenceClassRole.LIQUID,
                 status=CanonicalReferenceResolutionStatus.DISTINCT_FORMULATION,
                 reason=f"B1_DISTINCT_FORMULATION:{normalized}",

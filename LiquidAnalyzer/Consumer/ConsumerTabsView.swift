@@ -1097,7 +1097,7 @@ public struct ActiveLibraryBrowserView: View {
         CoreBenchItem(id: CalibratedAcousticPrototype.emptyContainerTargetID, number: 1, role: .control, displayName: "Control • Empty Cup / Glass", subtitle: "Dry vessel ΔH baseline control (not a liquid)", isB1AdmissionLocked: false),
         CoreBenchItem(id: "H2O_DIST", number: 2, role: .liquid, displayName: "Water (Distilled)", subtitle: "Distilled / purified water reference", isB1AdmissionLocked: false),
         CoreBenchItem(id: "MILK_WHOLE", number: 3, role: .liquid, displayName: "Milk", subtitle: "Dairy milk (~3.25% fat)", isB1AdmissionLocked: false),
-        CoreBenchItem(id: "OIL_VEG_SOY", number: 4, role: .liquid, displayName: "Vegetable Oil (Soybean)", subtitle: "Refined soybean / vegetable oil", isB1AdmissionLocked: false),
+        CoreBenchItem(id: "OIL_VEG_SOY", number: 4, role: .liquid, displayName: "Vegetable Oil (Soybean)", subtitle: "Refined soybean / vegetable oil • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
         CoreBenchItem(id: CanonicalReferenceRegistry.hydrogenPeroxide3PctID, number: 5, role: .liquid, displayName: "Hydrogen Peroxide (3%)", subtitle: "3% aqueous H₂O₂ • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
         CoreBenchItem(id: CanonicalReferenceRegistry.simpleSyrupID, number: 6, role: .liquid, displayName: "Simple Syrup", subtitle: "Simple sucrose syrup • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
         CoreBenchItem(id: "VIN_WHITE_5PCT", number: 7, role: .liquid, displayName: "Vinegar", subtitle: "Distilled white vinegar (5%)", isB1AdmissionLocked: false),

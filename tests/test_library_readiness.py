@@ -282,9 +282,11 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         self.assertEqual(alias_empty.status, CanonicalReferenceResolutionStatus.RESOLVED_CANONICAL)
 
         # Non-conflation of distinct formulations (B1-2).
+        frozen_five = {e.id for e in entries}
         for distinct_id in ("H2O_TAP", "WATER_TAP_LOCAL", "H2O_H2O2_10PCT", "CORN_SYRUP", "MAPLE_SYRUP", "SUC_AQ"):
             res = CanonicalReferenceRegistry.resolve_canonical_reference_id(distinct_id)
-            self.assertIsNone(res.canonical_id)
+            self.assertEqual(res.canonical_id, distinct_id)
+            self.assertNotIn(res.canonical_id, frozen_five)
             self.assertEqual(res.role, ReferenceClassRole.LIQUID)
             self.assertEqual(res.status, CanonicalReferenceResolutionStatus.DISTINCT_FORMULATION)
 
@@ -298,7 +300,7 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         # B1-P1: H2O2_AQ without verified 3% concentration stays unresolved.
         unverified_h2o2 = CanonicalReferenceRegistry.resolve_canonical_reference_id("H2O2_AQ")
         self.assertIsNone(unverified_h2o2.canonical_id)
-        self.assertEqual(unverified_h2o2.role, ReferenceClassRole.UNRESOLVED)
+        self.assertEqual(unverified_h2o2.role, ReferenceClassRole.LIQUID)
         self.assertEqual(
             unverified_h2o2.status,
             CanonicalReferenceResolutionStatus.UNRESOLVED_MISSING_CONCENTRATION,
@@ -323,7 +325,7 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         # B1-P2: OIL_VEG without verified soybean formulation stays unresolved.
         unverified_oil = CanonicalReferenceRegistry.resolve_canonical_reference_id("OIL_VEG")
         self.assertIsNone(unverified_oil.canonical_id)
-        self.assertEqual(unverified_oil.role, ReferenceClassRole.UNRESOLVED)
+        self.assertEqual(unverified_oil.role, ReferenceClassRole.LIQUID)
         self.assertEqual(
             unverified_oil.status,
             CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,

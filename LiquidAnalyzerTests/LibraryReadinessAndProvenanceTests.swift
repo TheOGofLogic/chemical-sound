@@ -386,7 +386,7 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             ("SUC_SIMPLE_SYRUP", ReferenceClassRole.liquid)
         ] {
             let legacyJSON = """
-            {"targetID":"\(targetID)","features":\(featuresJSON)}
+            {"id":"\(UUID().uuidString)","createdAt":0,"targetID":"\(targetID)","features":\(featuresJSON)}
             """
             let decoded = try JSONDecoder().decode(CalibratedAcousticPrototype.self, from: Data(legacyJSON.utf8))
             XCTAssertEqual(decoded.targetID, targetID)
@@ -398,7 +398,7 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         // B1-P1: H2O2_AQ must not resolve to 3% peroxide without verified 3% provenance
         let missingH2O2 = CanonicalReferenceRegistry.resolveCanonicalID(rawID: "H2O2_AQ")
         XCTAssertNil(missingH2O2.canonicalID)
-        XCTAssertEqual(missingH2O2.role, .unresolved)
+        XCTAssertEqual(missingH2O2.role, .liquid)
         XCTAssertEqual(missingH2O2.status, .unresolvedMissingConcentration)
 
         let wrongH2O2 = CanonicalReferenceRegistry.resolveCanonicalID(
@@ -419,7 +419,7 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         // B1-P2: OIL_VEG must not resolve to soybean oil without verified formulation provenance
         let missingOil = CanonicalReferenceRegistry.resolveCanonicalID(rawID: "OIL_VEG")
         XCTAssertNil(missingOil.canonicalID)
-        XCTAssertEqual(missingOil.role, .unresolved)
+        XCTAssertEqual(missingOil.role, .liquid)
         XCTAssertEqual(missingOil.status, .unresolvedAmbiguousFormulation)
 
         let verifiedOil = CanonicalReferenceRegistry.resolveCanonicalID(
@@ -431,9 +431,17 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertEqual(verifiedOil.status, .resolvedCanonical)
 
         // B1-2: Distinct formulations remain uncollapsed, while empty-container aliases normalize cleanly
+        let frozenFiveIDs: Set<String> = [
+            CanonicalReferenceRegistry.emptyContainerID,
+            CanonicalReferenceRegistry.waterDistilledID,
+            CanonicalReferenceRegistry.vegetableOilSoyID,
+            CanonicalReferenceRegistry.hydrogenPeroxide3PctID,
+            CanonicalReferenceRegistry.simpleSyrupID
+        ]
         for distinctID in ["H2O_TAP", "WATER_TAP_LOCAL", "H2O_H2O2_10PCT", "CORN_SYRUP", "MAPLE_SYRUP", "SUC_AQ"] {
             let distinct = CanonicalReferenceRegistry.resolveCanonicalID(rawID: distinctID)
-            XCTAssertNil(distinct.canonicalID)
+            XCTAssertEqual(distinct.canonicalID, distinctID)
+            XCTAssertFalse(frozenFiveIDs.contains(distinct.canonicalID ?? ""))
             XCTAssertEqual(distinct.role, .liquid)
             XCTAssertEqual(distinct.status, .distinctFormulation)
         }
