@@ -1353,6 +1353,37 @@ public struct OnDeviceAcousticClassifier: Sendable {
         deltaWater: DifferentialBaselineVector?,
         bubbleDetected: Bool
     ) -> ConsumerScanItem {
+        guard features.hasValidAcousticMeasurement else {
+            return ConsumerScanItem(
+                scanSequenceNumber: scanSequenceNumber,
+                batchRunID: batchRunID,
+                batchScanIndex: batchScanIndex,
+                batchTotalCount: batchTotalCount,
+                geometryCondition: geometryCondition,
+                controlSeriesTag: controlSeriesTag,
+                aeAfWbLockState: aeAfWbLockState,
+                targetLockState: targetLockState,
+                targetLockScore: targetLockScore,
+                gateDecision: "LSL_UNKNOWN",
+                rejectionReason: "EMPTY_OR_INVALID_ACOUSTIC_MEASUREMENT",
+                status: .unmatchedSignature,
+                title: "Material Unknown",
+                formulaDisplay: "Insufficient Acoustic Evidence",
+                statusBadgeText: "Insufficient Evidence",
+                confidencePercent: nil,
+                scientificNote: "Empty or missing acoustic waveform cannot enter library comparison or training.",
+                constituents: [],
+                tuneProfile: LSLPostAnalysisSonifier.unknownTuneProfile(),
+                measuredPeakHz: 0.0,
+                measuredCentroidHz: 0.0,
+                measuredDecayDBPerSec: 0.0,
+                measuredFeatures: features,
+                thumbnailJPEGData: thumbnailJPEGData,
+                modeAScreeningState: .unknown,
+                deltaEmptyBaseline: deltaEmpty,
+                deltaWaterBaseline: deltaWater
+            )
+        }
         let geom = (geometryCondition?.isEmpty == false) ? geometryCondition! : GeometryTestCondition.stationary15InBaseline.rawValue
         let emptyBaseline = LSLSignatureLibraryEvaluator.matchingEmptyBaseline(
             geometryCondition: geom,
@@ -1390,11 +1421,11 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
         // If an Empty-Container baseline is enrolled for this geometry and the scan sits cleanly inside the dry-shell
         // boundary (and closer to Empty Glass than any enrolled liquid), classify deterministically as Empty Container.
-        if let emptyBaseline {
-            let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(
-                features: features,
-                emptyBaseline: emptyBaseline
-            )
+        if let emptyBaseline,
+           let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(
+               features: features,
+               emptyBaseline: emptyBaseline
+           ) {
             let nearestLiquidDist = diagEntries.first?.distance ?? Double.infinity
             if dEmpty <= 1.35 && dEmpty + 0.25 < nearestLiquidDist {
                 let conf = min(96, max(72, Int(round(exp(-0.32 * dEmpty) * 96.0))))
@@ -1883,19 +1914,19 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 activeRMSDBFS: -120.0,
                 peakDBFS: -120.0,
                 clippedSamples: 0,
-                dominantPeakHz: 2_220.0,
+                dominantPeakHz: 0.0,
                 primaryPeakAmplitudeDB: -120.0,
                 secondaryPeaksHz: [],
                 secondaryPeakAmplitudesDB: [],
-                spectralCentroidHz: 2_560.0,
-                midToHighBandDB: 3.8,
-                decaySlopeDBPerSec: 76.0,
-                highFreqBubbleScatterDB: -8.8,
-                spectralFlatness: 0.65,
-                peakProminenceDB: 3.0,
-                cavityMultipathDB: -6.0,
-                subBandShapeDB: [0, 0, 0, 0, 0, 0],
-                echoReturnDB: -18.0,
+                spectralCentroidHz: 0.0,
+                midToHighBandDB: 0.0,
+                decaySlopeDBPerSec: 0.0,
+                highFreqBubbleScatterDB: 0.0,
+                spectralFlatness: 0.0,
+                peakProminenceDB: 0.0,
+                cavityMultipathDB: 0.0,
+                subBandShapeDB: [],
+                echoReturnDB: -120.0,
                 echoRMSDBFS: -120.0,
                 tailSNRDB: 0.0,
                 alignmentOffsetSamples: 0,
@@ -1908,7 +1939,8 @@ public struct OnDeviceAcousticClassifier: Sendable {
                 opticsLocked: opticsLocked,
                 latePreRollNoiseDBFS: -120.0,
                 preRollExcessHFDB: 0.0,
-                modalVector: .emptyMasked
+                modalVector: nil,
+                hasValidAcousticMeasurement: false
             )
         }
 

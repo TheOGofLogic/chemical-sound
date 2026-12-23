@@ -748,4 +748,265 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         // Note: empty string session IDs must not qualify as independent sessions
         XCTAssertFalse(missingSessionEvidence.isQualifiedAndLeakageFree)
     }
+
+    func testB3_MissingFeaturesOmittedNeverSubstitutedWithSyntheticZeros() {
+        let incomplete = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: .nan,
+            clippedSamples: 0,
+            dominantPeakHz: 2_400.0,
+            spectralCentroidHz: 2_900.0,
+            midToHighBandDB: 2.5,
+            decaySlopeDBPerSec: -5.0,
+            highFreqBubbleScatterDB: -7.5,
+            subBandShapeDB: [1.0, 2.0, 3.0], // < 6 subbands -> incomplete
+            intraScanPersistenceRatio: .infinity,
+            modalVector: nil,
+            hasValidAcousticMeasurement: true
+        )
+        let extracted = LSLSignatureLibraryEvaluator.extractRawCanonicalFeatureMap(from: incomplete)
+        XCTAssertNil(extracted.values[LSLSignatureLibraryEvaluator.conditionalSlopeFeatureName])
+        XCTAssertNil(extracted.values["peak_dbfs"])
+        XCTAssertNil(extracted.values["log_decay_db_per_s"])
+        XCTAssertNil(extracted.values["intra_scan_persistence"])
+        XCTAssertNil(extracted.values["subband_4_db"])
+        XCTAssertNil(extracted.values["cepstral_1"])
+        XCTAssertNil(extracted.values["cepstral_2"])
+        XCTAssertNil(extracted.values["cepstral_3"])
+        XCTAssertTrue(extracted.missingOptionalFeatures.contains(LSLSignatureLibraryEvaluator.conditionalSlopeFeatureName))
+        XCTAssertTrue(extracted.missingRequiredFeatures.contains("peak_dbfs"))
+        XCTAssertTrue(extracted.missingRequiredFeatures.contains("log_decay_db_per_s"))
+        XCTAssertTrue(extracted.missingRequiredFeatures.contains("cepstral_1"))
+    }
+
+    func testB3_ConditionalAttenuationSlopeAndFrozenModelSchemaEnforcement() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let cfg = LSLAcquisitionConfig(
+            configID: "B3_CFG",
+            hardwareDomain: "IPHONE_NATIVE",
+            couplingMode: "AIRBORNE_MODE_A",
+            containerSpec: "CUP_100ML",
+            geometryBounds: geom,
+            preprocessingVersion: "PREP-1.0",
+            featureExtractorVersion: "FEAT-1.2.0-CONTINUOUS"
+        )
+        let refs = [
+            LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: String(repeating: "a", count: 64)),
+            LSLVerifiedSampleRef(sampleID: "S2", batchID: "B2", sessionID: "SES2", containerID: "C1", rawWavSHA256: String(repeating: "b", count: 64))
+        ]
+        // 1. Model prospectively compiled WITH attenuation_slope_db_khz in required schema fails closed when slope is absent
+        let withSlopeReq = LSLSignatureLibraryEvaluator.coreRequiredAcousticFeatureNames + [LSLSignatureLibraryEvaluator.conditionalSlopeFeatureName]
+        let modelWithSlope = LSLClassDistributionModel(
+            featureNames: withSlopeReq,
+            requiredFeatureNames: withSlopeReq,
+            optionalFeatureNames: [],
+            meanVector: [Double](repeating: 1.0, count: withSlopeReq.count),
+            invCovMatrix: (0..<withSlopeReq.count).map { i in (0..<withSlopeReq.count).map { j in i == j ? 1.0 : 0.0 } },
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 12,
+            trainingBatchCount: 2
+        )
+        XCTAssertTrue(modelWithSlope.hasExplicitFrozenSchema)
+        XCTAssertEqual(modelWithSlope.modelSchemaSHA256.count, 64)
+
+        let scanNoSlope = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: -42.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_400.0,
+            spectralCentroidHz: 2_900.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 320.0,
+            highFreqBubbleScatterDB: -7.5,
+            subBandShapeDB: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            intraScanPersistenceRatio: 0.85,
+            modalVector: nil
+        )
+        let scanMapNoSlope = LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: scanNoSlope)
+        XCTAssertNil(modelWithSlope.mahalanobisDistance(features: scanMapNoSlope))
+
+        let libWithSlope = LSLLibraryEntry(
+            entryID: "H2O_DIST",
+            displayName: "Water",
+            familyID: "AQUEOUS",
+            knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H2O", typicalConstituents: [], nominalConcentrationNote: "Distilled"),
+            acquisitionConfigID: cfg.configID,
+            validationStatus: .validatedDeployable,
+            verifiedSampleRefs: refs,
+            distributionModel: modelWithSlope
+        )
+        let evalBlocked = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "SCAN_NO_SLOPE",
+            scanConfig: cfg,
+            features: scanMapNoSlope,
+            qcPassed: true,
+            library: LSLLibrarySignatureLibraryAliasHelper.makeLib(cfg: cfg, entries: [libWithSlope])
+        )
+        XCTAssertEqual(evalBlocked.identityResult.status, .invalid)
+        XCTAssertTrue(evalBlocked.identityResult.reasonCodes.contains("MISSING_OR_NONFINITE_REQUIRED_FEATURES"))
+
+        // 2. Model prospectively validated WITHOUT attenuation_slope_db_khz evaluates cleanly over its 12 frozen required features
+        let coreReq = LSLSignatureLibraryEvaluator.coreRequiredAcousticFeatureNames
+        let coreMeans = coreReq.map { scanMapNoSlope[$0]! }
+        let modelWithoutSlope = LSLClassDistributionModel(
+            featureNames: coreReq,
+            requiredFeatureNames: coreReq,
+            optionalFeatureNames: [LSLSignatureLibraryEvaluator.conditionalSlopeFeatureName],
+            meanVector: coreMeans,
+            invCovMatrix: (0..<coreReq.count).map { i in (0..<coreReq.count).map { j in i == j ? 1.0 : 0.0 } },
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 12,
+            trainingBatchCount: 2
+        )
+        XCTAssertNotEqual(modelWithSlope.modelSchemaSHA256, modelWithoutSlope.modelSchemaSHA256)
+        XCTAssertNotNil(modelWithoutSlope.mahalanobisDistance(features: scanMapNoSlope))
+    }
+
+    func testB3_MissingBaselineAndIncompleteTrainingFailClosed() {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let incompleteFeat = ExtractedConsumerFeatures(
+            activeSNRDB: 22.0,
+            peakDBFS: .nan,
+            clippedSamples: 0,
+            dominantPeakHz: 2_400.0,
+            spectralCentroidHz: 2_900.0,
+            midToHighBandDB: 2.0,
+            decaySlopeDBPerSec: 320.0,
+            subBandShapeDB: [1.0, 2.0], // incomplete bands -> missing required dimensions
+            hasValidAcousticMeasurement: true
+        )
+        let validBaseline = CalibratedAcousticPrototype(
+            targetID: CanonicalReferenceRegistry.emptyContainerID,
+            features: ExtractedConsumerFeatures(
+                activeSNRDB: 22.0,
+                peakDBFS: -45.0,
+                clippedSamples: 0,
+                dominantPeakHz: 2_500.0,
+                spectralCentroidHz: 3_000.0,
+                midToHighBandDB: 2.0,
+                decaySlopeDBPerSec: 800.0,
+                subBandShapeDB: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+            ),
+            geometryCondition: geom
+        )
+        // Missing required dimensions must fail closed (`nil`) instead of z = 0
+        XCTAssertNil(LSLSignatureLibraryEvaluator.emptyBaselineDistance(features: incompleteFeat, emptyBaseline: validBaseline))
+
+        let incompleteProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: incompleteFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "INCOMPLETE_B3",
+            steadyStateSweepCount: 12,
+            rawWavSHA256: String(repeating: "a", count: 64),
+            captureID: UUID(),
+            measurementSessionID: "SES_INC_TRAIN",
+            physicalSampleID: "PHY_INC_TRAIN",
+            containerID: "CUP_100ML",
+            acousticValidationReport: B2AcousticValidationEvidence(
+                isIndependentlyValidated: true,
+                trainingCaptureIDs: [UUID()],
+                trainingRawWavSHA256s: [String(repeating: "a", count: 64)],
+                trainingSessionIDs: ["SES_INC_TRAIN"],
+                trainingPhysicalSampleIDs: ["PHY_INC_TRAIN"],
+                heldOutValidationCaptureIDs: [UUID()],
+                heldOutValidationRawWavSHA256s: [String(repeating: "b", count: 64)],
+                heldOutValidationSessionIDs: ["SES_INC_VAL"],
+                heldOutValidationPhysicalSampleIDs: ["PHY_INC_VAL"],
+                negativeControlPassed: true
+            )
+        )
+        let built = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [incompleteProto],
+            minSamplesPerClass: 2
+        )
+        XCTAssertTrue(built.activeDeployableEntries.isEmpty)
+        XCTAssertEqual(built.entries.first?.validationStatus, .provisionalBench)
+    }
+
+    func testB3_EmptyRecordingProducesInvalidPlaceholderAndAbstainsEverywhere() throws {
+        let classifier = OnDeviceAcousticClassifier()
+        let emptyFeatures = classifier.extractFeatures(samples: [], inverseFilter: nil)
+        XCTAssertFalse(emptyFeatures.hasValidAcousticMeasurement)
+        XCTAssertTrue(emptyFeatures.subBandShapeDB.isEmpty)
+        XCTAssertEqual(emptyFeatures.dominantPeakHz, 0.0)
+        XCTAssertEqual(emptyFeatures.spectralCentroidHz, 0.0)
+
+        // Must serialize cleanly without NaN encoding crash while remaining strictly non-interpretable
+        let encoded = try JSONEncoder().encode(emptyFeatures)
+        let decoded = try JSONDecoder().decode(ExtractedConsumerFeatures.self, from: encoded)
+        XCTAssertFalse(decoded.hasValidAcousticMeasurement)
+        XCTAssertTrue(LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: decoded).isEmpty)
+
+        // End-to-end classifySamples and aggregator fail closed on empty audio
+        let emptyResult = classifier.classifySamples(
+            samples: [],
+            inverseFilter: nil,
+            geometryCondition: GeometryTestCondition.stationary15InBaseline.rawValue,
+            calibratedPrototypes: [],
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(emptyResult.gateDecision, "LSL_UNKNOWN")
+        XCTAssertNil(BatchSteadyStateFeatureAggregator.aggregate(items: [emptyResult], targetID: "H2O_DIST"))
+    }
+
+    func testB3_LegacyJsonModelWithoutFrozenSchemaRejectedFromDeployment() throws {
+        let cfg = LSLAcquisitionConfig(
+            configID: "B3_LEGACY_CFG",
+            hardwareDomain: "IPHONE_NATIVE",
+            couplingMode: "AIRBORNE_MODE_A",
+            containerSpec: "CUP_100ML",
+            geometryBounds: "FIXED",
+            preprocessingVersion: "PREP-1.0",
+            featureExtractorVersion: "FEAT-1.0"
+        )
+        let legacyModelJSON = """
+        {
+          "feature_names": ["spectral_centroid_hz"],
+          "mean_vector": [2900.0],
+          "inv_cov_matrix": [[0.01]],
+          "within_class_dispersion": 0.5,
+          "match_threshold": 1.35,
+          "ambiguous_threshold": 1.95,
+          "min_margin_over_runner_up": 0.22,
+          "training_sample_count": 12,
+          "training_batch_count": 2
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(LSLClassDistributionModel.self, from: Data(legacyModelJSON.utf8))
+        XCTAssertFalse(decodedLegacy.hasExplicitFrozenSchema)
+
+        let entry = LSLLibraryEntry(
+            entryID: "H2O_DIST",
+            displayName: "Water",
+            familyID: "AQUEOUS",
+            knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H2O", typicalConstituents: [], nominalConcentrationNote: "Distilled"),
+            acquisitionConfigID: cfg.configID,
+            validationStatus: .validatedDeployable,
+            verifiedSampleRefs: [
+                LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: String(repeating: "a", count: 64)),
+                LSLVerifiedSampleRef(sampleID: "S2", batchID: "B2", sessionID: "SES2", containerID: "C1", rawWavSHA256: String(repeating: "b", count: 64))
+            ],
+            distributionModel: decodedLegacy
+        )
+        XCTAssertFalse(entry.isDeployable(forConfigID: cfg.configID))
+    }
+}
+
+private enum LSLLibrarySignatureLibraryAliasHelper {
+    static func makeLib(cfg: LSLAcquisitionConfig, entries: [LSLLibraryEntry]) -> LSLLiquidSignatureLibrary {
+        LSLLiquidSignatureLibrary(
+            libraryID: "B3_TEST_LIB",
+            libraryVersion: "1.0.0",
+            acquisitionConfig: cfg,
+            entries: entries
+        )
+    }
 }

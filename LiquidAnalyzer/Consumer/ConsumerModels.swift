@@ -335,6 +335,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
     public let visionFeatures: VisionFeatureVector?
     /// 64-bin uniform-resolution log-magnitude spectral envelope (1,200–7,600 Hz, 100 Hz/bin) for bounded shift-invariant NCC.
     public let spectralEnvelopeDB: [Double]?
+    public let hasValidAcousticMeasurement: Bool
 
     public init(
         activeSNRDB: Double,
@@ -368,7 +369,8 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         preRollExcessHFDB: Double = 0.0,
         modalVector: ModalVector4? = nil,
         visionFeatures: VisionFeatureVector? = nil,
-        spectralEnvelopeDB: [Double]? = nil
+        spectralEnvelopeDB: [Double]? = nil,
+        hasValidAcousticMeasurement: Bool = true
     ) {
         self.activeSNRDB = activeSNRDB
         self.activeRMSDBFS = activeRMSDBFS
@@ -402,6 +404,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.modalVector = modalVector
         self.visionFeatures = visionFeatures
         self.spectralEnvelopeDB = spectralEnvelopeDB
+        self.hasValidAcousticMeasurement = hasValidAcousticMeasurement
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -437,6 +440,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         case modalVector
         case visionFeatures
         case spectralEnvelopeDB
+        case hasValidAcousticMeasurement
     }
 
     public init(from decoder: Decoder) throws {
@@ -476,6 +480,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.modalVector = try c.decodeIfPresent(ModalVector4.self, forKey: .modalVector)
         self.visionFeatures = try c.decodeIfPresent(VisionFeatureVector.self, forKey: .visionFeatures)
         self.spectralEnvelopeDB = try c.decodeIfPresent([Double].self, forKey: .spectralEnvelopeDB)
+        self.hasValidAcousticMeasurement = try c.decodeIfPresent(Bool.self, forKey: .hasValidAcousticMeasurement) ?? true
     }
 }
 
@@ -2959,15 +2964,15 @@ public enum BatchSteadyStateFeatureAggregator {
             || (targetID == CalibratedAcousticPrototype.emptyContainerTargetID)
         let ordered = items.sorted { ($0.batchScanIndex ?? 0) < ($1.batchScanIndex ?? 0) }
         let strictValid = ordered.filter { item in
-            guard item.measuredFeatures != nil, item.status != .unclearScan else { return false }
+            guard let f = item.measuredFeatures, f.hasValidAcousticMeasurement, item.status != .unclearScan else { return false }
             if !allowsNonLiquidOptics && item.status == .nonLiquidMaterial { return false }
             return true
         }
         // Fallback: if all sweeps were flagged low-SNR (common on a dry Empty Cup at 3 inches)
         // yet valid finite acoustic features were extracted, still allow explicit user pairing!
-        // Truly dropped frames (measuredFeatures == nil or peak <= 0) remain rejected.
+        // Truly dropped/empty frames (measuredFeatures == nil, !hasValidAcousticMeasurement, or peak <= 0) remain rejected.
         let fallbackMeasured = ordered.filter { item in
-            guard let f = item.measuredFeatures else { return false }
+            guard let f = item.measuredFeatures, f.hasValidAcousticMeasurement else { return false }
             return f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0
         }
         let validAll = strictValid.isEmpty ? fallbackMeasured : strictValid

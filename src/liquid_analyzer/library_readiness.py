@@ -1206,3 +1206,210 @@ def evaluate_b2_three_gate(
     )
 
 
+# ---------------------------------------------------------------------------
+# Scoped B3: Missing / Non-Calibrated Feature Integrity & Frozen Model Schema
+# ---------------------------------------------------------------------------
+
+import hashlib as _b3_hashlib
+
+CORE_REQUIRED_ACOUSTIC_FEATURES: _B1Tuple[str, ...] = (
+    "spectral_centroid_hz",
+    "log_decay_db_per_s",
+    "intra_scan_persistence",
+    "peak_dbfs",
+    "hf_scatter_db",
+    "subband_0_db",
+    "subband_1_db",
+    "subband_2_db",
+    "subband_4_db",
+    "cepstral_1",
+    "cepstral_2",
+    "cepstral_3",
+)
+CONDITIONAL_SLOPE_FEATURE = "attenuation_slope_db_khz"
+
+
+def compute_model_schema_sha256(
+    *,
+    required_feature_names: _B1Tuple[str, ...],
+    optional_feature_names: _B1Tuple[str, ...] = (),
+    feature_extraction_version: str = "FEAT-1.2.0-CONTINUOUS",
+    missing_value_policy: str = "FAIL_CLOSED_MISSING_REQUIRED",
+) -> str:
+    req_part = ",".join(required_feature_names)
+    opt_part = ",".join(sorted(optional_feature_names))
+    canonical = f"REQ=[{req_part}]|OPT=[{opt_part}]|EXT={feature_extraction_version}|POLICY={missing_value_policy}"
+    return _b3_hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@_b1_dataclass(frozen=True)
+class B3FrozenFeatureSchema:
+    required_feature_names: _B1Tuple[str, ...]
+    optional_feature_names: _B1Tuple[str, ...] = ()
+    feature_extraction_version: str = "FEAT-1.2.0-CONTINUOUS"
+    missing_value_policy: str = "FAIL_CLOSED_MISSING_REQUIRED"
+    model_schema_sha256: str = ""
+    has_explicit_frozen_schema: bool = True
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        required_feature_names: _B1Tuple[str, ...],
+        optional_feature_names: _B1Tuple[str, ...] = (),
+        feature_extraction_version: str = "FEAT-1.2.0-CONTINUOUS",
+        missing_value_policy: str = "FAIL_CLOSED_MISSING_REQUIRED",
+    ) -> B3FrozenFeatureSchema:
+        digest = compute_model_schema_sha256(
+            required_feature_names=required_feature_names,
+            optional_feature_names=optional_feature_names,
+            feature_extraction_version=feature_extraction_version,
+            missing_value_policy=missing_value_policy,
+        )
+        return cls(
+            required_feature_names=required_feature_names,
+            optional_feature_names=optional_feature_names,
+            feature_extraction_version=feature_extraction_version,
+            missing_value_policy=missing_value_policy,
+            model_schema_sha256=digest,
+            has_explicit_frozen_schema=True,
+        )
+
+    @classmethod
+    def from_legacy_dict(cls, payload: dict[str, Any]) -> B3FrozenFeatureSchema:
+        req = payload.get("required_feature_names")
+        opt = tuple(payload.get("optional_feature_names") or ())
+        ext = payload.get("feature_extraction_version")
+        policy = payload.get("missing_value_policy")
+        digest = payload.get("model_schema_sha256")
+        if not req or not ext or not policy or not digest:
+            fallback_req = tuple(payload.get("feature_names") or ())
+            return cls(
+                required_feature_names=fallback_req,
+                optional_feature_names=opt,
+                feature_extraction_version=str(ext or "FEAT-1.2.0-CONTINUOUS"),
+                missing_value_policy=str(policy or "FAIL_CLOSED_MISSING_REQUIRED"),
+                model_schema_sha256=str(digest or ""),
+                has_explicit_frozen_schema=False,
+            )
+        req_tuple = tuple(req)
+        expected = compute_model_schema_sha256(
+            required_feature_names=req_tuple,
+            optional_feature_names=opt,
+            feature_extraction_version=str(ext),
+            missing_value_policy=str(policy),
+        )
+        return cls(
+            required_feature_names=req_tuple,
+            optional_feature_names=opt,
+            feature_extraction_version=str(ext),
+            missing_value_policy=str(policy),
+            model_schema_sha256=str(digest),
+            has_explicit_frozen_schema=(str(digest) == expected),
+        )
+
+
+@_b1_dataclass(frozen=True)
+class B3CanonicalFeatureExtraction:
+    values: dict[str, float]
+    missing_required_features: _B1Tuple[str, ...]
+    missing_optional_features: _B1Tuple[str, ...]
+    invalid_features: _B1Tuple[str, ...]
+
+
+def extract_raw_canonical_feature_map_b3(
+    *,
+    has_valid_acoustic_measurement: bool,
+    spectral_centroid_hz: _B1Optional[float] = None,
+    decay_slope_db_per_s: _B1Optional[float] = None,
+    attenuation_slope_db_khz: _B1Optional[float] = None,
+    intra_scan_persistence: _B1Optional[float] = None,
+    peak_dbfs: _B1Optional[float] = None,
+    hf_scatter_db: _B1Optional[float] = None,
+    sub_band_shape_db: _B1Tuple[_B1Optional[float], ...] = (),
+) -> B3CanonicalFeatureExtraction:
+    if not has_valid_acoustic_measurement:
+        return B3CanonicalFeatureExtraction(
+            values={},
+            missing_required_features=CORE_REQUIRED_ACOUSTIC_FEATURES,
+            missing_optional_features=(CONDITIONAL_SLOPE_FEATURE,),
+            invalid_features=("EMPTY_OR_INVALID_ACOUSTIC_MEASUREMENT",),
+        )
+
+    values: dict[str, float] = {}
+    missing_req: list[str] = []
+    missing_opt: list[str] = []
+    invalid: list[str] = []
+
+    if spectral_centroid_hz is not None and math.isfinite(spectral_centroid_hz) and spectral_centroid_hz > 0.0:
+        values["spectral_centroid_hz"] = float(spectral_centroid_hz)
+    else:
+        missing_req.append("spectral_centroid_hz")
+
+    if decay_slope_db_per_s is not None and math.isfinite(decay_slope_db_per_s) and decay_slope_db_per_s > 0.0:
+        values["decay_db_per_s"] = float(decay_slope_db_per_s)
+        values["log_decay_db_per_s"] = math.log(float(decay_slope_db_per_s))
+    else:
+        if decay_slope_db_per_s is not None and not math.isfinite(decay_slope_db_per_s):
+            invalid.append("decay_db_per_s")
+        missing_req.append("log_decay_db_per_s")
+
+    if attenuation_slope_db_khz is not None and math.isfinite(attenuation_slope_db_khz):
+        values[CONDITIONAL_SLOPE_FEATURE] = float(attenuation_slope_db_khz)
+    else:
+        missing_opt.append(CONDITIONAL_SLOPE_FEATURE)
+
+    for key, val in (
+        ("intra_scan_persistence", intra_scan_persistence),
+        ("peak_dbfs", peak_dbfs),
+        ("hf_scatter_db", hf_scatter_db),
+    ):
+        if val is not None and math.isfinite(val):
+            values[key] = float(val)
+        else:
+            missing_req.append(key)
+
+    bands_finite = (
+        len(sub_band_shape_db) >= 6
+        and all(sub_band_shape_db[i] is not None and math.isfinite(float(sub_band_shape_db[i])) for i in range(6))
+    )
+    for idx in range(6):
+        val = sub_band_shape_db[idx] if idx < len(sub_band_shape_db) else None
+        if val is not None and math.isfinite(float(val)):
+            values[f"subband_{idx}_db"] = float(val)
+        elif idx in (0, 1, 2, 4):
+            missing_req.append(f"subband_{idx}_db")
+
+    if bands_finite:
+        bands = [float(sub_band_shape_db[i]) for i in range(6)]
+        for k in (1, 2, 3):
+            norm = math.sqrt(2.0 / 6.0)
+            values[f"cepstral_{k}"] = sum(
+                bands[i] * math.cos(math.pi * (i + 0.5) * k / 6.0) for i in range(6)
+            ) * norm
+    else:
+        missing_req.extend(["cepstral_1", "cepstral_2", "cepstral_3"])
+
+    return B3CanonicalFeatureExtraction(
+        values=values,
+        missing_required_features=tuple(missing_req),
+        missing_optional_features=tuple(missing_opt),
+        invalid_features=tuple(invalid),
+    )
+
+
+def evaluate_b3_required_schema(
+    *,
+    schema: B3FrozenFeatureSchema,
+    extracted: B3CanonicalFeatureExtraction,
+) -> _B1Tuple[bool, _B1Optional[str]]:
+    if not schema.has_explicit_frozen_schema:
+        return False, "UNMIGRATED_LEGACY_MODEL_SCHEMA"
+    for req_name in schema.required_feature_names:
+        val = extracted.values.get(req_name)
+        if val is None or not math.isfinite(val):
+            return False, "MISSING_OR_NONFINITE_REQUIRED_FEATURES"
+    return True, None
+
+
+

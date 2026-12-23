@@ -534,6 +534,75 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         self.assertFalse(missing_session_ev.has_non_empty_session_ids)
         self.assertFalse(missing_session_ev.is_qualified_and_leakage_free)
 
+    def test_b3_missing_features_omitted_and_conditional_slope_frozen_schema(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            CONDITIONAL_SLOPE_FEATURE,
+            CORE_REQUIRED_ACOUSTIC_FEATURES,
+            B3FrozenFeatureSchema,
+            evaluate_b3_required_schema,
+            extract_raw_canonical_feature_map_b3,
+        )
+
+        # Incomplete/non-finite inputs omit missing dimensions (never substitute 0.0)
+        incomplete = extract_raw_canonical_feature_map_b3(
+            has_valid_acoustic_measurement=True,
+            spectral_centroid_hz=2900.0,
+            decay_slope_db_per_s=-5.0,
+            attenuation_slope_db_khz=None,
+            intra_scan_persistence=float("inf"),
+            peak_dbfs=float("nan"),
+            hf_scatter_db=-7.5,
+            sub_band_shape_db=(1.0, 2.0, 3.0),
+        )
+        self.assertNotIn(CONDITIONAL_SLOPE_FEATURE, incomplete.values)
+        self.assertNotIn("log_decay_db_per_s", incomplete.values)
+        self.assertNotIn("peak_dbfs", incomplete.values)
+        self.assertNotIn("cepstral_1", incomplete.values)
+        self.assertIn(CONDITIONAL_SLOPE_FEATURE, incomplete.missing_optional_features)
+        self.assertIn("log_decay_db_per_s", incomplete.missing_required_features)
+
+        # Empty recording placeholder strictly yields empty values and fails schema check
+        empty_extract = extract_raw_canonical_feature_map_b3(
+            has_valid_acoustic_measurement=False,
+            spectral_centroid_hz=0.0,
+            decay_slope_db_per_s=0.0,
+            peak_dbfs=-120.0,
+        )
+        self.assertEqual(empty_extract.values, {})
+        self.assertIn("EMPTY_OR_INVALID_ACOUSTIC_MEASUREMENT", empty_extract.invalid_features)
+
+        valid_no_slope = extract_raw_canonical_feature_map_b3(
+            has_valid_acoustic_measurement=True,
+            spectral_centroid_hz=2900.0,
+            decay_slope_db_per_s=320.0,
+            attenuation_slope_db_khz=None,
+            intra_scan_persistence=0.85,
+            peak_dbfs=-42.0,
+            hf_scatter_db=-7.5,
+            sub_band_shape_db=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+        )
+        schema_with_slope = B3FrozenFeatureSchema.create(
+            required_feature_names=CORE_REQUIRED_ACOUSTIC_FEATURES + (CONDITIONAL_SLOPE_FEATURE,),
+        )
+        ok_slope, err_slope = evaluate_b3_required_schema(schema=schema_with_slope, extracted=valid_no_slope)
+        self.assertFalse(ok_slope)
+        self.assertEqual(err_slope, "MISSING_OR_NONFINITE_REQUIRED_FEATURES")
+
+        schema_without_slope = B3FrozenFeatureSchema.create(
+            required_feature_names=CORE_REQUIRED_ACOUSTIC_FEATURES,
+            optional_feature_names=(CONDITIONAL_SLOPE_FEATURE,),
+        )
+        ok_no_slope, err_no_slope = evaluate_b3_required_schema(schema=schema_without_slope, extracted=valid_no_slope)
+        self.assertTrue(ok_no_slope)
+        self.assertIsNone(err_no_slope)
+
+        # Legacy unmigrated model schema without model_schema_sha256 fails closed
+        legacy_schema = B3FrozenFeatureSchema.from_legacy_dict({"feature_names": ["spectral_centroid_hz"]})
+        self.assertFalse(legacy_schema.has_explicit_frozen_schema)
+        ok_legacy, err_legacy = evaluate_b3_required_schema(schema=legacy_schema, extracted=valid_no_slope)
+        self.assertFalse(ok_legacy)
+        self.assertEqual(err_legacy, "UNMIGRATED_LEGACY_MODEL_SCHEMA")
+
 
 if __name__ == "__main__":
     unittest.main()

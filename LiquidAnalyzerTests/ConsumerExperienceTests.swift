@@ -2778,11 +2778,12 @@ final class ConsumerExperienceTests: XCTestCase {
         XCTAssertEqual(model.ambiguousThreshold, 1.95, accuracy: 1e-9)
         XCTAssertEqual(model.minMarginOverRunnerUp, 0.22, accuracy: 1e-9)
 
-        // Shift every feature by +1.65 sigma so exact normalized distance d == 1.65 (1.35 < d <= 1.95)
+        // Shift every feature in the frozen model schema by +1.65 sigma so exact normalized distance d == 1.65 (1.35 < d <= 1.95)
         var borderlineFeats: [String: Double] = [:]
-        for (idx, name) in LSLSignatureLibraryEvaluator.localVesselFeatureNames.enumerated() {
+        for (idx, name) in model.featureNames.enumerated() {
             let mu = model.meanVector[idx]
-            let scale = LSLSignatureLibraryEvaluator.localVesselDefaultScales[idx]
+            let scaleIdx = LSLSignatureLibraryEvaluator.localVesselFeatureNames.firstIndex(of: name) ?? idx
+            let scale = LSLSignatureLibraryEvaluator.localVesselDefaultScales[scaleIdx]
             borderlineFeats[name] = mu + 1.65 * scale
         }
 

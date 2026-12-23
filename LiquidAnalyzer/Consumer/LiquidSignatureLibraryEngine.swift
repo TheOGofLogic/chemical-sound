@@ -272,7 +272,16 @@ public struct LSLQuantitativeEstimator: Codable, Equatable, Sendable {
 }
 
 public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
+    public static let defaultFeatureExtractionVersion = "FEAT-1.2.0-CONTINUOUS"
+    public static let defaultMissingValuePolicy = "FAIL_CLOSED_MISSING_REQUIRED"
+
     public let featureNames: [String]
+    public let requiredFeatureNames: [String]
+    public let optionalFeatureNames: [String]
+    public let featureExtractionVersion: String
+    public let missingValuePolicy: String
+    public let modelSchemaSHA256: String
+    public let hasExplicitFrozenSchema: Bool
     public let meanVector: [Double]
     public let invCovMatrix: [[Double]]
     public let withinClassDispersion: Double
@@ -284,6 +293,11 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case featureNames = "feature_names"
+        case requiredFeatureNames = "required_feature_names"
+        case optionalFeatureNames = "optional_feature_names"
+        case featureExtractionVersion = "feature_extraction_version"
+        case missingValuePolicy = "missing_value_policy"
+        case modelSchemaSHA256 = "model_schema_sha256"
         case meanVector = "mean_vector"
         case invCovMatrix = "inv_cov_matrix"
         case withinClassDispersion = "within_class_dispersion"
@@ -294,8 +308,26 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
         case trainingBatchCount = "training_batch_count"
     }
 
+    public static func computeSchemaSHA256(
+        requiredFeatureNames: [String],
+        optionalFeatureNames: [String],
+        featureExtractionVersion: String,
+        missingValuePolicy: String
+    ) -> String {
+        let reqPart = requiredFeatureNames.joined(separator: ",")
+        let optPart = optionalFeatureNames.sorted().joined(separator: ",")
+        let canonical = "REQ=[\(reqPart)]|OPT=[\(optPart)]|EXT=\(featureExtractionVersion)|POLICY=\(missingValuePolicy)"
+        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     public init(
         featureNames: [String],
+        requiredFeatureNames: [String]? = nil,
+        optionalFeatureNames: [String] = [],
+        featureExtractionVersion: String = LSLClassDistributionModel.defaultFeatureExtractionVersion,
+        missingValuePolicy: String = LSLClassDistributionModel.defaultMissingValuePolicy,
+        modelSchemaSHA256: String? = nil,
+        hasExplicitFrozenSchema: Bool = true,
         meanVector: [Double],
         invCovMatrix: [[Double]],
         withinClassDispersion: Double,
@@ -305,7 +337,21 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
         trainingSampleCount: Int,
         trainingBatchCount: Int
     ) {
+        let req = requiredFeatureNames ?? featureNames
+        let expectedDigest = Self.computeSchemaSHA256(
+            requiredFeatureNames: req,
+            optionalFeatureNames: optionalFeatureNames,
+            featureExtractionVersion: featureExtractionVersion,
+            missingValuePolicy: missingValuePolicy
+        )
+        let resolvedDigest = modelSchemaSHA256 ?? expectedDigest
         self.featureNames = featureNames
+        self.requiredFeatureNames = req
+        self.optionalFeatureNames = optionalFeatureNames
+        self.featureExtractionVersion = featureExtractionVersion
+        self.missingValuePolicy = missingValuePolicy
+        self.modelSchemaSHA256 = resolvedDigest
+        self.hasExplicitFrozenSchema = hasExplicitFrozenSchema && (resolvedDigest == expectedDigest)
         self.meanVector = meanVector
         self.invCovMatrix = invCovMatrix
         self.withinClassDispersion = withinClassDispersion
@@ -316,6 +362,53 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
         self.trainingBatchCount = trainingBatchCount
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedFeatureNames = try c.decode([String].self, forKey: .featureNames)
+        let explicitReq = try c.decodeIfPresent([String].self, forKey: .requiredFeatureNames)
+        let explicitOpt = try c.decodeIfPresent([String].self, forKey: .optionalFeatureNames) ?? []
+        let explicitExt = try c.decodeIfPresent(String.self, forKey: .featureExtractionVersion)
+        let explicitPolicy = try c.decodeIfPresent(String.self, forKey: .missingValuePolicy)
+        let explicitDigest = try c.decodeIfPresent(String.self, forKey: .modelSchemaSHA256)
+
+        self.featureNames = decodedFeatureNames
+        self.requiredFeatureNames = explicitReq ?? decodedFeatureNames
+        self.optionalFeatureNames = explicitOpt
+        self.featureExtractionVersion = explicitExt ?? Self.defaultFeatureExtractionVersion
+        self.missingValuePolicy = explicitPolicy ?? Self.defaultMissingValuePolicy
+
+        let computed = Self.computeSchemaSHA256(
+            requiredFeatureNames: self.requiredFeatureNames,
+            optionalFeatureNames: self.optionalFeatureNames,
+            featureExtractionVersion: self.featureExtractionVersion,
+            missingValuePolicy: self.missingValuePolicy
+        )
+        // Legacy JSON lacking explicit frozen schema fields stays unmigrated (`hasExplicitFrozenSchema == false`)
+        if let req = explicitReq,
+           let ext = explicitExt,
+           let pol = explicitPolicy,
+           let digest = explicitDigest,
+           !req.isEmpty,
+           !ext.isEmpty,
+           !pol.isEmpty,
+           digest == computed {
+            self.modelSchemaSHA256 = digest
+            self.hasExplicitFrozenSchema = true
+        } else {
+            self.modelSchemaSHA256 = explicitDigest ?? ""
+            self.hasExplicitFrozenSchema = false
+        }
+
+        self.meanVector = try c.decode([Double].self, forKey: .meanVector)
+        self.invCovMatrix = try c.decode([[Double]].self, forKey: .invCovMatrix)
+        self.withinClassDispersion = try c.decode(Double.self, forKey: .withinClassDispersion)
+        self.matchThreshold = try c.decode(Double.self, forKey: .matchThreshold)
+        self.ambiguousThreshold = try c.decode(Double.self, forKey: .ambiguousThreshold)
+        self.minMarginOverRunnerUp = try c.decode(Double.self, forKey: .minMarginOverRunnerUp)
+        self.trainingSampleCount = try c.decode(Int.self, forKey: .trainingSampleCount)
+        self.trainingBatchCount = try c.decode(Int.self, forKey: .trainingBatchCount)
+    }
+
     public func mahalanobisDistance(
         features: [String: Double],
         adjustedMeanVector: [Double]? = nil
@@ -323,6 +416,9 @@ public struct LSLClassDistributionModel: Codable, Equatable, Sendable {
         let d = featureNames.count
         let targetMean = adjustedMeanVector ?? meanVector
         guard d > 0, targetMean.count == d, invCovMatrix.count == d else { return nil }
+        for reqName in requiredFeatureNames {
+            guard let reqVal = features[reqName], reqVal.isFinite else { return nil }
+        }
         var diff = [Double](repeating: 0.0, count: d)
         for i in 0..<d {
             guard let v = features[featureNames[i]], v.isFinite else { return nil }
@@ -453,8 +549,10 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
                 .filter { !$0.isEmpty }
         )
         let passesValidation = validationEvidence?.isQualifiedAndLeakageFree ?? true
+        let hasFrozenSchema = distributionModel?.hasExplicitFrozenSchema ?? false
         return validationStatus == .validatedDeployable
             && distributionModel != nil
+            && hasFrozenSchema
             && acquisitionConfigID == configID
             && verifiedSampleRefs.count >= 2
             && distinctNonEmptyHashes.count >= 2
@@ -973,53 +1071,146 @@ public enum LSLSignatureLibraryEvaluator {
         return out
     }
 
-    private static func rawCanonicalFeatureMap(from f: ExtractedConsumerFeatures) -> [String: Double] {
-        var bands = [Double](repeating: 0.0, count: 6)
-        for idx in 0..<6 {
-            bands[idx] = idx < f.subBandShapeDB.count ? f.subBandShapeDB[idx] : 0.0
-        }
-        let cep = dct2Coefficients(bands)
-        let candidateModes = ([f.dominantPeakHz] + f.secondaryPeaksHz).filter { $0.isFinite && $0 > 200.0 }
-        let lowestCoupledMode = candidateModes.min() ?? f.dominantPeakHz
-        let attSlope = f.modalVector?.spectralAttenuationSlopeDBPerKHz ?? 0.0
+    public struct B3CanonicalFeatureExtraction: Equatable, Sendable {
+        public let values: [String: Double]
+        public let missingRequiredFeatures: [String]
+        public let missingOptionalFeatures: [String]
+        public let invalidFeatures: [String]
+    }
 
-        var map: [String: Double] = [
-            "dominant_peak_hz": f.dominantPeakHz,
-            "lowest_coupled_mode_hz": lowestCoupledMode,
-            "spectral_centroid_hz": f.spectralCentroidHz,
-            "mid_to_high_band_db": f.midToHighBandDB,
-            "decay_db_per_s": f.decaySlopeDBPerSec,
-            "log_decay_db_per_s": log(max(20.0, f.decaySlopeDBPerSec)),
-            "attenuation_slope_db_khz": attSlope.isFinite ? attSlope : 0.0,
-            "intra_scan_persistence": f.intraScanPersistenceRatio.isFinite ? f.intraScanPersistenceRatio : 0.0,
-            "peak_dbfs": f.peakDBFS.isFinite ? f.peakDBFS : -40.0,
-            "hf_scatter_db": f.highFreqBubbleScatterDB,
-            "cavity_multipath_db": f.cavityMultipathDB,
-            "echo_return_db": f.echoReturnDB,
-            "echo_arrival_delay_ms": f.echoArrivalDelayMs,
-            "cepstral_1": cep.count > 1 ? cep[1] : 0.0,
-            "cepstral_2": cep.count > 2 ? cep[2] : 0.0,
-            "cepstral_3": cep.count > 3 ? cep[3] : 0.0
-        ]
-        for idx in 0..<6 {
-            map["subband_\(idx)_db"] = bands[idx]
+    public static let coreRequiredAcousticFeatureNames: [String] = [
+        "spectral_centroid_hz",
+        "log_decay_db_per_s",
+        "intra_scan_persistence",
+        "peak_dbfs",
+        "hf_scatter_db",
+        "subband_0_db",
+        "subband_1_db",
+        "subband_2_db",
+        "subband_4_db",
+        "cepstral_1",
+        "cepstral_2",
+        "cepstral_3"
+    ]
+
+    public static let conditionalSlopeFeatureName = "attenuation_slope_db_khz"
+
+    /// Extracts canonical numeric acoustic features WITHOUT substituting synthetic defaults (`0.0`, `-40.0`, `log(20)`)
+    /// when a field is missing, non-finite, or extracted from an empty recording (`hasValidAcousticMeasurement == false`).
+    public static func extractRawCanonicalFeatureMap(from f: ExtractedConsumerFeatures) -> B3CanonicalFeatureExtraction {
+        guard f.hasValidAcousticMeasurement else {
+            return B3CanonicalFeatureExtraction(
+                values: [:],
+                missingRequiredFeatures: coreRequiredAcousticFeatureNames,
+                missingOptionalFeatures: [conditionalSlopeFeatureName],
+                invalidFeatures: ["EMPTY_OR_INVALID_ACOUSTIC_MEASUREMENT"]
+            )
         }
-        return map
+
+        var map: [String: Double] = [:]
+        var missingReq: [String] = []
+        var missingOpt: [String] = []
+        var invalid: [String] = []
+
+        if f.dominantPeakHz.isFinite && f.dominantPeakHz > 0.0 {
+            map["dominant_peak_hz"] = f.dominantPeakHz
+            let candidateModes = ([f.dominantPeakHz] + f.secondaryPeaksHz).filter { $0.isFinite && $0 > 200.0 }
+            if let lowest = candidateModes.min(), lowest.isFinite {
+                map["lowest_coupled_mode_hz"] = lowest
+            }
+        }
+        if f.spectralCentroidHz.isFinite && f.spectralCentroidHz > 0.0 {
+            map["spectral_centroid_hz"] = f.spectralCentroidHz
+        } else {
+            missingReq.append("spectral_centroid_hz")
+        }
+        if f.midToHighBandDB.isFinite {
+            map["mid_to_high_band_db"] = f.midToHighBandDB
+        }
+        if f.decaySlopeDBPerSec.isFinite && f.decaySlopeDBPerSec > 0.0 {
+            map["decay_db_per_s"] = f.decaySlopeDBPerSec
+            map["log_decay_db_per_s"] = log(f.decaySlopeDBPerSec)
+        } else {
+            if !f.decaySlopeDBPerSec.isFinite {
+                invalid.append("decay_db_per_s")
+            }
+            missingReq.append("log_decay_db_per_s")
+        }
+        if let attSlope = f.modalVector?.spectralAttenuationSlopeDBPerKHz, attSlope.isFinite {
+            map[conditionalSlopeFeatureName] = attSlope
+        } else {
+            missingOpt.append(conditionalSlopeFeatureName)
+        }
+        if f.intraScanPersistenceRatio.isFinite {
+            map["intra_scan_persistence"] = f.intraScanPersistenceRatio
+        } else {
+            missingReq.append("intra_scan_persistence")
+        }
+        if f.peakDBFS.isFinite {
+            map["peak_dbfs"] = f.peakDBFS
+        } else {
+            missingReq.append("peak_dbfs")
+        }
+        if f.highFreqBubbleScatterDB.isFinite {
+            map["hf_scatter_db"] = f.highFreqBubbleScatterDB
+        } else {
+            missingReq.append("hf_scatter_db")
+        }
+        if f.cavityMultipathDB.isFinite {
+            map["cavity_multipath_db"] = f.cavityMultipathDB
+        }
+        if f.echoReturnDB.isFinite {
+            map["echo_return_db"] = f.echoReturnDB
+        }
+        if f.echoArrivalDelayMs.isFinite {
+            map["echo_arrival_delay_ms"] = f.echoArrivalDelayMs
+        }
+
+        let hasCompleteBands = f.subBandShapeDB.count >= 6 && (0..<6).allSatisfy { f.subBandShapeDB[$0].isFinite }
+        for idx in 0..<6 {
+            if idx < f.subBandShapeDB.count, f.subBandShapeDB[idx].isFinite {
+                map["subband_\(idx)_db"] = f.subBandShapeDB[idx]
+            } else if idx == 0 || idx == 1 || idx == 2 || idx == 4 {
+                missingReq.append("subband_\(idx)_db")
+            }
+        }
+        if hasCompleteBands {
+            let cep = dct2Coefficients(Array(f.subBandShapeDB.prefix(6)))
+            for idx in 1...3 {
+                if cep.count > idx && cep[idx].isFinite {
+                    map["cepstral_\(idx)"] = cep[idx]
+                } else {
+                    missingReq.append("cepstral_\(idx)")
+                }
+            }
+        } else {
+            missingReq.append(contentsOf: ["cepstral_1", "cepstral_2", "cepstral_3"])
+        }
+
+        return B3CanonicalFeatureExtraction(
+            values: map,
+            missingRequiredFeatures: missingReq,
+            missingOptionalFeatures: missingOpt,
+            invalidFeatures: invalid
+        )
     }
 
     /// Extracts canonical 4-pillar numeric acoustic features from `ExtractedConsumerFeatures` for `LSL-1.0` scoring.
     /// When an `emptyBaseline` (`EMPTY_CONTAINER`) is supplied for the active geometry, subtracts the empty-vessel
-    /// transfer vector (`ΔH = H_loaded - H_empty`) across all discriminative features to isolate liquid loading.
+    /// transfer vector (`ΔH = H_loaded - H_empty`) strictly for dimensions present and finite in both maps.
     public static func canonicalFeatureMap(
         from f: ExtractedConsumerFeatures,
         emptyBaseline: ExtractedConsumerFeatures? = nil
     ) -> [String: Double] {
-        var map = rawCanonicalFeatureMap(from: f)
+        var map = extractRawCanonicalFeatureMap(from: f).values
         if let emptyBaseline {
-            let emptyMap = rawCanonicalFeatureMap(from: emptyBaseline)
+            let emptyExtract = extractRawCanonicalFeatureMap(from: emptyBaseline)
+            let emptyMap = emptyExtract.values
             for key in localVesselFeatureNames {
                 if let val = map[key], let base = emptyMap[key], val.isFinite, base.isFinite {
                     map[key] = val - base
+                } else {
+                    map.removeValue(forKey: key)
                 }
             }
         }
@@ -1034,6 +1225,7 @@ public enum LSLSignatureLibraryEvaluator {
         prototypes
             .filter { p in
                 guard p.targetID == CalibratedAcousticPrototype.emptyContainerTargetID else { return false }
+                guard p.features.hasValidAcousticMeasurement else { return false }
                 if let pg = p.geometryCondition, !pg.isEmpty, pg != geometryCondition {
                     return false
                 }
@@ -1044,22 +1236,38 @@ public enum LSLSignatureLibraryEvaluator {
     }
 
     /// Computes normalized RMS acoustic distance between an incoming scan and an enrolled `EMPTY_CONTAINER` baseline.
+    /// Fails closed (`nil`) if either record is empty/invalid or lacks any required feature dimension.
     public static func emptyBaselineDistance(
         features: ExtractedConsumerFeatures,
         emptyBaseline: CalibratedAcousticPrototype
-    ) -> Double {
+    ) -> Double? {
+        guard features.hasValidAcousticMeasurement,
+              emptyBaseline.features.hasValidAcousticMeasurement else {
+            return nil
+        }
         let delta = canonicalFeatureMap(from: features, emptyBaseline: emptyBaseline.features)
         let sds = emptyBaseline.featureStdDevs ?? [:]
-        var sumSq = 0.0
+        var activeIndices: [Int] = []
         for (idx, name) in localVesselFeatureNames.enumerated() {
-            let d = delta[name] ?? 0.0
+            if let v = delta[name], v.isFinite {
+                activeIndices.append(idx)
+            } else if name != conditionalSlopeFeatureName {
+                // Missing required dimension -> fail closed instead of substituting 0.0
+                return nil
+            }
+        }
+        guard !activeIndices.isEmpty else { return nil }
+        var sumSq = 0.0
+        for idx in activeIndices {
+            let name = localVesselFeatureNames[idx]
+            guard let d = delta[name], d.isFinite else { return nil }
             let floorScale = localVesselDefaultScales[idx]
             let measuredScale = (sds[name] ?? 0.0) * 1.5
             let scale = max(floorScale, measuredScale)
             let z = d / scale
             sumSq += z * z
         }
-        return sqrt(sumSq / Double(localVesselFeatureNames.count))
+        return sqrt(sumSq / Double(activeIndices.count))
     }
 
     /// Stage 1 Local Enrollment Builder: constructs a bounded `LSLLiquidSignatureLibrary`
@@ -1172,17 +1380,34 @@ public enum LSLSignatureLibraryEvaluator {
             let validEvidence = list.compactMap(\.acousticValidationReport).first { $0.isQualifiedAndLeakageFree }
             let hasValidRawSHA = validEvidence != nil || list.contains { B2AcousticValidationEvidence.isValidSHA256Hex($0.rawWavSHA256) }
             let distinctHashes = Set(refs.map { $0.rawWavSHA256.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+            let allValidMeasurement = list.allSatisfy { $0.features.hasValidAcousticMeasurement }
+            let featureMaps = list.map { canonicalFeatureMap(from: $0.features, emptyBaseline: emptyBaseline?.features) }
+            let slopeCount = featureMaps.filter { ($0[conditionalSlopeFeatureName]?.isFinite ?? false) }.count
+            // Include `attenuation_slope_db_khz` iff uniformly present across every prototype;
+            // mixed presence or incomplete required features fail closed instead of substituting 0.0.
+            let includeSlopeInSchema = !list.isEmpty && (slopeCount == list.count)
+            let schemaConsistent = includeSlopeInSchema || (slopeCount == 0)
+            let activeSchema = includeSlopeInSchema
+                ? featureNames
+                : featureNames.filter { $0 != conditionalSlopeFeatureName }
+            let optionalSchema = includeSlopeInSchema ? [] : [conditionalSlopeFeatureName]
+            let allRequiredFeaturesPresent = allValidMeasurement && schemaConsistent && featureMaps.allSatisfy { fm in
+                activeSchema.allSatisfy { key in
+                    if let val = fm[key] { return val.isFinite }
+                    return false
+                }
+            }
             let isReady = (totalSweeps >= effectiveMinSamples)
                 && (validEvidence != nil)
                 && hasValidRawSHA
                 && (distinctHashes.count >= 2)
+                && allRequiredFeaturesPresent
             var model: LSLClassDistributionModel?
             if isReady {
-                let rows = list.map { p -> [Double] in
-                    let fm = canonicalFeatureMap(from: p.features, emptyBaseline: emptyBaseline?.features)
-                    return featureNames.map { fm[$0] ?? 0.0 }
+                let rows = featureMaps.map { fm -> [Double] in
+                    activeSchema.map { fm[$0]! }
                 }
-                let d = featureNames.count
+                let d = activeSchema.count
                 let n = Double(rows.count)
                 var mu = [Double](repeating: 0.0, count: d)
                 for r in rows {
@@ -1190,19 +1415,24 @@ public enum LSLSignatureLibraryEvaluator {
                 }
                 var invCov = Array(repeating: Array(repeating: 0.0, count: d), count: d)
                 for j in 0..<d {
-                    let key = featureNames[j]
+                    let key = activeSchema[j]
+                    let scaleIdx = featureNames.firstIndex(of: key) ?? j
                     let varEmp = rows.count > 1
                         ? rows.reduce(0.0) { $0 + ($1[j] - mu[j]) * ($1[j] - mu[j]) } / Double(rows.count - 1)
                         : 0.0
                     let batchSDs = list.compactMap { $0.featureStdDevs?[key] }.filter { $0.isFinite && $0 > 0.0 }
                     let maxBatchSD = batchSDs.max() ?? 0.0
                     let batchVar = (1.5 * maxBatchSD) * (1.5 * maxBatchSD)
-                    let floorVar = defaultScales[j] * defaultScales[j]
+                    let floorVar = defaultScales[scaleIdx] * defaultScales[scaleIdx]
                     let effVar = max(floorVar, max(varEmp, batchVar))
                     invCov[j][j] = 1.0 / effVar
                 }
                 model = LSLClassDistributionModel(
-                    featureNames: featureNames,
+                    featureNames: activeSchema,
+                    requiredFeatureNames: activeSchema,
+                    optionalFeatureNames: optionalSchema,
+                    featureExtractionVersion: cfg.featureExtractorVersion,
+                    missingValuePolicy: LSLClassDistributionModel.defaultMissingValuePolicy,
                     meanVector: mu,
                     invCovMatrix: invCov,
                     withinClassDispersion: 0.55,
@@ -1280,8 +1510,8 @@ public enum LSLSignatureLibraryEvaluator {
         )
         var dEmpty: Double?
         var isEmpty = false
-        if let emptyBaseline {
-            let de = emptyBaselineDistance(features: agg.features, emptyBaseline: emptyBaseline)
+        if let emptyBaseline,
+           let de = emptyBaselineDistance(features: agg.features, emptyBaseline: emptyBaseline) {
             dEmpty = de
             let nearestLiquid = result.diagnosticRankedCandidates.first?.distance ?? Double.infinity
             if de <= 1.35 && de + 0.25 < nearestLiquid {
