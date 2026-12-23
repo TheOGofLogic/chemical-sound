@@ -431,8 +431,9 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertEqual(waterRes.identityResult.matchedEntryID, "H2O_DIST")
 
         // 3. Empty glass scan must be cleanly recognized as Empty Container (not forced into Water or Oil)
-        let dEmpty = try XCTUnwrap(LSLSignatureLibraryEvaluator.emptyBaselineDistance(features: emptyFeat, emptyBaseline: emptyProto))
-        XCTAssertLessThan(dEmpty, 0.1)
+        let dEmpty = LSLSignatureLibraryEvaluator.emptyBaselineDistance(features: emptyFeat, emptyBaseline: emptyProto)
+        XCTAssertNotNil(dEmpty)
+        XCTAssertLessThan(dEmpty ?? 99.0, 0.1)
 
         // 4. Spurious weak secondary peak blip (e.g. 1798 Hz on a Water scan) must NOT cause a discontinuous distance cliff
         let waterWithBlip = ExtractedConsumerFeatures(
