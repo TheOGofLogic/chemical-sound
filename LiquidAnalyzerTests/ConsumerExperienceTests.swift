@@ -2662,21 +2662,57 @@ final class ConsumerExperienceTests: XCTestCase {
             "Material unknown. No validated library composition is available."
         )
 
-        // 2. User labels & persists the scan into the library (replacing any stale baseline for this geometry)
+        // 2. Single unvalidated scan stored without independent validation MUST fail closed under B2 (never LSL_MATCH)
         let agg = try XCTUnwrap(BatchSteadyStateFeatureAggregator.aggregate(items: [firstScan], targetID: "H2O_DIST"))
-        let savedProto = CalibratedAcousticPrototype(
+        let unvalidatedSingleProto = CalibratedAcousticPrototype(
             targetID: "H2O_DIST",
             features: agg.features,
             geometryCondition: geom,
-            sourceBatchRunID: "TRAIN_WATER_01",
+            sourceBatchRunID: "TRAIN_WATER_SINGLE_01",
             steadyStateSweepCount: agg.steadyStateSweepCount,
             featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs
         )
-        try store.upsertBaselineVerified(savedProto)
+        try store.upsertBaselineVerified(unvalidatedSingleProto)
+        let blockedScan = classifier.classifySamples(
+            samples: waterSamples,
+            inverseFilter: nil,
+            geometryCondition: geom,
+            calibratedPrototypes: store.loadAll(),
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(blockedScan.gateDecision, "LSL_UNKNOWN")
+
+        // 3. Storing a B2-validated multi-sample leakage-free prototype enables LSL_MATCH under unchanged frozen thresholds
+        let validatedProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: agg.features,
+            geometryCondition: geom,
+            sourceBatchRunID: "TRAIN_WATER_VAL_01",
+            steadyStateSweepCount: 12,
+            featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs,
+            rawWavSHA256: String(repeating: "a", count: 64),
+            captureID: UUID(),
+            measurementSessionID: "SES_W_TRAIN",
+            physicalSampleID: "PHY_W_TRAIN",
+            containerID: "CUP_100ML",
+            acousticValidationReport: B2AcousticValidationEvidence(
+                isIndependentlyValidated: true,
+                trainingCaptureIDs: [UUID()],
+                trainingRawWavSHA256s: [String(repeating: "a", count: 64)],
+                trainingSessionIDs: ["SES_W_TRAIN"],
+                trainingPhysicalSampleIDs: ["PHY_W_TRAIN"],
+                heldOutValidationCaptureIDs: [UUID()],
+                heldOutValidationRawWavSHA256s: [String(repeating: "b", count: 64)],
+                heldOutValidationSessionIDs: ["SES_W_VAL"],
+                heldOutValidationPhysicalSampleIDs: ["PHY_W_VAL"],
+                negativeControlPassed: true,
+                validatedAt: Date()
+            )
+        )
+        try store.upsertBaselineVerified(validatedProto)
         let activeProtos = store.loadAll()
         XCTAssertEqual(activeProtos.count, 1)
 
-        // 3. Redoing the test against the refreshed active index under the EXACT same frozen thresholds now returns LSL_MATCH
         let secondScan = classifier.classifySamples(
             samples: waterSamples,
             inverseFilter: nil,
@@ -2709,13 +2745,30 @@ final class ConsumerExperienceTests: XCTestCase {
             geometryCondition: geom,
             sourceBatchRunID: "OIL_SINGLE_01",
             steadyStateSweepCount: 18,
-            featureStdDevs: nil
+            featureStdDevs: nil,
+            rawWavSHA256: String(repeating: "c", count: 64),
+            measurementSessionID: "SES_OIL_TRAIN",
+            physicalSampleID: "PHY_OIL_TRAIN",
+            containerID: "CUP_100ML",
+            acousticValidationReport: B2AcousticValidationEvidence(
+                isIndependentlyValidated: true,
+                trainingCaptureIDs: [UUID()],
+                trainingRawWavSHA256s: [String(repeating: "c", count: 64)],
+                trainingSessionIDs: ["SES_OIL_TRAIN"],
+                trainingPhysicalSampleIDs: ["PHY_OIL_TRAIN"],
+                heldOutValidationCaptureIDs: [UUID()],
+                heldOutValidationRawWavSHA256s: [String(repeating: "d", count: 64)],
+                heldOutValidationSessionIDs: ["SES_OIL_VAL"],
+                heldOutValidationPhysicalSampleIDs: ["PHY_OIL_VAL"],
+                negativeControlPassed: true,
+                validatedAt: Date()
+            )
         )
 
         let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
             geometryCondition: geom,
             prototypes: [oilProto],
-            minSamplesPerClass: 1
+            minSamplesPerClass: 2
         )
         let entry = try XCTUnwrap(lib.activeDeployableEntries.first)
         let model = try XCTUnwrap(entry.distributionModel)

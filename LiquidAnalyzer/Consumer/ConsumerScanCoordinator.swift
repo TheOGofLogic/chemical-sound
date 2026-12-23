@@ -1168,13 +1168,37 @@ public final class ConsumerScanCoordinator: ObservableObject {
             throw CalibrationError.baselineCaptureFailed(targetID: targetID, reason: reason)
         }
 
+        let firstItem = items.first
+        let rawWAVs = items.compactMap { $0.rawWavSHA256?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let opticalProv = B2OpticalSensorProvenance(
+            opticalCenterBrightness: agg.features.opticalCenterBrightness,
+            opticalInteriorContrast: agg.features.opticalInteriorContrast,
+            opticalRimContrast: agg.features.opticalRimContrast,
+            opticsLocked: agg.features.opticsLocked
+        )
+        let thermalProv = B2ThermalProvenance(
+            measuredLiquidTempC: firstItem?.measuredLiquidTempC,
+            measuredAmbientTempC: firstItem?.measuredAmbientTempC,
+            temperatureState: firstItem?.temperatureInsignia?.state
+        )
         let proto = CalibratedAcousticPrototype(
             targetID: targetID,
             features: agg.features,
             geometryCondition: agg.geometryCondition,
             sourceBatchRunID: agg.batchRunID,
             steadyStateSweepCount: agg.steadyStateSweepCount,
-            featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs
+            featureStdDevs: agg.featureStdDevs.isEmpty ? nil : agg.featureStdDevs,
+            rawWavSHA256: rawWAVs.first,
+            captureID: firstItem?.id,
+            measurementSessionID: firstItem?.measurementSessionID ?? agg.batchRunID,
+            physicalSampleID: firstItem?.physicalSampleID,
+            containerID: firstItem?.containerID ?? agg.geometryCondition,
+            recordingConditions: firstItem?.recordingConditions,
+            acousticValidationReport: nil,
+            opticalProvenance: opticalProv,
+            barcodeProvenance: firstItem?.barcodeProvenance,
+            thermalProvenance: thermalProv,
+            admissionAuthorityID: nil
         )
 
         // When locking a fresh Empty Cup baseline, invalidate any prior Water Blank for this geometry
@@ -1267,7 +1291,27 @@ public final class ConsumerScanCoordinator: ObservableObject {
             targetID: normalizedTargetID,
             referenceRole: resolved.role,
             features: features,
-            geometryCondition: item.geometryCondition
+            geometryCondition: item.geometryCondition,
+            rawWavSHA256: item.rawWavSHA256,
+            captureID: item.id,
+            measurementSessionID: item.measurementSessionID ?? item.batchRunID,
+            physicalSampleID: item.physicalSampleID,
+            containerID: item.containerID ?? item.geometryCondition,
+            recordingConditions: item.recordingConditions,
+            acousticValidationReport: nil,
+            opticalProvenance: B2OpticalSensorProvenance(
+                opticalCenterBrightness: features.opticalCenterBrightness,
+                opticalInteriorContrast: features.opticalInteriorContrast,
+                opticalRimContrast: features.opticalRimContrast,
+                opticsLocked: features.opticsLocked
+            ),
+            barcodeProvenance: item.barcodeProvenance,
+            thermalProvenance: B2ThermalProvenance(
+                measuredLiquidTempC: item.measuredLiquidTempC,
+                measuredAmbientTempC: item.measuredAmbientTempC,
+                temperatureState: item.temperatureInsignia?.state
+            ),
+            admissionAuthorityID: nil
         )
         // Replace any stale prototype for this (targetID, geometryCondition) instead of appending duplicates
         prototypeStore.upsertBaseline(proto)
@@ -1677,7 +1721,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 }
 
                 let inverseSamples = inverseURL.flatMap { try? OnDeviceAcousticClassifier.readMonoFloatSamplesAndRate(from: $0).samples }
-                let resultItem = classifier.classifySamples(
+                var resultItem = classifier.classifySamples(
                     samples: analyzedLoaded.samples,
                     inverseFilter: inverseSamples,
                     sampleRateHz: analyzedLoaded.sampleRateHz,
@@ -1717,6 +1761,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     rxAnalyzed: rxAnalyzedDescriptor,
                     rxLibraryInput: rxAnalyzedDescriptor,
                     reading: nil
+                )
+                resultItem = resultItem.withB2Provenance(
+                    rawWavSHA256: rxCapturedDescriptor.sha256,
+                    measurementSessionID: batchRunID ?? resultItem.id.uuidString,
+                    containerID: geometryCondition
                 )
                 let monitorSnap = WaveformMonitorDSP.analyze(
                     record: WaveformMonitorCaptureRecord(

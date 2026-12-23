@@ -1193,7 +1193,7 @@ public struct ActiveLibraryBrowserView: View {
                 items: pending,
                 geometryCondition: pendingGeom,
                 prototypes: activeProtos,
-                minSamplesPerClass: 1
+                minSamplesPerClass: 2
             )
         let nccEval: LSLBoundedNCCAuditResult? = {
             guard let agg = pendingAgg else { return nil }

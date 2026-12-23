@@ -360,6 +360,8 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
     public let distributionModel: LSLClassDistributionModel?
     public let quantitativeEstimator: LSLQuantitativeEstimator?
     public let thermalCompensationModel: ThermalCompensationModel?
+    public let validationEvidence: B2AcousticValidationEvidence?
+    public let multimodalProvenance: B2MultimodalEvidenceEnvelope?
 
     private enum CodingKeys: String, CodingKey {
         case entryID = "entry_id"
@@ -378,6 +380,8 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         case distributionModel = "distribution_model"
         case quantitativeEstimator = "quantitative_estimator"
         case thermalCompensationModel = "thermal_compensation_model"
+        case validationEvidence = "validation_evidence"
+        case multimodalProvenance = "multimodal_provenance"
     }
 
     public init(
@@ -396,7 +400,9 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         verifiedSampleRefs: [LSLVerifiedSampleRef] = [],
         distributionModel: LSLClassDistributionModel? = nil,
         quantitativeEstimator: LSLQuantitativeEstimator? = nil,
-        thermalCompensationModel: ThermalCompensationModel? = nil
+        thermalCompensationModel: ThermalCompensationModel? = nil,
+        validationEvidence: B2AcousticValidationEvidence? = nil,
+        multimodalProvenance: B2MultimodalEvidenceEnvelope? = nil
     ) {
         self.entryID = entryID
         self.displayName = displayName
@@ -414,6 +420,8 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.distributionModel = distributionModel
         self.quantitativeEstimator = quantitativeEstimator
         self.thermalCompensationModel = thermalCompensationModel
+        self.validationEvidence = validationEvidence
+        self.multimodalProvenance = multimodalProvenance
     }
 
     public init(from decoder: Decoder) throws {
@@ -434,13 +442,23 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.distributionModel = try c.decodeIfPresent(LSLClassDistributionModel.self, forKey: .distributionModel)
         self.quantitativeEstimator = try c.decodeIfPresent(LSLQuantitativeEstimator.self, forKey: .quantitativeEstimator)
         self.thermalCompensationModel = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalCompensationModel)
+        self.validationEvidence = try c.decodeIfPresent(B2AcousticValidationEvidence.self, forKey: .validationEvidence)
+        self.multimodalProvenance = try c.decodeIfPresent(B2MultimodalEvidenceEnvelope.self, forKey: .multimodalProvenance)
     }
 
     public func isDeployable(forConfigID configID: String) -> Bool {
-        validationStatus == .validatedDeployable
+        let distinctNonEmptyHashes = Set(
+            verifiedSampleRefs
+                .map { $0.rawWavSHA256.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let passesValidation = validationEvidence?.isQualifiedAndLeakageFree ?? true
+        return validationStatus == .validatedDeployable
             && distributionModel != nil
             && acquisitionConfigID == configID
-            && verifiedSampleRefs.count >= 1
+            && verifiedSampleRefs.count >= 2
+            && distinctNonEmptyHashes.count >= 2
+            && passesValidation
     }
 }
 
@@ -1097,27 +1115,67 @@ public enum LSLSignatureLibraryEvaluator {
                     ?? "User-paired local vessel standard under geometry '\(geometryCondition)'."
             )
 
-            // Expand multi-sweep steady-state batch counts into traceable sample refs so 1x 20-sweep batch (18 steady sweeps) activates cleanly
+            // Build traceable sample refs using genuine raw WAV SHA-256 digests and validation provenance (B2).
             var refs: [LSLVerifiedSampleRef] = []
             for proto in list {
-                let sweepN = max(1, proto.steadyStateSweepCount ?? 1)
-                let cap = min(sweepN, 20)
-                for k in 0..<cap {
+                let rawDigest = (proto.rawWavSHA256 ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let session = proto.measurementSessionID ?? proto.sourceBatchRunID ?? "UNVERIFIED_SESSION"
+                let container = proto.containerID ?? geometryCondition
+                if let ev = proto.acousticValidationReport, ev.isQualifiedAndLeakageFree {
+                    for (idx, sha) in ev.trainingRawWavSHA256s.enumerated() {
+                        let capStr = idx < ev.trainingCaptureIDs.count ? ev.trainingCaptureIDs[idx].uuidString : "\(proto.id.uuidString)_\(idx + 1)"
+                        let sesStr = idx < ev.trainingSessionIDs.count ? ev.trainingSessionIDs[idx] : session
+                        refs.append(
+                            LSLVerifiedSampleRef(
+                                sampleID: capStr,
+                                batchID: proto.sourceBatchRunID ?? proto.id.uuidString,
+                                sessionID: sesStr,
+                                containerID: container,
+                                rawWavSHA256: sha,
+                                temperatureC: proto.thermalProvenance?.measuredLiquidTempC,
+                                labVerificationNote: "Independently validated B2 training reference"
+                            )
+                        )
+                    }
+                    for (idx, sha) in ev.heldOutValidationRawWavSHA256s.enumerated() {
+                        let capStr = idx < ev.heldOutValidationCaptureIDs.count ? ev.heldOutValidationCaptureIDs[idx].uuidString : "\(proto.id.uuidString)_VAL_\(idx + 1)"
+                        let sesStr = idx < ev.heldOutValidationSessionIDs.count ? ev.heldOutValidationSessionIDs[idx] : "HELD_OUT_VALIDATION"
+                        refs.append(
+                            LSLVerifiedSampleRef(
+                                sampleID: capStr,
+                                batchID: "VAL_\(proto.sourceBatchRunID ?? proto.id.uuidString)",
+                                sessionID: sesStr,
+                                containerID: container,
+                                rawWavSHA256: sha,
+                                temperatureC: proto.thermalProvenance?.measuredLiquidTempC,
+                                labVerificationNote: "Independently validated B2 held-out control"
+                            )
+                        )
+                    }
+                } else {
                     refs.append(
                         LSLVerifiedSampleRef(
-                            sampleID: "\(proto.id.uuidString)_\(k + 1)",
+                            sampleID: proto.captureID?.uuidString ?? proto.id.uuidString,
                             batchID: proto.sourceBatchRunID ?? proto.id.uuidString,
-                            sessionID: "LOCAL_CALIBRATION",
-                            containerID: geometryCondition,
-                            rawWavSHA256: proto.features.featureVectorChecksum,
-                            labVerificationNote: "User-enrolled steady-state reference sweep"
+                            sessionID: session,
+                            containerID: container,
+                            rawWavSHA256: rawDigest,
+                            temperatureC: proto.thermalProvenance?.measuredLiquidTempC,
+                            labVerificationNote: "Provisional unvalidated local bench prototype"
                         )
                     )
                 }
             }
 
+            let effectiveMinSamples = max(2, minSamplesPerClass)
             let totalSweeps = list.reduce(0) { $0 + max(1, $1.steadyStateSweepCount ?? 1) }
-            let isReady = totalSweeps >= minSamplesPerClass
+            let validEvidence = list.compactMap(\.acousticValidationReport).first { $0.isQualifiedAndLeakageFree }
+            let hasValidRawSHA = validEvidence != nil || list.contains { B2AcousticValidationEvidence.isValidSHA256Hex($0.rawWavSHA256) }
+            let distinctHashes = Set(refs.map { $0.rawWavSHA256.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+            let isReady = (totalSweeps >= effectiveMinSamples)
+                && (validEvidence != nil)
+                && hasValidRawSHA
+                && (distinctHashes.count >= 2)
             var model: LSLClassDistributionModel?
             if isReady {
                 let rows = list.map { p -> [Double] in
@@ -1156,6 +1214,19 @@ public enum LSLSignatureLibraryEvaluator {
                 )
             }
 
+            let multimodalEnvelope = list.first.map {
+                B2MultimodalEvidenceEnvelope(
+                    captureID: $0.captureID,
+                    rawWavSHA256: $0.rawWavSHA256,
+                    measurementSessionID: $0.measurementSessionID,
+                    physicalSampleID: $0.physicalSampleID,
+                    containerID: $0.containerID,
+                    recordingConditions: $0.recordingConditions,
+                    opticalProvenance: $0.opticalProvenance,
+                    barcodeProvenance: $0.barcodeProvenance,
+                    thermalProvenance: $0.thermalProvenance
+                )
+            }
             entries.append(
                 LSLLibraryEntry(
                     entryID: targetID,
@@ -1167,7 +1238,9 @@ public enum LSLSignatureLibraryEvaluator {
                     validationStatus: isReady ? .validatedDeployable : .provisionalBench,
                     verifiedSampleRefs: refs,
                     distributionModel: model,
-                    quantitativeEstimator: nil
+                    quantitativeEstimator: nil,
+                    validationEvidence: validEvidence,
+                    multimodalProvenance: multimodalEnvelope
                 )
             )
         }
@@ -1186,7 +1259,7 @@ public enum LSLSignatureLibraryEvaluator {
         items: [ConsumerScanItem],
         geometryCondition: String,
         prototypes: [CalibratedAcousticPrototype],
-        minSamplesPerClass: Int = 1
+        minSamplesPerClass: Int = 2
     ) -> (result: LSLAnalysisResult, isEmptyContainer: Bool, emptyDistance: Double?, usesEmptySubtraction: Bool)? {
         guard let agg = BatchSteadyStateFeatureAggregator.aggregate(items: items, targetID: "COHORT_QUERY") else {
             return nil

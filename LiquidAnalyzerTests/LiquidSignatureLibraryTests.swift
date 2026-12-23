@@ -193,7 +193,12 @@ final class LiquidSignatureLibraryTests: XCTestCase {
             features: waterFeatures,
             geometryCondition: geom,
             sourceBatchRunID: "R1_20X_20261205_074827",
-            steadyStateSweepCount: 18
+            steadyStateSweepCount: 18,
+            rawWavSHA256: String(repeating: "a", count: 64),
+            measurementSessionID: "SES_WATER_TRAIN_1",
+            physicalSampleID: "PHY_WATER_1",
+            containerID: "CUP_100ML",
+            acousticValidationReport: Self.makeB2ValidatedEvidence(hexDigitA: "a", hexDigitB: "b", sessionPrefix: "WTR")
         )
 
         let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
@@ -371,14 +376,24 @@ final class LiquidSignatureLibraryTests: XCTestCase {
             features: waterFeat,
             geometryCondition: geom,
             sourceBatchRunID: "R1_WATER",
-            steadyStateSweepCount: 18
+            steadyStateSweepCount: 18,
+            rawWavSHA256: String(repeating: "c", count: 64),
+            measurementSessionID: "SES_W_1",
+            physicalSampleID: "PHY_W_1",
+            containerID: "CUP_100ML",
+            acousticValidationReport: Self.makeB2ValidatedEvidence(hexDigitA: "c", hexDigitB: "d", sessionPrefix: "WAT")
         )
         let oilProto = CalibratedAcousticPrototype(
             targetID: "OIL_VEG",
             features: oilFeat,
             geometryCondition: geom,
             sourceBatchRunID: "R1_OIL",
-            steadyStateSweepCount: 18
+            steadyStateSweepCount: 18,
+            rawWavSHA256: String(repeating: "e", count: 64),
+            measurementSessionID: "SES_O_1",
+            physicalSampleID: "PHY_O_1",
+            containerID: "CUP_100ML",
+            acousticValidationReport: Self.makeB2ValidatedEvidence(hexDigitA: "e", hexDigitB: "f", sessionPrefix: "OIL")
         )
 
         let protos = [emptyProto, waterProto, oilProto]
@@ -455,18 +470,37 @@ final class LiquidSignatureLibraryTests: XCTestCase {
             XCTAssertEqual(LSLCatalogBundleLoader.entry(forID: "OIL_VEG_SOY")?.displayName, "Soybean / Vegetable Oil")
         }
 
-        // 6. Pairing a catalog ID (e.g. OIL_VEG_SOY) with 1+ sweep must activate in buildLocalVesselLibrary(minSamplesPerClass: 1)
-        let catalogPairedOil = CalibratedAcousticPrototype(
+        // 6. B2 Gate: Unvalidated single-sweep catalog prototype stays .provisionalBench; B2-validated multi-session entry activates cleanly
+        let catalogSingleUnvalidated = CalibratedAcousticPrototype(
             targetID: "OIL_VEG_SOY",
             features: oilFeat,
             geometryCondition: geom,
-            sourceBatchRunID: "R1_CATALOG_OIL",
+            sourceBatchRunID: "R1_CATALOG_OIL_SINGLE",
             steadyStateSweepCount: 1
+        )
+        let blockedLib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [catalogSingleUnvalidated],
+            minSamplesPerClass: 1
+        )
+        XCTAssertEqual(blockedLib.activeDeployableEntries.count, 0)
+
+        let catalogValidatedOil = CalibratedAcousticPrototype(
+            targetID: "OIL_VEG_SOY",
+            features: oilFeat,
+            geometryCondition: geom,
+            sourceBatchRunID: "R1_CATALOG_OIL_VAL",
+            steadyStateSweepCount: 12,
+            rawWavSHA256: String(repeating: "1", count: 64),
+            measurementSessionID: "SES_OIL_TRAIN",
+            physicalSampleID: "PHY_OIL_TRAIN",
+            containerID: "CUP_100ML",
+            acousticValidationReport: Self.makeB2ValidatedEvidence(hexDigitA: "1", hexDigitB: "2", sessionPrefix: "COIL")
         )
         let catalogLib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
             geometryCondition: geom,
-            prototypes: [catalogPairedOil],
-            minSamplesPerClass: 1
+            prototypes: [catalogValidatedOil],
+            minSamplesPerClass: 2
         )
         XCTAssertEqual(catalogLib.activeDeployableEntries.count, 1)
         XCTAssertEqual(catalogLib.activeDeployableEntries.first?.entryID, "OIL_VEG_SOY")
@@ -496,7 +530,10 @@ final class LiquidSignatureLibraryTests: XCTestCase {
 
         // 8. Search Engine decisive separation ratio: clear winner (d1=0.35) vs distant runner-up (d2=0.95) -> MATCH; tied duplicates -> AMBIGUOUS
         let cfgSE = makeConfig(id: "SE_BENCH_V1")
-        let refsSE = [LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES", containerID: "C1", rawWavSHA256: "h1")]
+        let refsSE = [
+            LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: "h1"),
+            LSLVerifiedSampleRef(sampleID: "S2", batchID: "B2", sessionID: "SES2", containerID: "C1", rawWavSHA256: "h2")
+        ]
         let vinModel = LSLClassDistributionModel(
             featureNames: ["subband_0_db", "subband_2_db"],
             meanVector: [1.7, 3.8],
@@ -977,5 +1014,25 @@ final class LiquidSignatureLibraryTests: XCTestCase {
         XCTAssertNotNil(sub0Comp)
         XCTAssertEqual(sub0Comp?.tolerance ?? 0.0, 2.0 * 1.4826 * 0.7, accuracy: 1e-6)
         XCTAssertTrue(sub0Comp?.inTolerance == true)
+    }
+
+    private static func makeB2ValidatedEvidence(
+        hexDigitA: Character,
+        hexDigitB: Character,
+        sessionPrefix: String
+    ) -> B2AcousticValidationEvidence {
+        B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [UUID()],
+            trainingRawWavSHA256s: [String(repeating: hexDigitA, count: 64)],
+            trainingSessionIDs: ["\(sessionPrefix)_TRAIN_SES"],
+            trainingPhysicalSampleIDs: ["\(sessionPrefix)_TRAIN_PHY"],
+            heldOutValidationCaptureIDs: [UUID()],
+            heldOutValidationRawWavSHA256s: [String(repeating: hexDigitB, count: 64)],
+            heldOutValidationSessionIDs: ["\(sessionPrefix)_VAL_SES"],
+            heldOutValidationPhysicalSampleIDs: ["\(sessionPrefix)_VAL_PHY"],
+            negativeControlPassed: true,
+            validatedAt: Date()
+        )
     }
 }

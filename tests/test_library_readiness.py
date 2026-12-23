@@ -348,6 +348,165 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
             assert entry is not None
             self.assertTrue(entry.is_premature_admission_blocked)
 
+    def test_b2_single_scan_duplicate_hash_and_leakage_fail_closed(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            B2AcousticValidationEvidence,
+            is_local_prototype_deployable,
+        )
+
+        sha_t = "a" * 64
+        sha_v = "b" * 64
+        valid_ev = B2AcousticValidationEvidence(
+            is_independently_validated=True,
+            training_capture_ids=("cap-t1",),
+            training_raw_wav_sha256s=(sha_t,),
+            training_session_ids=("SES_T1",),
+            training_physical_sample_ids=("PHY_T1",),
+            held_out_validation_capture_ids=("cap-v1",),
+            held_out_validation_raw_wav_sha256s=(sha_v,),
+            held_out_validation_session_ids=("SES_V1",),
+            held_out_validation_physical_sample_ids=("PHY_V1",),
+            negative_control_passed=True,
+        )
+        self.assertTrue(valid_ev.is_qualified_and_leakage_free)
+        self.assertTrue(
+            is_local_prototype_deployable(
+                sweep_count=2,
+                raw_wav_sha256s=(sha_t, sha_v),
+                validation_evidence=valid_ev,
+                requested_min_samples=1,
+            )
+        )
+        # Single sweep, duplicate SHA-256, short feature checksum masquerading as SHA-256, or leaked session fail closed
+        self.assertFalse(
+            is_local_prototype_deployable(
+                sweep_count=1,
+                raw_wav_sha256s=(sha_t, sha_v),
+                validation_evidence=valid_ev,
+                requested_min_samples=1,
+            )
+        )
+        self.assertFalse(
+            is_local_prototype_deployable(
+                sweep_count=18,
+                raw_wav_sha256s=(sha_t, sha_t),
+                validation_evidence=valid_ev,
+                requested_min_samples=2,
+            )
+        )
+        self.assertFalse(
+            is_local_prototype_deployable(
+                sweep_count=18,
+                raw_wav_sha256s=("89aac5dc", "2c7192f1"),
+                validation_evidence=valid_ev,
+                requested_min_samples=2,
+            )
+        )
+        leaked_ev = B2AcousticValidationEvidence(
+            is_independently_validated=True,
+            training_capture_ids=("cap-t1",),
+            training_raw_wav_sha256s=(sha_t,),
+            training_session_ids=("SES_SHARED",),
+            training_physical_sample_ids=("PHY_T1",),
+            held_out_validation_capture_ids=("cap-v1",),
+            held_out_validation_raw_wav_sha256s=(sha_v,),
+            held_out_validation_session_ids=("SES_SHARED",),
+            held_out_validation_physical_sample_ids=("PHY_V1",),
+            negative_control_passed=True,
+        )
+        self.assertTrue(leaked_ev.has_data_leakage)
+        self.assertFalse(leaked_ev.is_qualified_and_leakage_free)
+
+    def test_b2_three_gate_separation_and_missing_contradictory_invalid_distinction(self) -> None:
+        from liquid_analyzer.library_readiness import (
+            B2AcousticValidationEvidence,
+            B2MultimodalEvidenceEnvelope,
+            B2OpticalSensorProvenance,
+            B2ThermalProvenance,
+            ScannerProvenanceMetadata,
+            evaluate_b2_three_gate,
+        )
+
+        valid_ev = B2AcousticValidationEvidence(
+            is_independently_validated=True,
+            training_capture_ids=("cap-t1",),
+            training_raw_wav_sha256s=("a" * 64,),
+            training_session_ids=("SES_T1",),
+            training_physical_sample_ids=("PHY_T1",),
+            held_out_validation_capture_ids=("cap-v1",),
+            held_out_validation_raw_wav_sha256s=("b" * 64,),
+            held_out_validation_session_ids=("SES_V1",),
+            held_out_validation_physical_sample_ids=("PHY_V1",),
+            negative_control_passed=True,
+        )
+        barcode = ScannerProvenanceMetadata(
+            scanner_symbology="QR",
+            raw_payload_digest_sha256="d" * 64,
+            source_identifier="GTIN:001",
+            source_issuer_or_catalog="GS1",
+            resolved_product_label="Distilled Water",
+            expected_container_spec="CUP_100ML",
+            resolver_status="RESOLVED_VERIFIED",
+            capture_link_id="cap-live",
+        )
+        missing_res = evaluate_b2_three_gate(
+            candidate_target_id="H2O_DIST",
+            acoustic_validation=valid_ev,
+            multimodal_envelope=B2MultimodalEvidenceEnvelope(
+                capture_id="cap-live",
+                raw_wav_sha256="c" * 64,
+                measurement_session_id="LIVE_1",
+                physical_sample_id="PHY_LIVE_1",
+                container_id="CUP_100ML",
+                optical_provenance=None,
+                barcode_provenance=barcode,
+                thermal_provenance=None,
+            ),
+        )
+        self.assertTrue(missing_res.gate1_acoustic_reference_validated)
+        self.assertFalse(missing_res.gate2_multimodal_evidence_validated)
+        self.assertFalse(missing_res.gate3_final_identification_authorized)
+        self.assertFalse(missing_res.barcode_container_content_verified)
+        self.assertEqual(missing_res.final_disposition, "UNKNOWN")
+        self.assertIn("EVIDENCE_MISSING_OPTICAL_SENSOR", missing_res.missing_reasons)
+        self.assertIn("EVIDENCE_MISSING_THERMAL_MEASUREMENT", missing_res.missing_reasons)
+        self.assertEqual(missing_res.contradictory_reasons, ())
+        self.assertEqual(missing_res.invalid_reasons, ())
+        self.assertIsNone(missing_res.admission_authority_id)
+
+        conflict_res = evaluate_b2_three_gate(
+            candidate_target_id="OIL_VEG_SOY",
+            acoustic_validation=valid_ev,
+            multimodal_envelope=B2MultimodalEvidenceEnvelope(
+                capture_id="cap-live",
+                raw_wav_sha256="c" * 64,
+                measurement_session_id="LIVE_2",
+                physical_sample_id="PHY_LIVE_2",
+                container_id="CUP_100ML",
+                optical_provenance=B2OpticalSensorProvenance(
+                    optical_center_brightness=0.72,
+                    optical_interior_contrast=0.14,
+                    optical_rim_contrast=0.45,
+                    optics_locked=True,
+                ),
+                barcode_provenance=barcode,
+                thermal_provenance=B2ThermalProvenance(
+                    measured_liquid_temp_c=21.0,
+                    measured_ambient_temp_c=21.5,
+                    temperature_state="VALID",
+                    thermal_evidence_conflicting=False,
+                    temperature_anchor_stable=False,
+                ),
+            ),
+            barcode_matches_acoustic_candidate=False,
+            optical_agrees_with_acoustic_candidate=True,
+        )
+        self.assertEqual(conflict_res.final_disposition, "UNKNOWN")
+        self.assertIn("EVIDENCE_CONTRADICTION_BARCODE_VS_ACOUSTIC", conflict_res.contradictory_reasons)
+        self.assertIn("EVIDENCE_INVALID_THERMAL_CALIBRATION", conflict_res.invalid_reasons)
+        self.assertEqual(conflict_res.missing_reasons, ())
+        self.assertIsNone(conflict_res.admission_authority_id)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -855,3 +855,338 @@ class CanonicalReferenceRegistry:
             reason=f"B1_UNRESOLVED_REFERENCE_ID:{normalized}",
         )
 
+
+# ---------------------------------------------------------------------------
+# Scoped B2: Provenance, Multimodal Separation & Held-Out Validation Gates
+# ---------------------------------------------------------------------------
+
+
+class B2EvidenceFailureCategory(_b1_Enum):
+    MISSING = "MISSING"
+    CONTRADICTORY = "CONTRADICTORY"
+    INVALID = "INVALID"
+
+
+@_b1_dataclass(frozen=True)
+class B2DiagnosticFinding:
+    category: B2EvidenceFailureCategory
+    code: str
+    detail: str
+
+
+@_b1_dataclass(frozen=True)
+class B2OpticalSensorProvenance:
+    optical_center_brightness: _B1Optional[float] = None
+    optical_interior_contrast: _B1Optional[float] = None
+    optical_rim_contrast: _B1Optional[float] = None
+    optics_locked: bool = False
+    optical_modality_note: str = (
+        "Physical optical light-interaction observation only (distinct from barcode/label provenance)."
+    )
+
+    @property
+    def has_finite_optical_measurement(self) -> bool:
+        return any(
+            v is not None and math.isfinite(v)
+            for v in (
+                self.optical_center_brightness,
+                self.optical_interior_contrast,
+                self.optical_rim_contrast,
+            )
+        )
+
+
+@_b1_dataclass(frozen=True)
+class B2ThermalProvenance:
+    measured_liquid_temp_c: _B1Optional[float] = None
+    measured_ambient_temp_c: _B1Optional[float] = None
+    temperature_state: _B1Optional[str] = None
+    thermal_evidence_conflicting: bool = False
+    temperature_anchor_stable: bool = True
+
+
+def _is_valid_sha256_hex(digest: _B1Optional[str]) -> bool:
+    if not digest:
+        return False
+    cleaned = digest.strip().lower()
+    if len(cleaned) != 64:
+        return False
+    return all(c in "0123456789abcdef" for c in cleaned)
+
+
+@_b1_dataclass(frozen=True)
+class B2AcousticValidationEvidence:
+    is_independently_validated: bool
+    training_capture_ids: _B1Tuple[str, ...]
+    training_raw_wav_sha256s: _B1Tuple[str, ...]
+    training_session_ids: _B1Tuple[str, ...]
+    training_physical_sample_ids: _B1Tuple[str, ...]
+    held_out_validation_capture_ids: _B1Tuple[str, ...]
+    held_out_validation_raw_wav_sha256s: _B1Tuple[str, ...]
+    held_out_validation_session_ids: _B1Tuple[str, ...]
+    held_out_validation_physical_sample_ids: _B1Tuple[str, ...]
+    negative_control_passed: bool
+
+    @property
+    def has_data_leakage(self) -> bool:
+        if set(self.training_capture_ids) & set(self.held_out_validation_capture_ids):
+            return True
+        train_shas = {s.strip().lower() for s in self.training_raw_wav_sha256s if s.strip()}
+        val_shas = {s.strip().lower() for s in self.held_out_validation_raw_wav_sha256s if s.strip()}
+        if train_shas & val_shas:
+            return True
+        train_sessions = {s.strip().lower() for s in self.training_session_ids if s.strip()}
+        val_sessions = {s.strip().lower() for s in self.held_out_validation_session_ids if s.strip()}
+        if train_sessions & val_sessions:
+            return True
+        train_samples = {s.strip().lower() for s in self.training_physical_sample_ids if s.strip()}
+        val_samples = {s.strip().lower() for s in self.held_out_validation_physical_sample_ids if s.strip()}
+        return bool(train_samples & val_samples)
+
+    @property
+    def has_valid_raw_wav_sha256s(self) -> bool:
+        return (
+            bool(self.training_raw_wav_sha256s)
+            and bool(self.held_out_validation_raw_wav_sha256s)
+            and all(_is_valid_sha256_hex(s) for s in self.training_raw_wav_sha256s)
+            and all(_is_valid_sha256_hex(s) for s in self.held_out_validation_raw_wav_sha256s)
+        )
+
+    @property
+    def is_qualified_and_leakage_free(self) -> bool:
+        return (
+            self.is_independently_validated
+            and bool(self.training_capture_ids)
+            and bool(self.held_out_validation_capture_ids)
+            and bool(self.training_session_ids)
+            and bool(self.held_out_validation_session_ids)
+            and self.negative_control_passed
+            and not self.has_data_leakage
+            and self.has_valid_raw_wav_sha256s
+        )
+
+    def validation_findings(self) -> _B1Tuple[B2DiagnosticFinding, ...]:
+        findings: list[B2DiagnosticFinding] = []
+        if not self.has_valid_raw_wav_sha256s:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.MISSING,
+                    code="EVIDENCE_MISSING_RAW_WAV_SHA256",
+                    detail="Requires valid 64-hex raw WAV SHA-256 digests on training and held-out sets.",
+                )
+            )
+        if not self.held_out_validation_capture_ids or not self.held_out_validation_session_ids:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.MISSING,
+                    code="EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
+                    detail="Independent held-out validation session and capture IDs are required.",
+                )
+            )
+        if self.has_data_leakage:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.INVALID,
+                    code="EVIDENCE_INVALID_VALIDATION_LEAKAGE",
+                    detail="Training and held-out validation share capture, raw WAV hash, session, or physical sample.",
+                )
+            )
+        if not self.is_independently_validated or not self.negative_control_passed:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.INVALID,
+                    code="EVIDENCE_INVALID_UNVALIDATED_REFERENCE",
+                    detail="Reference failed or has not completed independent positive/negative control validation.",
+                )
+            )
+        return tuple(findings)
+
+
+@_b1_dataclass(frozen=True)
+class B2MultimodalEvidenceEnvelope:
+    capture_id: _B1Optional[str] = None
+    raw_wav_sha256: _B1Optional[str] = None
+    measurement_session_id: _B1Optional[str] = None
+    physical_sample_id: _B1Optional[str] = None
+    container_id: _B1Optional[str] = None
+    recording_conditions: _B1Optional[str] = None
+    optical_provenance: _B1Optional[B2OpticalSensorProvenance] = None
+    barcode_provenance: _B1Optional[ScannerProvenanceMetadata] = None
+    thermal_provenance: _B1Optional[B2ThermalProvenance] = None
+
+
+@_b1_dataclass(frozen=True)
+class B2ThreeGateAssessment:
+    gate1_acoustic_reference_validated: bool
+    gate2_multimodal_evidence_validated: bool
+    gate3_final_identification_authorized: bool
+    acoustic_reference_eligible_for_comparison: bool
+    barcode_claim_label: _B1Optional[str]
+    barcode_container_content_verified: bool
+    optical_sensor_present: bool
+    thermal_present: bool
+    findings: _B1Tuple[B2DiagnosticFinding, ...]
+    missing_reasons: _B1Tuple[str, ...]
+    contradictory_reasons: _B1Tuple[str, ...]
+    invalid_reasons: _B1Tuple[str, ...]
+    final_disposition: str
+    admission_authority_id: _B1Optional[str] = None
+
+
+def is_local_prototype_deployable(
+    *,
+    sweep_count: int,
+    raw_wav_sha256s: _B1Tuple[str, ...],
+    validation_evidence: _B1Optional[B2AcousticValidationEvidence],
+    requested_min_samples: int = 2,
+) -> bool:
+    """Rejects single-scan promotion, missing/checksum-substituted raw WAV SHA-256, and unvalidated prototypes."""
+    effective_min = max(2, requested_min_samples)
+    distinct_valid_hashes = {
+        s.strip().lower() for s in raw_wav_sha256s if _is_valid_sha256_hex(s)
+    }
+    return (
+        sweep_count >= effective_min
+        and len(distinct_valid_hashes) >= 2
+        and validation_evidence is not None
+        and validation_evidence.is_qualified_and_leakage_free
+    )
+
+
+def evaluate_b2_three_gate(
+    *,
+    candidate_target_id: _B1Optional[str],
+    acoustic_validation: _B1Optional[B2AcousticValidationEvidence],
+    multimodal_envelope: B2MultimodalEvidenceEnvelope,
+    require_optical_evidence: bool = True,
+    require_thermal_evidence: bool = True,
+    acoustic_comparison_matched: bool = True,
+    barcode_matches_acoustic_candidate: _B1Optional[bool] = None,
+    optical_agrees_with_acoustic_candidate: _B1Optional[bool] = None,
+) -> B2ThreeGateAssessment:
+    findings: list[B2DiagnosticFinding] = []
+
+    if acoustic_validation is not None:
+        findings.extend(acoustic_validation.validation_findings())
+        gate1_ok = acoustic_validation.is_qualified_and_leakage_free
+    else:
+        findings.append(
+            B2DiagnosticFinding(
+                category=B2EvidenceFailureCategory.MISSING,
+                code="EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
+                detail="Candidate acoustic reference lacks independent held-out validation record.",
+            )
+        )
+        gate1_ok = False
+
+    if not _is_valid_sha256_hex(multimodal_envelope.raw_wav_sha256):
+        findings.append(
+            B2DiagnosticFinding(
+                category=B2EvidenceFailureCategory.MISSING,
+                code="EVIDENCE_MISSING_RAW_WAV_SHA256",
+                detail="Live measurement lacks a 64-hex raw WAV SHA-256 provenance digest.",
+            )
+        )
+
+    optical_present = (
+        multimodal_envelope.optical_provenance is not None
+        and multimodal_envelope.optical_provenance.has_finite_optical_measurement
+    )
+    if require_optical_evidence and not optical_present:
+        findings.append(
+            B2DiagnosticFinding(
+                category=B2EvidenceFailureCategory.MISSING,
+                code="EVIDENCE_MISSING_OPTICAL_SENSOR",
+                detail="Physical optical measurement is unavailable; barcode cannot substitute for optical sensing.",
+            )
+        )
+    if optical_agrees_with_acoustic_candidate is False:
+        findings.append(
+            B2DiagnosticFinding(
+                category=B2EvidenceFailureCategory.CONTRADICTORY,
+                code="EVIDENCE_CONTRADICTION_OPTICAL_VS_ACOUSTIC",
+                detail="Physical optical observation disagrees with the acoustic candidate.",
+            )
+        )
+
+    barcode = multimodal_envelope.barcode_provenance
+    if barcode is not None:
+        if barcode_matches_acoustic_candidate is False:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.CONTRADICTORY,
+                    code="EVIDENCE_CONTRADICTION_BARCODE_VS_ACOUSTIC",
+                    detail="Scanned package label disagrees with acoustic measurement evidence.",
+                )
+            )
+        if barcode.resolver_status in {"MALFORMED_PAYLOAD", "OFFLINE_UNRESOLVED", "RESOLVED_CATALOG_MISS"}:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.MISSING,
+                    code="EVIDENCE_MISSING_BARCODE_RESOLUTION",
+                    detail=f"Barcode/scanner source unresolved ({barcode.resolver_status}).",
+                )
+            )
+
+    thermal = multimodal_envelope.thermal_provenance
+    thermal_present = (
+        thermal is not None
+        and thermal.measured_liquid_temp_c is not None
+        and math.isfinite(thermal.measured_liquid_temp_c)
+    )
+    if require_thermal_evidence and not thermal_present:
+        findings.append(
+            B2DiagnosticFinding(
+                category=B2EvidenceFailureCategory.MISSING,
+                code="EVIDENCE_MISSING_THERMAL_MEASUREMENT",
+                detail="Required liquid temperature measurement is missing.",
+            )
+        )
+    if thermal is not None:
+        if thermal.thermal_evidence_conflicting:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.CONTRADICTORY,
+                    code="EVIDENCE_CONTRADICTION_THERMAL",
+                    detail="Thermal sensor readings are mutually contradictory.",
+                )
+            )
+        if not thermal.temperature_anchor_stable or thermal.temperature_state in {"OUT_OF_RANGE", "UNRESOLVED"}:
+            findings.append(
+                B2DiagnosticFinding(
+                    category=B2EvidenceFailureCategory.INVALID,
+                    code="EVIDENCE_INVALID_THERMAL_CALIBRATION",
+                    detail="Thermal calibration anchor is unstable, out of range, or unresolved.",
+                )
+            )
+
+    gate1_codes = {
+        "EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
+        "EVIDENCE_INVALID_VALIDATION_LEAKAGE",
+        "EVIDENCE_INVALID_UNVALIDATED_REFERENCE",
+    }
+    gate2_ok = not any(f.code not in gate1_codes for f in findings)
+    gate3_ok = gate1_ok and gate2_ok and acoustic_comparison_matched and (candidate_target_id is not None)
+
+    missing_reasons = tuple(dict.fromkeys(f.code for f in findings if f.category == B2EvidenceFailureCategory.MISSING))
+    contradictory_reasons = tuple(dict.fromkeys(f.code for f in findings if f.category == B2EvidenceFailureCategory.CONTRADICTORY))
+    invalid_reasons = tuple(dict.fromkeys(f.code for f in findings if f.category == B2EvidenceFailureCategory.INVALID))
+
+    return B2ThreeGateAssessment(
+        gate1_acoustic_reference_validated=gate1_ok,
+        gate2_multimodal_evidence_validated=gate2_ok,
+        gate3_final_identification_authorized=gate3_ok,
+        acoustic_reference_eligible_for_comparison=gate1_ok,
+        barcode_claim_label=barcode.resolved_product_label if barcode is not None else None,
+        barcode_container_content_verified=(barcode.is_container_content_verified if barcode is not None else False),
+        optical_sensor_present=optical_present,
+        thermal_present=thermal_present,
+        findings=tuple(findings),
+        missing_reasons=missing_reasons,
+        contradictory_reasons=contradictory_reasons,
+        invalid_reasons=invalid_reasons,
+        final_disposition="IDENTIFIED_BOUNDED" if gate3_ok else "UNKNOWN",
+        admission_authority_id=None,
+    )
+
+

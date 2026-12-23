@@ -23,6 +23,34 @@ public enum ReferenceIneligibilityReason: String, Codable, Equatable, CaseIterab
     case unvalidatedStoreBEntry = "UNVALIDATED_STORE_B_ENTRY"
     case referenceRevoked = "REFERENCE_REVOKED"
     case libraryDigestMissing = "LIBRARY_DIGEST_MISSING"
+    case missingIndependentValidation = "EVIDENCE_MISSING_INDEPENDENT_VALIDATION"
+    case missingRawWavSHA256 = "EVIDENCE_MISSING_RAW_WAV_SHA256"
+    case validationLeakageDetected = "EVIDENCE_INVALID_VALIDATION_LEAKAGE"
+    case barcodeAcousticContradiction = "EVIDENCE_CONTRADICTION_BARCODE_VS_ACOUSTIC"
+
+    public var failureCategory: B2EvidenceFailureCategory {
+        switch self {
+        case .thermalMissingOrOutOfRange,
+             .libraryDigestMissing,
+             .missingIndependentValidation,
+             .missingRawWavSHA256:
+            return .missing
+        case .thermalConflicting,
+             .barcodeAcousticContradiction,
+             .channelMismatch,
+             .geometryMismatch,
+             .containerMismatch,
+             .couplingModeMismatch:
+            return .contradictory
+        case .unvalidatedChannelBlocked,
+             .couplingQualityNotQualified,
+             .thermalAnchorUnstable,
+             .unvalidatedStoreBEntry,
+             .referenceRevoked,
+             .validationLeakageDetected:
+            return .invalid
+        }
+    }
 }
 
 public struct ReferenceProfileProvenance: Codable, Equatable, Sendable {
@@ -792,6 +820,190 @@ public enum LabelProvenanceCoordinator {
             labelStatus: resolvedStatus,
             admissionAuthorityID: nil,
             quarantineOrRejectionReasons: mergedReasons
+        )
+    }
+}
+
+// MARK: - Scoped B2: Three-Gate Validation & Multimodal Authorization (`MISSING` vs `CONTRADICTORY` vs `INVALID`)
+
+public struct B2ThreeGateAssessment: Codable, Equatable, Sendable {
+    public let gate1AcousticReferenceValidated: Bool
+    public let gate2MultimodalEvidenceValidated: Bool
+    public let gate3FinalIdentificationAuthorized: Bool
+    public let acousticReferenceEligibleForComparison: Bool
+    public let barcodeClaimLabel: String?
+    public let barcodeContainerContentVerified: Bool
+    public let opticalSensorPresent: Bool
+    public let thermalPresent: Bool
+    public let findings: [B2DiagnosticFinding]
+    public let missingReasons: [String]
+    public let contradictoryReasons: [String]
+    public let invalidReasons: [String]
+    public let finalDisposition: String
+    public let admissionAuthorityID: String?
+
+    public init(
+        gate1AcousticReferenceValidated: Bool,
+        gate2MultimodalEvidenceValidated: Bool,
+        gate3FinalIdentificationAuthorized: Bool,
+        acousticReferenceEligibleForComparison: Bool,
+        barcodeClaimLabel: String?,
+        barcodeContainerContentVerified: Bool,
+        opticalSensorPresent: Bool,
+        thermalPresent: Bool,
+        findings: [B2DiagnosticFinding],
+        missingReasons: [String],
+        contradictoryReasons: [String],
+        invalidReasons: [String],
+        finalDisposition: String,
+        admissionAuthorityID: String? = nil
+    ) {
+        self.gate1AcousticReferenceValidated = gate1AcousticReferenceValidated
+        self.gate2MultimodalEvidenceValidated = gate2MultimodalEvidenceValidated
+        self.gate3FinalIdentificationAuthorized = gate3FinalIdentificationAuthorized
+        self.acousticReferenceEligibleForComparison = acousticReferenceEligibleForComparison
+        self.barcodeClaimLabel = barcodeClaimLabel
+        self.barcodeContainerContentVerified = barcodeContainerContentVerified
+        self.opticalSensorPresent = opticalSensorPresent
+        self.thermalPresent = thermalPresent
+        self.findings = findings
+        self.missingReasons = missingReasons
+        self.contradictoryReasons = contradictoryReasons
+        self.invalidReasons = invalidReasons
+        self.finalDisposition = finalDisposition
+        self.admissionAuthorityID = admissionAuthorityID
+    }
+}
+
+public enum B2ThreeGateEvaluator {
+
+    /// Separates Gate 1 (Acoustic Reference Validation), Gate 2 (Multimodal Evidence Validation:
+    /// Acoustic + Optical Sensor + Barcode Provenance + Thermal), and Gate 3 (Final Identification
+    /// Authorization), preserving explicit `MISSING` / `CONTRADICTORY` / `INVALID` diagnostics even on `UNKNOWN`.
+    public static func evaluate(
+        candidateTargetID: String?,
+        acousticValidation: B2AcousticValidationEvidence?,
+        multimodalEnvelope: B2MultimodalEvidenceEnvelope,
+        requireOpticalEvidence: Bool = true,
+        requireThermalEvidence: Bool = true,
+        acousticComparisonMatched: Bool = true,
+        barcodeMatchesAcousticCandidate: Bool? = nil,
+        opticalAgreesWithAcousticCandidate: Bool? = nil
+    ) -> B2ThreeGateAssessment {
+        var findings: [B2DiagnosticFinding] = []
+
+        // Gate 1: Acoustic Reference Validation (Ears reproducibility & leakage-free held-out controls)
+        let gate1OK: Bool
+        if let validation = acousticValidation {
+            let valFindings = validation.validationFindings()
+            findings.append(contentsOf: valFindings)
+            gate1OK = validation.isQualifiedAndLeakageFree
+        } else {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
+                detail: "Candidate acoustic reference lacks independent held-out validation record."
+            ))
+            gate1OK = false
+        }
+
+        if !B2AcousticValidationEvidence.isValidSHA256Hex(multimodalEnvelope.rawWavSHA256) {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_RAW_WAV_SHA256",
+                detail: "Live measurement lacks a 64-hex raw WAV SHA-256 provenance digest."
+            ))
+        }
+
+        // Gate 2: Multimodal Evidence Validation (keep Optical sensor distinct from Barcode product label)
+        let opticalPresent = multimodalEnvelope.opticalProvenance?.hasFiniteOpticalMeasurement ?? false
+        if requireOpticalEvidence && !opticalPresent {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_OPTICAL_SENSOR",
+                detail: "Physical optical measurement is unavailable; barcode provenance cannot substitute for optical sensing."
+            ))
+        }
+        if let opticalAgrees = opticalAgreesWithAcousticCandidate, !opticalAgrees {
+            findings.append(B2DiagnosticFinding(
+                category: .contradictory,
+                code: "EVIDENCE_CONTRADICTION_OPTICAL_VS_ACOUSTIC",
+                detail: "Physical optical observation disagrees with the acoustic candidate."
+            ))
+        }
+
+        if let barcode = multimodalEnvelope.barcodeProvenance {
+            // Barcode provides package provenance only (`isContainerContentVerified` is always false)
+            if let matchesBarcode = barcodeMatchesAcousticCandidate, !matchesBarcode {
+                findings.append(B2DiagnosticFinding(
+                    category: .contradictory,
+                    code: "EVIDENCE_CONTRADICTION_BARCODE_VS_ACOUSTIC",
+                    detail: "Scanned package label disagrees with acoustic measurement evidence."
+                ))
+            }
+            if barcode.resolverStatus == .malformedPayload || barcode.resolverStatus == .offlineUnresolved || barcode.resolverStatus == .resolvedCatalogMiss {
+                findings.append(B2DiagnosticFinding(
+                    category: .missing,
+                    code: "EVIDENCE_MISSING_BARCODE_RESOLUTION",
+                    detail: "Barcode/scanner source could not be resolved (\(barcode.resolverStatus.rawValue))."
+                ))
+            }
+        }
+
+        let thermal = multimodalEnvelope.thermalProvenance
+        let thermalPresent = (thermal?.measuredLiquidTempC?.isFinite ?? false)
+        if requireThermalEvidence && !thermalPresent {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_THERMAL_MEASUREMENT",
+                detail: "Required liquid temperature measurement is missing."
+            ))
+        }
+        if let t = thermal {
+            if t.thermalEvidenceConflicting {
+                findings.append(B2DiagnosticFinding(
+                    category: .contradictory,
+                    code: "EVIDENCE_CONTRADICTION_THERMAL",
+                    detail: "Thermal sensor readings are mutually contradictory."
+                ))
+            }
+            if !t.temperatureAnchorStable || t.temperatureState == .outOfRange || t.temperatureState == .unresolved {
+                findings.append(B2DiagnosticFinding(
+                    category: .invalid,
+                    code: "EVIDENCE_INVALID_THERMAL_CALIBRATION",
+                    detail: "Thermal calibration anchor is unstable, out of range, or unresolved."
+                ))
+            }
+        }
+
+        let gate2OK = findings.filter {
+            $0.code != "EVIDENCE_MISSING_INDEPENDENT_VALIDATION" &&
+            $0.code != "EVIDENCE_INVALID_VALIDATION_LEAKAGE" &&
+            $0.code != "EVIDENCE_INVALID_UNVALIDATED_REFERENCE"
+        }.isEmpty
+
+        // Gate 3: Final Identification Authorization (`Brain` decision, `admissionAuthorityID` stays nil)
+        let gate3OK = gate1OK && gate2OK && acousticComparisonMatched && (candidateTargetID != nil)
+        let missingReasons = Array(NSOrderedSet(array: findings.filter { $0.category == .missing }.map(\.code))) as? [String] ?? []
+        let contradictoryReasons = Array(NSOrderedSet(array: findings.filter { $0.category == .contradictory }.map(\.code))) as? [String] ?? []
+        let invalidReasons = Array(NSOrderedSet(array: findings.filter { $0.category == .invalid }.map(\.code))) as? [String] ?? []
+        let disposition = gate3OK ? "IDENTIFIED_BOUNDED" : "UNKNOWN"
+
+        return B2ThreeGateAssessment(
+            gate1AcousticReferenceValidated: gate1OK,
+            gate2MultimodalEvidenceValidated: gate2OK,
+            gate3FinalIdentificationAuthorized: gate3OK,
+            acousticReferenceEligibleForComparison: gate1OK,
+            barcodeClaimLabel: multimodalEnvelope.barcodeProvenance?.resolvedProductLabel,
+            barcodeContainerContentVerified: multimodalEnvelope.barcodeProvenance?.isContainerContentVerified ?? false,
+            opticalSensorPresent: opticalPresent,
+            thermalPresent: thermalPresent,
+            findings: findings,
+            missingReasons: missingReasons,
+            contradictoryReasons: contradictoryReasons,
+            invalidReasons: invalidReasons,
+            finalDisposition: disposition,
+            admissionAuthorityID: nil
         )
     }
 }

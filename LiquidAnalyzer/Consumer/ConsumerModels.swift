@@ -730,6 +730,231 @@ public enum CanonicalReferenceRegistry {
     }
 }
 
+// MARK: - Scoped B2: Provenance, Multimodal Separation & Held-Out Validation Models
+
+public enum B2EvidenceFailureCategory: String, Codable, Equatable, CaseIterable, Sendable {
+    case missing = "MISSING"
+    case contradictory = "CONTRADICTORY"
+    case invalid = "INVALID"
+}
+
+public struct B2DiagnosticFinding: Codable, Equatable, Sendable {
+    public let category: B2EvidenceFailureCategory
+    public let code: String
+    public let detail: String
+
+    public init(category: B2EvidenceFailureCategory, code: String, detail: String) {
+        self.category = category
+        self.code = code
+        self.detail = detail
+    }
+}
+
+public struct B2OpticalSensorProvenance: Codable, Equatable, Sendable {
+    public let opticalCenterBrightness: Double?
+    public let opticalInteriorContrast: Double?
+    public let opticalRimContrast: Double?
+    public let opticsLocked: Bool
+    public let opticalModalityNote: String
+
+    public init(
+        opticalCenterBrightness: Double? = nil,
+        opticalInteriorContrast: Double? = nil,
+        opticalRimContrast: Double? = nil,
+        opticsLocked: Bool = false,
+        opticalModalityNote: String = "Physical optical light-interaction observation only (distinct from barcode/label provenance)."
+    ) {
+        self.opticalCenterBrightness = opticalCenterBrightness
+        self.opticalInteriorContrast = opticalInteriorContrast
+        self.opticalRimContrast = opticalRimContrast
+        self.opticsLocked = opticsLocked
+        self.opticalModalityNote = opticalModalityNote
+    }
+
+    public var hasFiniteOpticalMeasurement: Bool {
+        [opticalCenterBrightness, opticalInteriorContrast, opticalRimContrast]
+            .compactMap { $0 }
+            .contains { $0.isFinite }
+    }
+}
+
+public struct B2ThermalProvenance: Codable, Equatable, Sendable {
+    public let measuredLiquidTempC: Double?
+    public let measuredAmbientTempC: Double?
+    public let temperatureState: TemperatureInsigniaState?
+    public let thermalEvidenceConflicting: Bool
+    public let temperatureAnchorStable: Bool
+
+    public init(
+        measuredLiquidTempC: Double? = nil,
+        measuredAmbientTempC: Double? = nil,
+        temperatureState: TemperatureInsigniaState? = nil,
+        thermalEvidenceConflicting: Bool = false,
+        temperatureAnchorStable: Bool = true
+    ) {
+        self.measuredLiquidTempC = measuredLiquidTempC
+        self.measuredAmbientTempC = measuredAmbientTempC
+        self.temperatureState = temperatureState
+        self.thermalEvidenceConflicting = thermalEvidenceConflicting
+        self.temperatureAnchorStable = temperatureAnchorStable
+    }
+}
+
+public struct B2AcousticValidationEvidence: Codable, Equatable, Sendable {
+    public let isIndependentlyValidated: Bool
+    public let trainingCaptureIDs: [UUID]
+    public let trainingRawWavSHA256s: [String]
+    public let trainingSessionIDs: [String]
+    public let trainingPhysicalSampleIDs: [String]
+    public let heldOutValidationCaptureIDs: [UUID]
+    public let heldOutValidationRawWavSHA256s: [String]
+    public let heldOutValidationSessionIDs: [String]
+    public let heldOutValidationPhysicalSampleIDs: [String]
+    public let negativeControlPassed: Bool
+    public let validatedAt: Date?
+
+    public init(
+        isIndependentlyValidated: Bool,
+        trainingCaptureIDs: [UUID],
+        trainingRawWavSHA256s: [String],
+        trainingSessionIDs: [String],
+        trainingPhysicalSampleIDs: [String],
+        heldOutValidationCaptureIDs: [UUID],
+        heldOutValidationRawWavSHA256s: [String],
+        heldOutValidationSessionIDs: [String],
+        heldOutValidationPhysicalSampleIDs: [String],
+        negativeControlPassed: Bool,
+        validatedAt: Date? = nil
+    ) {
+        self.isIndependentlyValidated = isIndependentlyValidated
+        self.trainingCaptureIDs = trainingCaptureIDs
+        self.trainingRawWavSHA256s = trainingRawWavSHA256s
+        self.trainingSessionIDs = trainingSessionIDs
+        self.trainingPhysicalSampleIDs = trainingPhysicalSampleIDs
+        self.heldOutValidationCaptureIDs = heldOutValidationCaptureIDs
+        self.heldOutValidationRawWavSHA256s = heldOutValidationRawWavSHA256s
+        self.heldOutValidationSessionIDs = heldOutValidationSessionIDs
+        self.heldOutValidationPhysicalSampleIDs = heldOutValidationPhysicalSampleIDs
+        self.negativeControlPassed = negativeControlPassed
+        self.validatedAt = validatedAt
+    }
+
+    public static func isValidSHA256Hex(_ digest: String?) -> Bool {
+        guard let raw = digest?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              raw.count == 64 else {
+            return false
+        }
+        return raw.unicodeScalars.allSatisfy {
+            ($0.value >= 48 && $0.value <= 57) || ($0.value >= 97 && $0.value <= 102)
+        }
+    }
+
+    public var hasDataLeakage: Bool {
+        let trainCaps = Set(trainingCaptureIDs)
+        if !trainCaps.isDisjoint(with: Set(heldOutValidationCaptureIDs)) {
+            return true
+        }
+        let trainSHAs = Set(trainingRawWavSHA256s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let valSHAs = Set(heldOutValidationRawWavSHA256s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        if !trainSHAs.isDisjoint(with: valSHAs) {
+            return true
+        }
+        let trainSessions = Set(trainingSessionIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let valSessions = Set(heldOutValidationSessionIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        if !trainSessions.isDisjoint(with: valSessions) {
+            return true
+        }
+        let trainSamples = Set(trainingPhysicalSampleIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let valSamples = Set(heldOutValidationPhysicalSampleIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        return !trainSamples.isDisjoint(with: valSamples)
+    }
+
+    public var hasValidRawWavSHA256s: Bool {
+        !trainingRawWavSHA256s.isEmpty
+            && !heldOutValidationRawWavSHA256s.isEmpty
+            && trainingRawWavSHA256s.allSatisfy { Self.isValidSHA256Hex($0) }
+            && heldOutValidationRawWavSHA256s.allSatisfy { Self.isValidSHA256Hex($0) }
+    }
+
+    public var isQualifiedAndLeakageFree: Bool {
+        isIndependentlyValidated
+            && !trainingCaptureIDs.isEmpty
+            && !heldOutValidationCaptureIDs.isEmpty
+            && !trainingSessionIDs.isEmpty
+            && !heldOutValidationSessionIDs.isEmpty
+            && negativeControlPassed
+            && !hasDataLeakage
+            && hasValidRawWavSHA256s
+    }
+
+    public func validationFindings() -> [B2DiagnosticFinding] {
+        var findings: [B2DiagnosticFinding] = []
+        if !hasValidRawWavSHA256s {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_RAW_WAV_SHA256",
+                detail: "Requires valid 64-hex raw WAV SHA-256 digests on both training and held-out sets."
+            ))
+        }
+        if heldOutValidationCaptureIDs.isEmpty || heldOutValidationSessionIDs.isEmpty {
+            findings.append(B2DiagnosticFinding(
+                category: .missing,
+                code: "EVIDENCE_MISSING_INDEPENDENT_VALIDATION",
+                detail: "Independent held-out validation session and capture IDs are required."
+            ))
+        }
+        if hasDataLeakage {
+            findings.append(B2DiagnosticFinding(
+                category: .invalid,
+                code: "EVIDENCE_INVALID_VALIDATION_LEAKAGE",
+                detail: "Training and held-out validation share a captureID, rawWavSHA256, sessionID, or physicalSampleID."
+            ))
+        }
+        if !isIndependentlyValidated || !negativeControlPassed {
+            findings.append(B2DiagnosticFinding(
+                category: .invalid,
+                code: "EVIDENCE_INVALID_UNVALIDATED_REFERENCE",
+                detail: "Reference failed or has not completed independent positive/negative control validation."
+            ))
+        }
+        return findings
+    }
+}
+
+public struct B2MultimodalEvidenceEnvelope: Codable, Equatable, Sendable {
+    public let captureID: UUID?
+    public let rawWavSHA256: String?
+    public let measurementSessionID: String?
+    public let physicalSampleID: String?
+    public let containerID: String?
+    public let recordingConditions: String?
+    public let opticalProvenance: B2OpticalSensorProvenance?
+    public let barcodeProvenance: ScannerProvenanceMetadata?
+    public let thermalProvenance: B2ThermalProvenance?
+
+    public init(
+        captureID: UUID? = nil,
+        rawWavSHA256: String? = nil,
+        measurementSessionID: String? = nil,
+        physicalSampleID: String? = nil,
+        containerID: String? = nil,
+        recordingConditions: String? = nil,
+        opticalProvenance: B2OpticalSensorProvenance? = nil,
+        barcodeProvenance: ScannerProvenanceMetadata? = nil,
+        thermalProvenance: B2ThermalProvenance? = nil
+    ) {
+        self.captureID = captureID
+        self.rawWavSHA256 = rawWavSHA256
+        self.measurementSessionID = measurementSessionID
+        self.physicalSampleID = physicalSampleID
+        self.containerID = containerID
+        self.recordingConditions = recordingConditions
+        self.opticalProvenance = opticalProvenance
+        self.barcodeProvenance = barcodeProvenance
+        self.thermalProvenance = thermalProvenance
+    }
+}
+
 /// Empirical known-standard prototype saved on-device for calibrated indirect acoustic/optical inference.
 public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sendable {
     public static let solidSurfaceTargetID = "SOLID_SURFACE"
@@ -746,6 +971,17 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
     public let steadyStateSweepCount: Int?
     public let featureStdDevs: [String: Double]?
     public let placementTrainingReport: LSLPlacementPairReport?
+    public let rawWavSHA256: String?
+    public let captureID: UUID?
+    public let measurementSessionID: String?
+    public let physicalSampleID: String?
+    public let containerID: String?
+    public let recordingConditions: String?
+    public let acousticValidationReport: B2AcousticValidationEvidence?
+    public let opticalProvenance: B2OpticalSensorProvenance?
+    public let barcodeProvenance: ScannerProvenanceMetadata?
+    public let thermalProvenance: B2ThermalProvenance?
+    public let admissionAuthorityID: String?
 
     public init(
         id: UUID = UUID(),
@@ -757,7 +993,18 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         sourceBatchRunID: String? = nil,
         steadyStateSweepCount: Int? = nil,
         featureStdDevs: [String: Double]? = nil,
-        placementTrainingReport: LSLPlacementPairReport? = nil
+        placementTrainingReport: LSLPlacementPairReport? = nil,
+        rawWavSHA256: String? = nil,
+        captureID: UUID? = nil,
+        measurementSessionID: String? = nil,
+        physicalSampleID: String? = nil,
+        containerID: String? = nil,
+        recordingConditions: String? = nil,
+        acousticValidationReport: B2AcousticValidationEvidence? = nil,
+        opticalProvenance: B2OpticalSensorProvenance? = nil,
+        barcodeProvenance: ScannerProvenanceMetadata? = nil,
+        thermalProvenance: B2ThermalProvenance? = nil,
+        admissionAuthorityID: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -769,10 +1016,23 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.steadyStateSweepCount = steadyStateSweepCount
         self.featureStdDevs = featureStdDevs
         self.placementTrainingReport = placementTrainingReport
+        self.rawWavSHA256 = rawWavSHA256
+        self.captureID = captureID
+        self.measurementSessionID = measurementSessionID
+        self.physicalSampleID = physicalSampleID
+        self.containerID = containerID
+        self.recordingConditions = recordingConditions
+        self.acousticValidationReport = acousticValidationReport
+        self.opticalProvenance = opticalProvenance
+        self.barcodeProvenance = barcodeProvenance
+        self.thermalProvenance = thermalProvenance
+        self.admissionAuthorityID = admissionAuthorityID
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, createdAt, targetID, referenceRole, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs, placementTrainingReport
+        case rawWavSHA256, captureID, measurementSessionID, physicalSampleID, containerID, recordingConditions
+        case acousticValidationReport, opticalProvenance, barcodeProvenance, thermalProvenance, admissionAuthorityID
     }
 
     public init(from decoder: Decoder) throws {
@@ -789,6 +1049,17 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.steadyStateSweepCount = try c.decodeIfPresent(Int.self, forKey: .steadyStateSweepCount)
         self.featureStdDevs = try c.decodeIfPresent([String: Double].self, forKey: .featureStdDevs)
         self.placementTrainingReport = try c.decodeIfPresent(LSLPlacementPairReport.self, forKey: .placementTrainingReport)
+        self.rawWavSHA256 = try c.decodeIfPresent(String.self, forKey: .rawWavSHA256)
+        self.captureID = try c.decodeIfPresent(UUID.self, forKey: .captureID)
+        self.measurementSessionID = try c.decodeIfPresent(String.self, forKey: .measurementSessionID)
+        self.physicalSampleID = try c.decodeIfPresent(String.self, forKey: .physicalSampleID)
+        self.containerID = try c.decodeIfPresent(String.self, forKey: .containerID)
+        self.recordingConditions = try c.decodeIfPresent(String.self, forKey: .recordingConditions)
+        self.acousticValidationReport = try c.decodeIfPresent(B2AcousticValidationEvidence.self, forKey: .acousticValidationReport)
+        self.opticalProvenance = try c.decodeIfPresent(B2OpticalSensorProvenance.self, forKey: .opticalProvenance)
+        self.barcodeProvenance = try c.decodeIfPresent(ScannerProvenanceMetadata.self, forKey: .barcodeProvenance)
+        self.thermalProvenance = try c.decodeIfPresent(B2ThermalProvenance.self, forKey: .thermalProvenance)
+        self.admissionAuthorityID = try c.decodeIfPresent(String.self, forKey: .admissionAuthorityID)
     }
 }
 
@@ -1693,6 +1964,14 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
     public let deltaWaterBaseline: DifferentialBaselineVector?
     public let fusionAttribution: MultiModalAttribution?
     public let temperatureInsignia: TemperatureInsigniaAssessment?
+    public let rawWavSHA256: String?
+    public let measurementSessionID: String?
+    public let physicalSampleID: String?
+    public let containerID: String?
+    public let recordingConditions: String?
+    public let measuredLiquidTempC: Double?
+    public let measuredAmbientTempC: Double?
+    public let barcodeProvenance: ScannerProvenanceMetadata?
 
     public init(
         id: UUID = UUID(),
@@ -1734,7 +2013,15 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         deltaEmptyBaseline: DifferentialBaselineVector? = nil,
         deltaWaterBaseline: DifferentialBaselineVector? = nil,
         fusionAttribution: MultiModalAttribution? = nil,
-        temperatureInsignia: TemperatureInsigniaAssessment? = nil
+        temperatureInsignia: TemperatureInsigniaAssessment? = nil,
+        rawWavSHA256: String? = nil,
+        measurementSessionID: String? = nil,
+        physicalSampleID: String? = nil,
+        containerID: String? = nil,
+        recordingConditions: String? = nil,
+        measuredLiquidTempC: Double? = nil,
+        measuredAmbientTempC: Double? = nil,
+        barcodeProvenance: ScannerProvenanceMetadata? = nil
     ) {
         self.id = id
         self.scannedAt = scannedAt
@@ -1781,6 +2068,14 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.deltaWaterBaseline = deltaWaterBaseline
         self.fusionAttribution = fusionAttribution
         self.temperatureInsignia = temperatureInsignia
+        self.rawWavSHA256 = rawWavSHA256
+        self.measurementSessionID = measurementSessionID
+        self.physicalSampleID = physicalSampleID
+        self.containerID = containerID
+        self.recordingConditions = recordingConditions
+        self.measuredLiquidTempC = measuredLiquidTempC
+        self.measuredAmbientTempC = measuredAmbientTempC
+        self.barcodeProvenance = barcodeProvenance
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1793,6 +2088,8 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         case secondCandidateDistance, winningMargin, allCandidateDistances, thumbnailJPEGData
         case isConditioningCycle, conditioningTag, modeAScreeningState
         case deltaEmptyBaseline, deltaWaterBaseline, fusionAttribution, temperatureInsignia
+        case rawWavSHA256, measurementSessionID, physicalSampleID, containerID, recordingConditions
+        case measuredLiquidTempC, measuredAmbientTempC, barcodeProvenance
     }
 
     public init(from decoder: Decoder) throws {
@@ -1842,6 +2139,76 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.deltaWaterBaseline = try c.decodeIfPresent(DifferentialBaselineVector.self, forKey: .deltaWaterBaseline)
         self.fusionAttribution = try c.decodeIfPresent(MultiModalAttribution.self, forKey: .fusionAttribution)
         self.temperatureInsignia = try c.decodeIfPresent(TemperatureInsigniaAssessment.self, forKey: .temperatureInsignia)
+        self.rawWavSHA256 = try c.decodeIfPresent(String.self, forKey: .rawWavSHA256)
+        self.measurementSessionID = try c.decodeIfPresent(String.self, forKey: .measurementSessionID)
+        self.physicalSampleID = try c.decodeIfPresent(String.self, forKey: .physicalSampleID)
+        self.containerID = try c.decodeIfPresent(String.self, forKey: .containerID)
+        self.recordingConditions = try c.decodeIfPresent(String.self, forKey: .recordingConditions)
+        self.measuredLiquidTempC = try c.decodeIfPresent(Double.self, forKey: .measuredLiquidTempC)
+        self.measuredAmbientTempC = try c.decodeIfPresent(Double.self, forKey: .measuredAmbientTempC)
+        self.barcodeProvenance = try c.decodeIfPresent(ScannerProvenanceMetadata.self, forKey: .barcodeProvenance)
+    }
+
+    public func withB2Provenance(
+        rawWavSHA256: String?,
+        measurementSessionID: String?,
+        physicalSampleID: String? = nil,
+        containerID: String? = nil,
+        recordingConditions: String? = nil,
+        measuredLiquidTempC: Double? = nil,
+        measuredAmbientTempC: Double? = nil,
+        barcodeProvenance: ScannerProvenanceMetadata? = nil
+    ) -> ConsumerScanItem {
+        ConsumerScanItem(
+            id: id,
+            scannedAt: scannedAt,
+            scanSequenceNumber: scanSequenceNumber,
+            batchRunID: batchRunID,
+            batchScanIndex: batchScanIndex,
+            batchTotalCount: batchTotalCount,
+            geometryCondition: geometryCondition,
+            controlSeriesTag: controlSeriesTag,
+            aeAfWbLockState: aeAfWbLockState,
+            targetLockState: targetLockState,
+            targetLockScore: targetLockScore,
+            gateDecision: gateDecision,
+            rejectionReason: rejectionReason,
+            status: status,
+            title: title,
+            formulaDisplay: formulaDisplay,
+            statusBadgeText: statusBadgeText,
+            confidencePercent: confidencePercent,
+            scientificNote: scientificNote,
+            constituents: constituents,
+            tuneProfile: tuneProfile,
+            measuredPeakHz: measuredPeakHz,
+            measuredCentroidHz: measuredCentroidHz,
+            measuredDecayDBPerSec: measuredDecayDBPerSec,
+            measuredFeatures: measuredFeatures,
+            topCandidateName: topCandidateName,
+            topCandidateDistance: topCandidateDistance,
+            runnerUpTitle: runnerUpTitle,
+            runnerUpSimilarityPercent: runnerUpSimilarityPercent,
+            secondCandidateDistance: secondCandidateDistance,
+            winningMargin: winningMargin,
+            allCandidateDistances: allCandidateDistances,
+            thumbnailJPEGData: thumbnailJPEGData,
+            isConditioningCycle: isConditioningCycle,
+            conditioningTag: conditioningTag,
+            modeAScreeningState: modeAScreeningState,
+            deltaEmptyBaseline: deltaEmptyBaseline,
+            deltaWaterBaseline: deltaWaterBaseline,
+            fusionAttribution: fusionAttribution,
+            temperatureInsignia: temperatureInsignia,
+            rawWavSHA256: rawWavSHA256 ?? self.rawWavSHA256,
+            measurementSessionID: measurementSessionID ?? self.measurementSessionID,
+            physicalSampleID: physicalSampleID ?? self.physicalSampleID,
+            containerID: containerID ?? self.containerID,
+            recordingConditions: recordingConditions ?? self.recordingConditions,
+            measuredLiquidTempC: measuredLiquidTempC ?? self.measuredLiquidTempC,
+            measuredAmbientTempC: measuredAmbientTempC ?? self.measuredAmbientTempC,
+            barcodeProvenance: barcodeProvenance ?? self.barcodeProvenance
+        )
     }
 }
 

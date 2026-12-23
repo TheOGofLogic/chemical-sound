@@ -522,4 +522,200 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertNil(result.acceptedChemicalRecordID)
         XCTAssertEqual(result.reasonCodes, ["NO_VALIDATED_MODELS_IN_ACTIVE_LIBRARY"])
     }
+
+    func testB2_SingleScanDuplicateHashAndChecksumDisguiseBlockedFromDeployment() throws {
+        let classifier = OnDeviceAcousticClassifier()
+        let features = classifier.extractFeatures(samples: [Float](repeating: 0.0, count: 24_000), inverseFilter: nil)
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+
+        // 1. Single scan without held-out validation or real WAV SHA-256 cannot deploy
+        let singleScanProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: features,
+            geometryCondition: geom,
+            sourceBatchRunID: "SINGLE_SCAN_01",
+            steadyStateSweepCount: 1
+        )
+        let singleLib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [singleScanProto],
+            minSamplesPerClass: 1
+        )
+        XCTAssertTrue(singleLib.activeDeployableEntries.isEmpty)
+        XCTAssertEqual(singleLib.entries.first?.validationStatus, .provisionalBench)
+        // Must NOT stuff featureVectorChecksum into rawWavSHA256
+        XCTAssertEqual(singleLib.entries.first?.verifiedSampleRefs.first?.rawWavSHA256, "")
+
+        // 2. LSLLibraryEntry.isDeployable rejects duplicate rawWavSHA256 across 2 synthetic refs
+        let cfg = LSLAcquisitionConfig(
+            configID: "CFG_B2",
+            hardwareDomain: "IPHONE_NATIVE",
+            couplingMode: "AIRBORNE_MODE_A",
+            containerSpec: "CUP_100ML",
+            geometryBounds: geom,
+            preprocessingVersion: "PREP-1.0",
+            featureExtractorVersion: "FEAT-1.0"
+        )
+        let model = LSLClassDistributionModel(
+            featureNames: ["dominant_peak_hz"],
+            meanVector: [2_300.0],
+            invCovMatrix: [[0.01]],
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 2,
+            trainingBatchCount: 1
+        )
+        let duplicateDigest = String(repeating: "a", count: 64)
+        let duplicateEntry = LSLLibraryEntry(
+            entryID: "H2O_DIST",
+            displayName: "Water",
+            familyID: "AQUEOUS",
+            knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H2O", typicalConstituents: [], nominalConcentrationNote: "Distilled"),
+            acquisitionConfigID: cfg.configID,
+            validationStatus: .validatedDeployable,
+            verifiedSampleRefs: [
+                LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: duplicateDigest),
+                LSLVerifiedSampleRef(sampleID: "S2", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: duplicateDigest)
+            ],
+            distributionModel: model
+        )
+        XCTAssertFalse(duplicateEntry.isDeployable(forConfigID: cfg.configID))
+    }
+
+    func testB2_ValidationLeakageRejectedAcrossCaptureHashSessionAndPhysicalSample() {
+        let capTrain = UUID()
+        let capVal = UUID()
+        let shaTrain = String(repeating: "a", count: 64)
+        let shaVal = String(repeating: "b", count: 64)
+
+        let clean = B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [capTrain],
+            trainingRawWavSHA256s: [shaTrain],
+            trainingSessionIDs: ["SES_TRAIN"],
+            trainingPhysicalSampleIDs: ["PHY_TRAIN"],
+            heldOutValidationCaptureIDs: [capVal],
+            heldOutValidationRawWavSHA256s: [shaVal],
+            heldOutValidationSessionIDs: ["SES_VAL"],
+            heldOutValidationPhysicalSampleIDs: ["PHY_VAL"],
+            negativeControlPassed: true
+        )
+        XCTAssertFalse(clean.hasDataLeakage)
+        XCTAssertTrue(clean.isQualifiedAndLeakageFree)
+
+        let leakedSession = B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [capTrain],
+            trainingRawWavSHA256s: [shaTrain],
+            trainingSessionIDs: ["SES_SHARED"],
+            trainingPhysicalSampleIDs: ["PHY_TRAIN"],
+            heldOutValidationCaptureIDs: [capVal],
+            heldOutValidationRawWavSHA256s: [shaVal],
+            heldOutValidationSessionIDs: ["SES_SHARED"],
+            heldOutValidationPhysicalSampleIDs: ["PHY_VAL"],
+            negativeControlPassed: true
+        )
+        XCTAssertTrue(leakedSession.hasDataLeakage)
+        XCTAssertFalse(leakedSession.isQualifiedAndLeakageFree)
+
+        let leakedPhysicalSample = B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [capTrain],
+            trainingRawWavSHA256s: [shaTrain],
+            trainingSessionIDs: ["SES_TRAIN"],
+            trainingPhysicalSampleIDs: ["PHY_SAME"],
+            heldOutValidationCaptureIDs: [capVal],
+            heldOutValidationRawWavSHA256s: [shaVal],
+            heldOutValidationSessionIDs: ["SES_VAL"],
+            heldOutValidationPhysicalSampleIDs: ["PHY_SAME"],
+            negativeControlPassed: true
+        )
+        XCTAssertTrue(leakedPhysicalSample.hasDataLeakage)
+        XCTAssertFalse(leakedPhysicalSample.isQualifiedAndLeakageFree)
+    }
+
+    func testB2_ThreeGatesOpticalVsBarcodeAndMissingContradictoryInvalidDistinction() {
+        let capLive = UUID()
+        let shaLive = String(repeating: "c", count: 64)
+        let validAcoustic = B2AcousticValidationEvidence(
+            isIndependentlyValidated: true,
+            trainingCaptureIDs: [UUID()],
+            trainingRawWavSHA256s: [String(repeating: "a", count: 64)],
+            trainingSessionIDs: ["SES_T"],
+            trainingPhysicalSampleIDs: ["PHY_T"],
+            heldOutValidationCaptureIDs: [UUID()],
+            heldOutValidationRawWavSHA256s: [String(repeating: "b", count: 64)],
+            heldOutValidationSessionIDs: ["SES_V"],
+            heldOutValidationPhysicalSampleIDs: ["PHY_V"],
+            negativeControlPassed: true
+        )
+        let barcode = ScannerProvenanceMetadata(
+            scannerSymbology: .qr,
+            rawPayloadDigestSHA256: String(repeating: "d", count: 64),
+            sourceIdentifier: "GTIN:001",
+            sourceIssuerOrCatalog: "GS1",
+            resolvedProductLabel: "Distilled Water",
+            expectedContainerSpec: "CUP_100ML",
+            resolverStatus: .resolvedVerified,
+            captureLinkID: capLive
+        )
+
+        // Gate 1 passes, barcode resolved, but optical & thermal are MISSING -> Gate 2 & 3 stay blocked with MISSING diagnostics
+        let missingOpticalThermal = B2MultimodalEvidenceEnvelope(
+            captureID: capLive,
+            rawWavSHA256: shaLive,
+            measurementSessionID: "LIVE_1",
+            physicalSampleID: "PHY_LIVE_1",
+            containerID: "CUP_100ML",
+            opticalProvenance: nil,
+            barcodeProvenance: barcode,
+            thermalProvenance: nil
+        )
+        let missingEval = B2ThreeGateEvaluator.evaluate(
+            candidateTargetID: "H2O_DIST",
+            acousticValidation: validAcoustic,
+            multimodalEnvelope: missingOpticalThermal,
+            requireOpticalEvidence: true,
+            requireThermalEvidence: true
+        )
+        XCTAssertTrue(missingEval.gate1AcousticReferenceValidated)
+        XCTAssertFalse(missingEval.gate2MultimodalEvidenceValidated)
+        XCTAssertFalse(missingEval.gate3FinalIdentificationAuthorized)
+        XCTAssertFalse(missingEval.barcodeContainerContentVerified)
+        XCTAssertEqual(missingEval.finalDisposition, "UNKNOWN")
+        XCTAssertTrue(missingEval.missingReasons.contains("EVIDENCE_MISSING_OPTICAL_SENSOR"))
+        XCTAssertTrue(missingEval.missingReasons.contains("EVIDENCE_MISSING_THERMAL_MEASUREMENT"))
+        XCTAssertTrue(missingEval.contradictoryReasons.isEmpty)
+        XCTAssertTrue(missingEval.invalidReasons.isEmpty)
+        XCTAssertNil(missingEval.admissionAuthorityID)
+
+        // Contradictory barcode + unstable thermal anchor -> UNKNOWN keeps CONTRADICTORY separate from INVALID
+        let conflictEnvelope = B2MultimodalEvidenceEnvelope(
+            captureID: capLive,
+            rawWavSHA256: shaLive,
+            measurementSessionID: "LIVE_2",
+            physicalSampleID: "PHY_LIVE_2",
+            containerID: "CUP_100ML",
+            opticalProvenance: B2OpticalSensorProvenance(opticalCenterBrightness: 0.72, opticalInteriorContrast: 0.14, opticalRimContrast: 0.45, opticsLocked: true),
+            barcodeProvenance: barcode,
+            thermalProvenance: B2ThermalProvenance(measuredLiquidTempC: 21.0, measuredAmbientTempC: 21.5, temperatureState: .valid, thermalEvidenceConflicting: false, temperatureAnchorStable: false)
+        )
+        let conflictEval = B2ThreeGateEvaluator.evaluate(
+            candidateTargetID: "OIL_VEG_SOY",
+            acousticValidation: validAcoustic,
+            multimodalEnvelope: conflictEnvelope,
+            requireOpticalEvidence: true,
+            requireThermalEvidence: true,
+            acousticComparisonMatched: true,
+            barcodeMatchesAcousticCandidate: false,
+            opticalAgreesWithAcousticCandidate: true
+        )
+        XCTAssertEqual(conflictEval.finalDisposition, "UNKNOWN")
+        XCTAssertTrue(conflictEval.contradictoryReasons.contains("EVIDENCE_CONTRADICTION_BARCODE_VS_ACOUSTIC"))
+        XCTAssertTrue(conflictEval.invalidReasons.contains("EVIDENCE_INVALID_THERMAL_CALIBRATION"))
+        XCTAssertTrue(conflictEval.missingReasons.isEmpty)
+        XCTAssertNil(conflictEval.admissionAuthorityID)
+    }
 }
