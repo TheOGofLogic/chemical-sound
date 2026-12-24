@@ -993,6 +993,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
     public let barcodeProvenance: ScannerProvenanceMetadata?
     public let thermalProvenance: B2ThermalProvenance?
     public let admissionAuthorityID: String?
+    public let decisionAuthority: DecisionReferenceAuthority?
 
     public init(
         id: UUID = UUID(),
@@ -1015,7 +1016,8 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         opticalProvenance: B2OpticalSensorProvenance? = nil,
         barcodeProvenance: ScannerProvenanceMetadata? = nil,
         thermalProvenance: B2ThermalProvenance? = nil,
-        admissionAuthorityID: String? = nil
+        admissionAuthorityID: String? = nil,
+        decisionAuthority: DecisionReferenceAuthority? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -1038,12 +1040,13 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.barcodeProvenance = barcodeProvenance
         self.thermalProvenance = thermalProvenance
         self.admissionAuthorityID = admissionAuthorityID
+        self.decisionAuthority = decisionAuthority
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, createdAt, targetID, referenceRole, features, geometryCondition, sourceBatchRunID, steadyStateSweepCount, featureStdDevs, placementTrainingReport
         case rawWavSHA256, captureID, measurementSessionID, physicalSampleID, containerID, recordingConditions
-        case acousticValidationReport, opticalProvenance, barcodeProvenance, thermalProvenance, admissionAuthorityID
+        case acousticValidationReport, opticalProvenance, barcodeProvenance, thermalProvenance, admissionAuthorityID, decisionAuthority
     }
 
     public init(from decoder: Decoder) throws {
@@ -1071,6 +1074,7 @@ public struct CalibratedAcousticPrototype: Codable, Equatable, Identifiable, Sen
         self.barcodeProvenance = try c.decodeIfPresent(ScannerProvenanceMetadata.self, forKey: .barcodeProvenance)
         self.thermalProvenance = try c.decodeIfPresent(B2ThermalProvenance.self, forKey: .thermalProvenance)
         self.admissionAuthorityID = try c.decodeIfPresent(String.self, forKey: .admissionAuthorityID)
+        self.decisionAuthority = try c.decodeIfPresent(DecisionReferenceAuthority.self, forKey: .decisionAuthority)
     }
 }
 

@@ -819,11 +819,7 @@ public struct ConsumerMoreView: View {
                 }
 
                 Section("Calibrated Standards") {
-                    Picker("Inference Engine", selection: $consumer.selectedInferenceMode) {
-                        ForEach(ConsumerInferenceMode.allCases, id: \.rawValue) { mode in
-                            Text(mode.displayTitle).tag(mode)
-                        }
-                    }
+                    LabeledContent("Production Engine", value: "LSL-1.0 Strict (Locked)")
                     LabeledContent("Saved Acoustic Standards", value: "\(consumer.calibratedPrototypes.count)")
                     Button {
                         showLibraryBrowser = true
@@ -843,7 +839,15 @@ public struct ConsumerMoreView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Advanced") {
+                Section("Advanced (Research & Simulator — Non-Validated)") {
+                    Picker("Research Reanalysis Mode", selection: $consumer.selectedInferenceMode) {
+                        ForEach(ConsumerInferenceMode.allCases, id: \.rawValue) { mode in
+                            Text(mode.displayTitle).tag(mode)
+                        }
+                    }
+                    Text("Research reanalysis never alters live physical scans, recorded history, or Store B references.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     Button {
                         showWaveformMonitor = true
                     } label: {

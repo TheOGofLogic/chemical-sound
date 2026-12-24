@@ -219,6 +219,114 @@ public struct ChannelEvidenceDescriptor: Codable, Equatable, Sendable {
     }
 }
 
+/// Classifies the physical vs synthetic provenance of a candidate reference entry.
+public enum AuthorityLibraryOrigin: String, Codable, Equatable, Sendable {
+    case validatedPhysicalLibrary = "VALIDATED_PHYSICAL_LIBRARY"
+    case provisionalBench = "PROVISIONAL_BENCH"
+    case simulatedSynthetic = "SIMULATED_SYNTHETIC"
+    case unmeasuredCatalog = "UNMEASURED_CATALOG"
+    case legacyHeuristic = "LEGACY_HEURISTIC"
+}
+
+/// Result of verifying a decision-specific admission authority (`B4-8`).
+public struct AuthorityVerificationOutcome: Equatable, Sendable {
+    public let isAuthorized: Bool
+    public let failureReasons: [String]
+}
+
+/// Decision-specific admission authority linking an exact Library entry, its validation status,
+/// revocation state, frozen Library version, and measurement-condition compatibility (`B4-8`).
+public struct DecisionReferenceAuthority: Codable, Equatable, Sendable {
+    public let entryID: String
+    public let authorizedEntryID: String
+    public let admissionAuthorityID: String?
+    public let validationStatusRaw: String
+    public let isAuthorityRevoked: Bool
+    public let libraryID: String
+    public let libraryVersion: String
+    public let expectedLibraryVersion: String
+    public let measurementConditionsCompatible: Bool
+    public let origin: AuthorityLibraryOrigin
+
+    private enum CodingKeys: String, CodingKey {
+        case entryID = "entry_id"
+        case authorizedEntryID = "authorized_entry_id"
+        case admissionAuthorityID = "admission_authority_id"
+        case validationStatusRaw = "validation_status_raw"
+        case isAuthorityRevoked = "is_authority_revoked"
+        case libraryID = "library_id"
+        case libraryVersion = "library_version"
+        case expectedLibraryVersion = "expected_library_version"
+        case measurementConditionsCompatible = "measurement_conditions_compatible"
+        case origin
+    }
+
+    public init(
+        entryID: String,
+        authorizedEntryID: String,
+        admissionAuthorityID: String?,
+        validationStatusRaw: String = "VALIDATED_DEPLOYABLE",
+        isAuthorityRevoked: Bool = false,
+        libraryID: String,
+        libraryVersion: String,
+        expectedLibraryVersion: String,
+        measurementConditionsCompatible: Bool = true,
+        origin: AuthorityLibraryOrigin = .validatedPhysicalLibrary
+    ) {
+        self.entryID = entryID
+        self.authorizedEntryID = authorizedEntryID
+        self.admissionAuthorityID = admissionAuthorityID
+        self.validationStatusRaw = validationStatusRaw
+        self.isAuthorityRevoked = isAuthorityRevoked
+        self.libraryID = libraryID
+        self.libraryVersion = libraryVersion
+        self.expectedLibraryVersion = expectedLibraryVersion
+        self.measurementConditionsCompatible = measurementConditionsCompatible
+        self.origin = origin
+    }
+
+    /// Verifies all five B4-8 authority safeguards for the exact evaluated entry.
+    public func verify(
+        forEvaluatedEntryID evaluatedEntryID: String?,
+        requiredLibraryVersion: String? = nil
+    ) -> AuthorityVerificationOutcome {
+        var reasons: [String] = []
+        let cleanEntry = entryID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAuthEntry = authorizedEntryID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanAuthID = admissionAuthorityID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanLibVer = libraryVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanExpVer = (requiredLibraryVersion ?? expectedLibraryVersion).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if cleanAuthID.isEmpty {
+            reasons.append("DECISION_AUTHORITY_ID_MISSING")
+        }
+        if cleanEntry.isEmpty || cleanEntry != cleanAuthEntry {
+            reasons.append("DECISION_AUTHORITY_ENTRY_MISMATCH")
+        }
+        if let evaluated = evaluatedEntryID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !evaluated.isEmpty,
+           evaluated != cleanEntry {
+            reasons.append("DECISION_AUTHORITY_EVALUATED_TARGET_MISMATCH")
+        }
+        if validationStatusRaw != "VALIDATED_DEPLOYABLE" {
+            reasons.append("DECISION_AUTHORITY_NOT_VALIDATED_DEPLOYABLE")
+        }
+        if isAuthorityRevoked {
+            reasons.append("DECISION_AUTHORITY_REVOKED")
+        }
+        if cleanLibVer.isEmpty || cleanExpVer.isEmpty || cleanLibVer != cleanExpVer {
+            reasons.append("DECISION_AUTHORITY_LIBRARY_VERSION_MISMATCH")
+        }
+        if !measurementConditionsCompatible {
+            reasons.append("DECISION_AUTHORITY_CONDITIONS_INCOMPATIBLE")
+        }
+        if origin != .validatedPhysicalLibrary {
+            reasons.append("DECISION_AUTHORITY_NON_PHYSICAL_ORIGIN_\(origin.rawValue)")
+        }
+        return AuthorityVerificationOutcome(isAuthorized: reasons.isEmpty, failureReasons: reasons)
+    }
+}
+
 public struct DualChannelEvidenceContext: Codable, Equatable, Sendable {
     public let channelA: ChannelEvidenceDescriptor
     public let channelB: ChannelEvidenceDescriptor?
@@ -230,6 +338,7 @@ public struct DualChannelEvidenceContext: Codable, Equatable, Sendable {
     public let storeCClusterObservationCount: Int?
     public let isCandidateStoreBEntryValidated: Bool
     public let requiresMultiScanConfirmationForIdentification: Bool
+    public let decisionReferenceAuthority: DecisionReferenceAuthority?
 
     private enum CodingKeys: String, CodingKey {
         case channelA = "channel_a"
@@ -241,6 +350,7 @@ public struct DualChannelEvidenceContext: Codable, Equatable, Sendable {
         case storeCClusterObservationCount = "store_c_cluster_observation_count"
         case isCandidateStoreBEntryValidated = "is_candidate_store_b_entry_validated"
         case requiresMultiScanConfirmationForIdentification = "requires_multi_scan_confirmation_for_identification"
+        case decisionReferenceAuthority = "decision_reference_authority"
     }
 
     public init(
@@ -252,7 +362,8 @@ public struct DualChannelEvidenceContext: Codable, Equatable, Sendable {
         storeCClusterMatchID: String? = nil,
         storeCClusterObservationCount: Int? = nil,
         isCandidateStoreBEntryValidated: Bool = true,
-        requiresMultiScanConfirmationForIdentification: Bool = false
+        requiresMultiScanConfirmationForIdentification: Bool = false,
+        decisionReferenceAuthority: DecisionReferenceAuthority? = nil
     ) {
         self.channelA = channelA
         self.channelB = channelB
@@ -263,6 +374,21 @@ public struct DualChannelEvidenceContext: Codable, Equatable, Sendable {
         self.storeCClusterObservationCount = storeCClusterObservationCount
         self.isCandidateStoreBEntryValidated = isCandidateStoreBEntryValidated
         self.requiresMultiScanConfirmationForIdentification = requiresMultiScanConfirmationForIdentification
+        self.decisionReferenceAuthority = decisionReferenceAuthority
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.channelA = try c.decode(ChannelEvidenceDescriptor.self, forKey: .channelA)
+        self.channelB = try c.decodeIfPresent(ChannelEvidenceDescriptor.self, forKey: .channelB)
+        self.crossChannelAgreement = try c.decode(CrossChannelAgreementState.self, forKey: .crossChannelAgreement)
+        self.hasValidatedContextShiftEvidence = try c.decode(Bool.self, forKey: .hasValidatedContextShiftEvidence)
+        self.contextShiftDescription = try c.decodeIfPresent(String.self, forKey: .contextShiftDescription)
+        self.storeCClusterMatchID = try c.decodeIfPresent(String.self, forKey: .storeCClusterMatchID)
+        self.storeCClusterObservationCount = try c.decodeIfPresent(Int.self, forKey: .storeCClusterObservationCount)
+        self.isCandidateStoreBEntryValidated = try c.decode(Bool.self, forKey: .isCandidateStoreBEntryValidated)
+        self.requiresMultiScanConfirmationForIdentification = try c.decode(Bool.self, forKey: .requiresMultiScanConfirmationForIdentification)
+        self.decisionReferenceAuthority = try c.decodeIfPresent(DecisionReferenceAuthority.self, forKey: .decisionReferenceAuthority)
     }
 }
 
@@ -514,6 +640,12 @@ public enum BoundedReasoningEvaluator {
             (dualChannel.channelB?.isPresent == true) &&
             !(dualChannel.channelB?.isExperimentallyValidated ?? false)
 
+        let authorityOutcome = dualChannel.decisionReferenceAuthority?.verify(
+            forEvaluatedEntryID: decision.identifiedProfileID,
+            requiredLibraryVersion: library.libraryVersion
+        )
+        let authorityBlocked = (authorityOutcome?.isAuthorized == false)
+
         if evidenceState == .degraded {
             interpretationState = .measurementDegraded
             triggeredRule = .ruleA1IntegrityFailure
@@ -530,10 +662,13 @@ public enum BoundedReasoningEvaluator {
         } else if evidenceState == .contradictory || axisContradiction == .criticalConflict {
             interpretationState = .conflictingEvidence
             triggeredRule = .ruleA5CriticalContradiction
-        } else if !dualChannel.isCandidateStoreBEntryValidated || channelBOnlyUnvalidated {
+        } else if !dualChannel.isCandidateStoreBEntryValidated || channelBOnlyUnvalidated || authorityBlocked {
             interpretationState = .insufficientEvidence
             triggeredRule = .ruleA8UnvalidatedSourceBlock
             reasonCodes.append("SLICE1_UNVALIDATED_SOURCE_BLOCKED")
+            if let authReasons = authorityOutcome?.failureReasons {
+                reasonCodes.append(contentsOf: authReasons)
+            }
         } else if decision.disposition == .ambiguous || axisSeparation == .overlapping {
             interpretationState = .ambiguous
             triggeredRule = .ruleA6CompetitorOverlap
@@ -759,19 +894,34 @@ extension BoundedReasoningEvaluator {
 
     /// Slice 2 live-consumer bridge wrapping `ConsumerScanItem` + `LibrarySearchReceipt`.
     /// Defaults acquisition provenance strictly to Channel A airborne; leaves Channel B absent/unvalidated.
+    /// Enforces B4-8 decision-specific validation authority: aggregate prototype counts or candidate list presence never satisfy A8.
     public static func evaluateConsumerScan(
         scanItem: ConsumerScanItem,
         searchReceipt: LibrarySearchReceipt,
         calibratedPrototypeCount: Int,
         dualChannel: DualChannelEvidenceContext? = nil,
-        thresholds: AppliedThresholds = .provisionalDefault
+        thresholds: AppliedThresholds = .provisionalDefault,
+        expectedLibraryVersion: String? = nil
     ) -> ConsumerBoundedReasoningBundle {
         let geom = scanItem.geometryCondition ?? "STATIONARY_15IN_BASELINE"
-        let resolvedChannel = dualChannel ?? DualChannelEvidenceContext(
-            channelA: .defaultAirbornePresent(containerSpec: geom),
-            channelB: nil,
-            crossChannelAgreement: .singleChannelAOnly,
-            isCandidateStoreBEntryValidated: calibratedPrototypeCount > 0 || !searchReceipt.compatibleProfilesSearched.isEmpty
+        let resolvedAuthority = dualChannel?.decisionReferenceAuthority ?? searchReceipt.decisionAuthority
+        let targetEntryID = searchReceipt.topCandidateProfileID ?? resolvedAuthority?.entryID
+        let authorityVerified = resolvedAuthority?.verify(
+            forEvaluatedEntryID: targetEntryID,
+            requiredLibraryVersion: expectedLibraryVersion ?? resolvedAuthority?.expectedLibraryVersion
+        ).isAuthorized ?? false
+        let baseValidatedFlag = dualChannel?.isCandidateStoreBEntryValidated ?? true
+        let resolvedChannel = DualChannelEvidenceContext(
+            channelA: dualChannel?.channelA ?? .defaultAirbornePresent(containerSpec: geom),
+            channelB: dualChannel?.channelB,
+            crossChannelAgreement: dualChannel?.crossChannelAgreement ?? .singleChannelAOnly,
+            hasValidatedContextShiftEvidence: dualChannel?.hasValidatedContextShiftEvidence ?? false,
+            contextShiftDescription: dualChannel?.contextShiftDescription,
+            storeCClusterMatchID: dualChannel?.storeCClusterMatchID,
+            storeCClusterObservationCount: dualChannel?.storeCClusterObservationCount,
+            isCandidateStoreBEntryValidated: baseValidatedFlag && authorityVerified,
+            requiresMultiScanConfirmationForIdentification: dualChannel?.requiresMultiScanConfirmationForIdentification ?? false,
+            decisionReferenceAuthority: resolvedAuthority
         )
         let tempInsignia = scanItem.temperatureInsignia ?? TemperatureInsigniaEvaluator.assessPassiveBounds(
             temperatureC: nil,

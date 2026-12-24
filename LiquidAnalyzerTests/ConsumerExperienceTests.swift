@@ -6,13 +6,21 @@ import XCTest
 @testable import LiquidAnalyzer
 
 final class ConsumerExperienceTests: XCTestCase {
+    /// Explicit legacy heuristic/fusion configuration for historical v0.1-v0.5 algorithm regression tests (`B4-6`).
+    private static func makeLegacyHeuristicClassifier() -> OnDeviceAcousticClassifier {
+        OnDeviceAcousticClassifier(
+            referenceLibrary: ReferenceLiquidProfile.provisionalLibrary,
+            inferenceMode: .multiModalFusion
+        )
+    }
+
     func testConsumerPrimaryNavigationContainsOnlyFourSimpleTabs() {
         XCTAssertEqual(ConsumerTab.allCases, [.scan, .history, .library, .learn, .more])
     }
 
     func testCleanWaterResonanceProducesExperimentalReferenceMatchWithoutFakePurity() {
         let samples = Self.makeWaterResonanceSamples()
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let result = classifier.classifySamples(
             samples: samples,
             inverseFilter: nil,
@@ -33,7 +41,7 @@ final class ConsumerExperienceTests: XCTestCase {
 
     func testWallAndSolidSurfaceReturnNonLiquidMaterialNeverDefaultToH2O() throws {
         let samples = Self.makeWaterResonanceSamples()
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
 
         // 1. Painted warm-beige indoor wall with straight phone shadow (exactly like aiming at a wall)
         let wallWithShadowJPEG = try Self.makePlanarWallShadowJPEG(
@@ -66,7 +74,7 @@ final class ConsumerExperienceTests: XCTestCase {
     }
 
     func testOpaqueColoredMugHoldingWaterOrSaltWaterWorksWithoutSweetenedBeverageBias() throws {
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
 
         // Opaque blue ceramic mug (vivid blue rim) holding clear neutral liquid in center
         let blueMugJPEG = try Self.makeSyntheticReticleJPEG(
@@ -99,7 +107,7 @@ final class ConsumerExperienceTests: XCTestCase {
     }
 
     func testHydrogenPeroxideInBowlIdentifiesPeroxideFromHighFrequencyMicroBubbleScatter() throws {
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
 
         // Open ceramic bowl holding clear Hydrogen Peroxide solution
         let bowlJPEG = try Self.makeSyntheticReticleJPEG(
@@ -121,7 +129,7 @@ final class ConsumerExperienceTests: XCTestCase {
     }
 
     func testCalibratedIndirectAcousticInferenceDiscriminatesBlindScansInIdenticalOpaqueBowl() throws {
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
 
         // Identical opaque grey ceramic bowl image used across ALL calibration & blind test scans!
         let identicalOpaqueBowlJPEG = try Self.makeSyntheticReticleJPEG(
@@ -185,7 +193,7 @@ final class ConsumerExperienceTests: XCTestCase {
             }
         }
 
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let result = classifier.classifySamples(samples: samples, inverseFilter: nil)
         XCTAssertEqual(result.status, .referenceMatch)
         XCTAssertEqual(result.title, "Water")
@@ -195,7 +203,7 @@ final class ConsumerExperienceTests: XCTestCase {
 
     func testGoldenOilAndPackagedBottleOpticsClassifyCleanly() throws {
         let samples = Self.makeWaterResonanceSamples()
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
 
         // 1. Full-body vivid blue packaged bottle -> Packaged Aqueous Solution
         let blueBottleJPEG = try Self.makeSyntheticReticleJPEG(
@@ -247,7 +255,7 @@ final class ConsumerExperienceTests: XCTestCase {
             innerRGB: (190, 194, 198)
         )
 
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let result = classifier.classifySamples(samples: samples, inverseFilter: nil, thumbnailJPEGData: cupJPEG)
         XCTAssertEqual(result.status, .unmatchedSignature)
         XCTAssertEqual(result.title, "Inconclusive / No Fluid Detected")
@@ -272,7 +280,7 @@ final class ConsumerExperienceTests: XCTestCase {
             innerRGB: (190, 194, 198)
         )
 
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let r1 = classifier.classifySamples(
             samples: ambiguousSamples,
             inverseFilter: nil,
@@ -426,7 +434,7 @@ final class ConsumerExperienceTests: XCTestCase {
 
     func testDeconvolvedPipelineHasZeroHardcodedLowFrequencyBiasWhenTrueModeIsHighFrequency() throws {
         let (ess, inv) = try Self.loadBundledESSAndInverse()
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let cupJPEG = try Self.makeSyntheticReticleJPEG(
             outerRGB: (215, 215, 215),
             rimRGB: (80, 84, 90),
@@ -875,7 +883,7 @@ final class ConsumerExperienceTests: XCTestCase {
             isConditioningCycle: false
         )
 
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let reconciled = classifier.reevaluateExistingItem(uncalibratedItem, calibratedPrototypes: [emptyProto])
         XCTAssertEqual(reconciled.modeAScreeningState, .liquidLoaded)
         XCTAssertEqual(reconciled.title, "Liquid Loaded (Unmatched Class)")
@@ -1081,7 +1089,7 @@ final class ConsumerExperienceTests: XCTestCase {
             thumbnailJPEGData: goldenOilJPEG
         )
 
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         // 1. Default v0.5.0 Multi-Modal Fusion resolves Cooking / Vegetable Oil with dual-channel attribution
         let fused = classifier.reevaluateExistingItem(scan63Held, calibratedPrototypes: [emptyProto])
         XCTAssertEqual(fused.status, .referenceMatch)
@@ -1103,7 +1111,7 @@ final class ConsumerExperienceTests: XCTestCase {
 
     func testV050_MilkRedWineCitrusJuiceAndColaVsCoffeeDisambiguateCleanly() throws {
         let (ess, inv) = try Self.loadBundledESSAndInverse()
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         var prng: UInt64 = 0x1234_5678_9ABC_DEF0
         let cavityRec = Self.makeDeconvolvedChannelRecording(
             ess: ess,
@@ -1241,7 +1249,7 @@ final class ConsumerExperienceTests: XCTestCase {
             highFreqBubbleScatterDB: -5.80, preRollExcessHFDB: 2.9,
             modalVector: loadedMV
         )
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let baseItem = ConsumerScanItem(
             geometryCondition: geom,
             status: .unmatchedSignature,
@@ -1387,7 +1395,7 @@ final class ConsumerExperienceTests: XCTestCase {
                 measuredFeatures: feat,
                 thumbnailJPEGData: jpeg
             )
-            return OnDeviceAcousticClassifier().reevaluateExistingItem(item, calibratedPrototypes: comparatorBaselines)
+            return Self.makeLegacyHeuristicClassifier().reevaluateExistingItem(item, calibratedPrototypes: comparatorBaselines)
         }
 
         // Step 3A: Pure Water re-pour (~0.2% deviation from Water Blank, steep capillary rise) -> Water
@@ -1421,7 +1429,7 @@ final class ConsumerExperienceTests: XCTestCase {
             rimRGB: (82, 82, 82),
             innerRGB: (232, 192, 32)
         )
-        let res = OnDeviceAcousticClassifier().classifySamples(
+        let res = Self.makeLegacyHeuristicClassifier().classifySamples(
             samples: flatNoise,
             inverseFilter: nil,
             thumbnailJPEGData: goldenOilJPEG
@@ -1540,7 +1548,7 @@ final class ConsumerExperienceTests: XCTestCase {
 
     func testV050_Build19_EmptyCupNegativeControlsNeverClaimLiquidLoaded() throws {
         let geom = GeometryTestCondition.stationary15InBaseline.rawValue
-        let classifier = OnDeviceAcousticClassifier()
+        let classifier = Self.makeLegacyHeuristicClassifier()
         let emptyMV = ModalVector4(
             frequenciesHz: [2_130.0, 3_260.0, 4_120.0, 4_950.0],
             validityMask: [1, 1, 1, 1],

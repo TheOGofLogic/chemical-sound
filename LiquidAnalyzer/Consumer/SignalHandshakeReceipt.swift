@@ -184,6 +184,128 @@ public struct LibrarySearchReceipt: Codable, Equatable, Sendable {
     public let appliedThresholdsSHA256: String?
     public let libraryHashSHA256: String?
     public let receiptOutcomeBanner: String
+    public let decisionAuthority: DecisionReferenceAuthority?
+
+    public init(
+        receiptSchemaVersion: String,
+        generatedAt: Date,
+        captureID: UUID,
+        runID: String,
+        sampleID: String,
+        txHandshake: TXHandshakeVerification,
+        rxHandshake: RXLibraryHandshakeVerification,
+        inputSchemaVersion: String,
+        requiredFieldsReceived: [String],
+        fieldsAccepted: [String],
+        missingFields: [String],
+        rejectedFields: [String],
+        fieldsContributedToScoring: [String],
+        criticalFeaturesDesignated: [String],
+        qualityFailures: [String],
+        extractedFeatureFamilies: [PresentedFeatureStatus],
+        totalCompatibleProfilesCount: Int,
+        profilesSearchedCount: Int,
+        profilesSkippedCount: Int,
+        compatibleProfilesSearched: [LibraryProfileSearchEntry],
+        profilesSkipped: [SkippedProfileEntry],
+        topCandidateProfileID: String?,
+        topCandidateLabel: String?,
+        topCandidateScore: Double?,
+        runnerUpProfileID: String?,
+        runnerUpLabel: String?,
+        runnerUpScore: Double?,
+        scoreSeparation: Double?,
+        finalDisposition: ReadingDisposition,
+        reasonCodes: [String],
+        appliedThresholdsSHA256: String?,
+        libraryHashSHA256: String?,
+        receiptOutcomeBanner: String,
+        decisionAuthority: DecisionReferenceAuthority? = nil
+    ) {
+        self.receiptSchemaVersion = receiptSchemaVersion
+        self.generatedAt = generatedAt
+        self.captureID = captureID
+        self.runID = runID
+        self.sampleID = sampleID
+        self.txHandshake = txHandshake
+        self.rxHandshake = rxHandshake
+        self.inputSchemaVersion = inputSchemaVersion
+        self.requiredFieldsReceived = requiredFieldsReceived
+        self.fieldsAccepted = fieldsAccepted
+        self.missingFields = missingFields
+        self.rejectedFields = rejectedFields
+        self.fieldsContributedToScoring = fieldsContributedToScoring
+        self.criticalFeaturesDesignated = criticalFeaturesDesignated
+        self.qualityFailures = qualityFailures
+        self.extractedFeatureFamilies = extractedFeatureFamilies
+        self.totalCompatibleProfilesCount = totalCompatibleProfilesCount
+        self.profilesSearchedCount = profilesSearchedCount
+        self.profilesSkippedCount = profilesSkippedCount
+        self.compatibleProfilesSearched = compatibleProfilesSearched
+        self.profilesSkipped = profilesSkipped
+        self.topCandidateProfileID = topCandidateProfileID
+        self.topCandidateLabel = topCandidateLabel
+        self.topCandidateScore = topCandidateScore
+        self.runnerUpProfileID = runnerUpProfileID
+        self.runnerUpLabel = runnerUpLabel
+        self.runnerUpScore = runnerUpScore
+        self.scoreSeparation = scoreSeparation
+        self.finalDisposition = finalDisposition
+        self.reasonCodes = reasonCodes
+        self.appliedThresholdsSHA256 = appliedThresholdsSHA256
+        self.libraryHashSHA256 = libraryHashSHA256
+        self.receiptOutcomeBanner = receiptOutcomeBanner
+        self.decisionAuthority = decisionAuthority
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case receiptSchemaVersion, generatedAt, captureID, runID, sampleID, txHandshake, rxHandshake
+        case inputSchemaVersion, requiredFieldsReceived, fieldsAccepted, missingFields, rejectedFields
+        case fieldsContributedToScoring, criticalFeaturesDesignated, qualityFailures, extractedFeatureFamilies
+        case totalCompatibleProfilesCount, profilesSearchedCount, profilesSkippedCount
+        case compatibleProfilesSearched, profilesSkipped, topCandidateProfileID, topCandidateLabel
+        case topCandidateScore, runnerUpProfileID, runnerUpLabel, runnerUpScore, scoreSeparation
+        case finalDisposition, reasonCodes, appliedThresholdsSHA256, libraryHashSHA256
+        case receiptOutcomeBanner, decisionAuthority
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.receiptSchemaVersion = try c.decode(String.self, forKey: .receiptSchemaVersion)
+        self.generatedAt = try c.decode(Date.self, forKey: .generatedAt)
+        self.captureID = try c.decode(UUID.self, forKey: .captureID)
+        self.runID = try c.decode(String.self, forKey: .runID)
+        self.sampleID = try c.decode(String.self, forKey: .sampleID)
+        self.txHandshake = try c.decode(TXHandshakeVerification.self, forKey: .txHandshake)
+        self.rxHandshake = try c.decode(RXLibraryHandshakeVerification.self, forKey: .rxHandshake)
+        self.inputSchemaVersion = try c.decode(String.self, forKey: .inputSchemaVersion)
+        self.requiredFieldsReceived = try c.decode([String].self, forKey: .requiredFieldsReceived)
+        self.fieldsAccepted = try c.decode([String].self, forKey: .fieldsAccepted)
+        self.missingFields = try c.decode([String].self, forKey: .missingFields)
+        self.rejectedFields = try c.decode([String].self, forKey: .rejectedFields)
+        self.fieldsContributedToScoring = try c.decode([String].self, forKey: .fieldsContributedToScoring)
+        self.criticalFeaturesDesignated = try c.decode([String].self, forKey: .criticalFeaturesDesignated)
+        self.qualityFailures = try c.decode([String].self, forKey: .qualityFailures)
+        self.extractedFeatureFamilies = try c.decode([PresentedFeatureStatus].self, forKey: .extractedFeatureFamilies)
+        self.totalCompatibleProfilesCount = try c.decode(Int.self, forKey: .totalCompatibleProfilesCount)
+        self.profilesSearchedCount = try c.decode(Int.self, forKey: .profilesSearchedCount)
+        self.profilesSkippedCount = try c.decode(Int.self, forKey: .profilesSkippedCount)
+        self.compatibleProfilesSearched = try c.decode([LibraryProfileSearchEntry].self, forKey: .compatibleProfilesSearched)
+        self.profilesSkipped = try c.decode([SkippedProfileEntry].self, forKey: .profilesSkipped)
+        self.topCandidateProfileID = try c.decodeIfPresent(String.self, forKey: .topCandidateProfileID)
+        self.topCandidateLabel = try c.decodeIfPresent(String.self, forKey: .topCandidateLabel)
+        self.topCandidateScore = try c.decodeIfPresent(Double.self, forKey: .topCandidateScore)
+        self.runnerUpProfileID = try c.decodeIfPresent(String.self, forKey: .runnerUpProfileID)
+        self.runnerUpLabel = try c.decodeIfPresent(String.self, forKey: .runnerUpLabel)
+        self.runnerUpScore = try c.decodeIfPresent(Double.self, forKey: .runnerUpScore)
+        self.scoreSeparation = try c.decodeIfPresent(Double.self, forKey: .scoreSeparation)
+        self.finalDisposition = try c.decode(ReadingDisposition.self, forKey: .finalDisposition)
+        self.reasonCodes = try c.decode([String].self, forKey: .reasonCodes)
+        self.appliedThresholdsSHA256 = try c.decodeIfPresent(String.self, forKey: .appliedThresholdsSHA256)
+        self.libraryHashSHA256 = try c.decodeIfPresent(String.self, forKey: .libraryHashSHA256)
+        self.receiptOutcomeBanner = try c.decode(String.self, forKey: .receiptOutcomeBanner)
+        self.decisionAuthority = try c.decodeIfPresent(DecisionReferenceAuthority.self, forKey: .decisionAuthority)
+    }
 }
 
 public enum SignalHandshakeEvaluator {
@@ -667,7 +789,8 @@ public enum SignalHandshakeEvaluator {
         txHandshake: TXHandshakeVerification,
         rxHandshake: RXLibraryHandshakeVerification,
         insertionLossMeanDB: Double? = nil,
-        attenuationBinCount: Int = 0
+        attenuationBinCount: Int = 0,
+        decisionAuthority: DecisionReferenceAuthority? = nil
     ) -> LibrarySearchReceipt {
         let runID = scanItem.batchRunID ?? txHandshake.runID
         guard txHandshake.isVerified && rxHandshake.isVerified else {
@@ -790,6 +913,40 @@ public enum SignalHandshakeEvaluator {
         if let gate = scanItem.gateDecision, !gate.isEmpty { reasons.append(gate) }
         if reasons.isEmpty { reasons.append(scanItem.status.rawValue) }
 
+        let resolvedAuthority: DecisionReferenceAuthority? = decisionAuthority ?? {
+            let modeTag = scanItem.fusionAttribution?.inferenceMode ?? ""
+            guard let topID = searchEntries.first?.profileID else { return nil }
+            if modeTag.contains("MODE_B") || (scanItem.gateDecision?.contains("SIMULATED") == true) {
+                return DecisionReferenceAuthority(
+                    entryID: topID,
+                    authorizedEntryID: "",
+                    admissionAuthorityID: nil,
+                    validationStatusRaw: "SIMULATED_SYNTHETIC",
+                    isAuthorityRevoked: false,
+                    libraryID: "SIMULATED_MODE_B",
+                    libraryVersion: "",
+                    expectedLibraryVersion: "LSL-1.0",
+                    measurementConditionsCompatible: false,
+                    origin: .simulatedSynthetic
+                )
+            }
+            if modeTag.contains("MULTI_MODAL_FUSION") || modeTag.contains("COMPARATIVE_BASELINE_FUSION") || scanItem.gateDecision == "PASS_REFERENCE_MATCH" || scanItem.gateDecision == "CALIBRATED_KNOWN_STANDARD" {
+                return DecisionReferenceAuthority(
+                    entryID: topID,
+                    authorizedEntryID: "",
+                    admissionAuthorityID: nil,
+                    validationStatusRaw: "PROVISIONAL_BENCH",
+                    isAuthorityRevoked: false,
+                    libraryID: "LEGACY_HEURISTIC",
+                    libraryVersion: "",
+                    expectedLibraryVersion: "LSL-1.0",
+                    measurementConditionsCompatible: false,
+                    origin: .legacyHeuristic
+                )
+            }
+            return nil
+        }()
+
         return LibrarySearchReceipt(
             receiptSchemaVersion: receiptSchemaVersion,
             generatedAt: Date(),
@@ -823,7 +980,8 @@ public enum SignalHandshakeEvaluator {
             reasonCodes: reasons,
             appliedThresholdsSHA256: AppliedThresholds.provisionalDefault.configurationHashSHA256,
             libraryHashSHA256: feats?.featureVectorChecksum,
-            receiptOutcomeBanner: "LIBRARY RECEIPT: \(disposition.rawValue)"
+            receiptOutcomeBanner: "LIBRARY RECEIPT: \(disposition.rawValue)",
+            decisionAuthority: resolvedAuthority
         )
     }
 }

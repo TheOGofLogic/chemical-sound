@@ -685,15 +685,15 @@ public struct MultiModalFusionClassifier: Sendable {
         return MultiModalFusionDecision(
             profile: best.profile,
             confidencePercent: conf,
-            statusBadgeText: "MODE_B Pulse-Echo • \(conf)% Match",
+            statusBadgeText: "SIMULATED MODE_B • \(conf)% Synthetic Fit (Not Physical)",
             scientificNote: String(
-                format: "Direct ultrasonic pulse-echo match (c_20°C = %.1f m/s, Δt = %.2f µs, d_M = %.2f, margin = +%.2f).",
+                format: "Simulated MODE_B pulse-echo estimate ONLY — synthetic RF data, NOT a physical measurement (c_20°C = %.1f m/s, Δt = %.2f µs, d_M = %.2f, margin = +%.2f).",
                 c20,
                 measurement.transitGapMicroseconds,
                 best.distance,
                 margin
             ),
-            gateDecision: "PASS_MODE_B_ULTRASONIC_FUSION",
+            gateDecision: "SIMULATED_MODE_B_SYNTHETIC_ONLY",
             screeningState: hasBubble ? .bubbleScatterDetected : .calibratedClassCandidate,
             attribution: attr,
             rankedCandidates: ranked

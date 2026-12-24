@@ -16,11 +16,11 @@ public struct OnDeviceAcousticClassifier: Sendable {
     private let fusionClassifier = MultiModalFusionClassifier()
 
     public init(
-        referenceLibrary: [ReferenceLiquidProfile] = ReferenceLiquidProfile.provisionalLibrary,
+        referenceLibrary: [ReferenceLiquidProfile] = [],
         distanceThreshold: Double = 0.75,
         minimumWinningMargin: Double = 0.11,
         minimumSNRDB: Double = 1.8,
-        inferenceMode: ConsumerInferenceMode = .multiModalFusion
+        inferenceMode: ConsumerInferenceMode = .signatureLibraryStrict
     ) {
         self.referenceLibrary = referenceLibrary
         self.distanceThreshold = distanceThreshold
@@ -1671,7 +1671,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
         deltaWater: DifferentialBaselineVector? = nil,
         bubbleDetected: Bool = false,
         vision: VisionFeatureVector = .audioOnlyEmpty,
-        inferenceMode: ConsumerInferenceMode = .multiModalFusion
+        inferenceMode: ConsumerInferenceMode = .signatureLibraryStrict
     ) -> ConsumerScanItem? {
         var grouped: [String: [ExtractedConsumerFeatures]] = [:]
         for proto in prototypes {

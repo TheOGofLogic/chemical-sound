@@ -67,15 +67,24 @@ public final class ConsumerScanCoordinator: ObservableObject {
     }
     @Published public var hapticsEnabled: Bool = true
     @Published public var voiceAnnouncementsEnabled: Bool = true
+    /// Explicitly isolated research-only reanalysis output (`B4-7`).
+    /// Never overwrites original physical history records, `historyStore`, or Store B/C.
+    public struct ResearchReanalysisDerivative: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let sourceScanID: UUID
+        public let sourceRawWavSHA256: String?
+        public let requestedMode: ConsumerInferenceMode
+        public let provenanceTag: String
+        public let createdAt: Date
+        public let reanalyzedResult: ConsumerScanItem
+    }
+
     @Published public var selectedGeometryCondition: GeometryTestCondition = .stationary15InBaseline
     @Published public var selectedControlSeriesTag: ControlSeriesTag = .unlabeledBlind
-    @Published public var selectedInferenceMode: ConsumerInferenceMode = .signatureLibraryStrict {
-        didSet {
-            if oldValue != selectedInferenceMode {
-                reconcileHistoryWithCalibratedBaselines(forGeometry: nil)
-            }
-        }
-    }
+    /// Production live scans stay locked to `.signatureLibraryStrict`.
+    /// Changing `selectedInferenceMode` only configures separate non-validated research reanalysis and NEVER mutates `history`, `historyStore`, or Store B (`B4-7`).
+    @Published public var selectedInferenceMode: ConsumerInferenceMode = .signatureLibraryStrict
+    @Published public private(set) var researchReanalysisDerivatives: [ResearchReanalysisDerivative] = []
     @Published public var isComparatorWizardPresented: Bool = false
     @Published public var comparatorActiveStep: GuidedComparatorStep = .emptyCup
     @Published public var armedComparatorStep: GuidedComparatorStep? = nil
@@ -1240,7 +1249,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
         }
     }
 
-    /// Re-evaluates existing matching-geometry scans in `history` against `calibratedPrototypes` while preserving raw features.
+    /// Re-evaluates existing matching-geometry scans in `history` strictly under `.signatureLibraryStrict` when baselines update, preserving raw features.
     public func reconcileHistoryWithCalibratedBaselines(forGeometry geometryCondition: String?) {
         guard !history.isEmpty else { return }
         var updatedCurrentResult: ConsumerScanItem?
@@ -1258,7 +1267,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
             let refreshed = classifier.reevaluateExistingItem(
                 existing,
                 calibratedPrototypes: calibratedPrototypes,
-                inferenceModeOverride: selectedInferenceMode
+                inferenceModeOverride: .signatureLibraryStrict
             )
             if refreshed.id == currentResultID {
                 updatedCurrentResult = refreshed
@@ -1270,6 +1279,41 @@ public final class ConsumerScanCoordinator: ObservableObject {
         if let updatedCurrentResult {
             flowStep = .result(updatedCurrentResult)
         }
+    }
+
+    /// Runs non-destructive research reanalysis on an existing physical scan item (`B4-7`),
+    /// returning a separately labeled `ResearchReanalysisDerivative` without modifying `history`, `historyStore`, or Store B.
+    @discardableResult
+    public func runResearchReanalysis(
+        for item: ConsumerScanItem,
+        mode: ConsumerInferenceMode? = nil
+    ) -> ResearchReanalysisDerivative {
+        let targetMode = mode ?? selectedInferenceMode
+        let researchClassifier: OnDeviceAcousticClassifier
+        if targetMode == .multiModalFusion || targetMode == .pureAcousticModeA {
+            researchClassifier = OnDeviceAcousticClassifier(
+                referenceLibrary: ReferenceLiquidProfile.provisionalLibrary,
+                inferenceMode: targetMode
+            )
+        } else {
+            researchClassifier = classifier
+        }
+        let reanalyzed = researchClassifier.reevaluateExistingItem(
+            item,
+            calibratedPrototypes: calibratedPrototypes,
+            inferenceModeOverride: targetMode
+        )
+        let derivative = ResearchReanalysisDerivative(
+            id: UUID(),
+            sourceScanID: item.id,
+            sourceRawWavSHA256: item.rawWavSHA256,
+            requestedMode: targetMode,
+            provenanceTag: "RESEARCH_REANALYSIS_DERIVATIVE_UNVALIDATED",
+            createdAt: Date(),
+            reanalyzedResult: reanalyzed
+        )
+        researchReanalysisDerivatives.insert(derivative, at: 0)
+        return derivative
     }
 
     /// Saves the measured 11D acoustic scattering vector from a scan as a known empirical standard
@@ -1385,6 +1429,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 thumbnailJPEGData: item.thumbnailJPEGData
             )
         } else if let profile = ReferenceLiquidProfile.provisionalLibrary.first(where: { $0.id == targetID }) {
+            // Preserve non-validated status honestly: saving an unvalidated bench reference never fabricates a 95% `.referenceMatch`.
             updatedItem = ConsumerScanItem(
                 id: item.id,
                 scannedAt: item.scannedAt,
@@ -1397,16 +1442,16 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 aeAfWbLockState: item.aeAfWbLockState,
                 targetLockState: item.targetLockState,
                 targetLockScore: item.targetLockScore,
-                gateDecision: "CALIBRATED_KNOWN_STANDARD",
-                rejectionReason: nil,
-                status: .referenceMatch,
-                title: profile.displayName,
-                formulaDisplay: profile.formulaDisplay,
-                statusBadgeText: "Calibrated Standard Saved • 95% Similarity",
-                confidencePercent: 95,
-                scientificNote: "Saved to your iPhone's calibrated acoustic library for \(profile.displayName.lowercased()). Future blind scans in this container will match against this empirical acoustic echo signature.",
-                constituents: profile.constituents,
-                tuneProfile: profile.tuneProfile,
+                gateDecision: "PROVISIONAL_BENCH_STANDARD_SAVED",
+                rejectionReason: "UNVALIDATED_PROVISIONAL_BENCH_ENTRY",
+                status: .unmatchedSignature,
+                title: item.title,
+                formulaDisplay: profile.displayName,
+                statusBadgeText: "Provisional Bench Reference Saved (Unvalidated)",
+                confidencePercent: nil,
+                scientificNote: "Saved as an unvalidated provisional bench reference for \(profile.displayName.lowercased()). Remains ineligible for validated identification until held-out validation and decision authority close.",
+                constituents: [],
+                tuneProfile: item.tuneProfile,
                 measuredPeakHz: item.measuredPeakHz,
                 measuredCentroidHz: item.measuredCentroidHz,
                 measuredDecayDBPerSec: item.measuredDecayDBPerSec,
@@ -1744,7 +1789,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     opticsLocked: lockSnapshot.opticsLocked,
                     calibratedPrototypes: calibratedPrototypes,
                     latePreRollSilence: captureSegment.latePreRollSilenceSamples,
-                    inferenceModeOverride: selectedInferenceMode
+                    inferenceModeOverride: .signatureLibraryStrict
                 )
 
                 // Re-bind receipt strictly onto resultItem.id and preserve read-only audit snapshot
@@ -1785,13 +1830,24 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 )
                 let usableLosses = monitorSnap.insertionLossCurve.compactMap { $0.isUsable ? $0.insertionLossDB : nil }
                 let meanLoss = usableLosses.isEmpty ? nil : (usableLosses.reduce(0.0, +) / Double(usableLosses.count))
+                let matchedAuthority: DecisionReferenceAuthority? = {
+                    guard resultItem.status == .referenceMatch,
+                          resultItem.gateDecision == "LSL_MATCH" else { return nil }
+                    let matchingEntries = resultItem.allCandidateDistances?.first?.profileID
+                    guard let targetID = matchingEntries else { return nil }
+                    return calibratedPrototypes
+                        .filter { $0.targetID == targetID }
+                        .compactMap(\.decisionAuthority)
+                        .first
+                }()
                 let receipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
                     scanItem: resultItem,
                     sampleID: sampleID,
                     txHandshake: boundTXHandshake,
                     rxHandshake: boundRXHandshake,
                     insertionLossMeanDB: meanLoss,
-                    attenuationBinCount: usableLosses.count
+                    attenuationBinCount: usableLosses.count,
+                    decisionAuthority: matchedAuthority
                 )
                 let _ = evaluateConsumerScanWithBoundedReasoning(
                     scanItem: resultItem,
@@ -2086,7 +2142,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 channelA: .defaultAirbornePresent(containerSpec: geometryCondition),
                 channelB: nil,
                 crossChannelAgreement: .singleChannelAOnly,
-                isCandidateStoreBEntryValidated: !calibratedPrototypes.isEmpty
+                isCandidateStoreBEntryValidated: false
             ),
             thresholds: .provisionalDefault,
             mode: .quickScan1

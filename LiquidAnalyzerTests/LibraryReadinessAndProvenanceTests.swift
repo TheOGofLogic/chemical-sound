@@ -1000,6 +1000,423 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         )
         XCTAssertFalse(entry.isDeployable(forConfigID: cfg.configID))
     }
+
+    // MARK: - B4 Tests: Inference Isolation, Simulator Stamping, B4-7 History Immutability & B4-8 Verifiable Authority
+
+    func testB4_1_DefaultClassifierFailsClosedWithoutHeuristicOrProvisionalMatches() throws {
+        let classifier = OnDeviceAcousticClassifier()
+        XCTAssertEqual(classifier.inferenceMode, .signatureLibraryStrict)
+        XCTAssertTrue(classifier.referenceLibrary.isEmpty)
+
+        // Even with clean synthetic water resonance + blue/golden optical frames, default strict classifier abstains
+        let sr = 48_000.0
+        let total = 24_000
+        var waterSamples = [Float](repeating: 0.0002, count: total)
+        for i in 7_200..<total {
+            let dt = Double(i - 7_200) / sr
+            let env = exp(-5.0 * dt)
+            waterSamples[i] = Float(0.22 * env * sin(2.0 * .pi * 2_250.0 * dt))
+        }
+        let noOpticsResult = classifier.classifySamples(samples: waterSamples, inverseFilter: nil)
+        XCTAssertEqual(noOpticsResult.status, .unmatchedSignature)
+        XCTAssertEqual(noOpticsResult.gateDecision, "LSL_UNKNOWN")
+        XCTAssertNotEqual(noOpticsResult.title, "Water")
+    }
+
+    func testB4_2_ProvisionalModelsBlockedAndAggregateCountsCannotSatisfyRuleA8() throws {
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let classifier = OnDeviceAcousticClassifier()
+        let features = ExtractedConsumerFeatures(
+            activeSNRDB: 28.0,
+            peakDBFS: -16.0,
+            clippedSamples: 0,
+            dominantPeakHz: 2_250.0,
+            spectralCentroidHz: 3_100.0,
+            midToHighBandDB: 1.5,
+            decaySlopeDBPerSec: 650.0
+        )
+        let provProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: features,
+            geometryCondition: geom,
+            sourceBatchRunID: "PROV_SINGLE_01",
+            steadyStateSweepCount: 1
+        )
+        let lib = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: [provProto],
+            minSamplesPerClass: 2
+        )
+        XCTAssertTrue(lib.activeDeployableEntries.isEmpty)
+        XCTAssertEqual(lib.entries.first?.validationStatus, .provisionalBench)
+
+        let capID = UUID()
+        let txSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.5) }
+        let rxSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.2) }
+        let dTX = SignalHandoffStageDescriptor(waveformID: "B4_TX", samples: txSamples, sampleRateHz: 48_000.0)
+        let dRX = SignalHandoffStageDescriptor(waveformID: "B4_RX", samples: rxSamples, sampleRateHz: 48_000.0)
+        let txOK = SignalHandshakeEvaluator.verifyTXHandshake(captureID: capID, runID: "B4_RUN", generated: dTX, scheduled: dTX)
+        let rxOK = SignalHandshakeEvaluator.verifyRXLibraryHandshake(captureID: capID, runID: "B4_RUN", rxCaptured: dRX, rxAnalyzed: dRX, rxLibraryInput: dRX, reading: nil)
+
+        let legacyClaim = ConsumerScanItem(
+            id: capID,
+            batchRunID: "B4_RUN",
+            geometryCondition: geom,
+            gateDecision: "PASS_REFERENCE_MATCH",
+            status: .referenceMatch,
+            title: "Water",
+            formulaDisplay: "H₂O",
+            statusBadgeText: "Experimental Reference Match • 88% Similarity",
+            confidencePercent: 88,
+            scientificNote: "Legacy match",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_250.0,
+            measuredCentroidHz: 3_100.0,
+            measuredDecayDBPerSec: 650.0,
+            measuredFeatures: features,
+            topCandidateName: "Water",
+            topCandidateDistance: 0.42,
+            allCandidateDistances: [CandidateScoreEntry(profileID: "H2O_DIST", displayName: "Water", distance: 0.42)]
+        )
+        let receipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
+            scanItem: legacyClaim,
+            sampleID: "B4_PROV_SAMPLE",
+            txHandshake: txOK,
+            rxHandshake: rxOK
+        )
+        XCTAssertFalse(receipt.compatibleProfilesSearched.isEmpty)
+
+        // Aggregate prototype count (3) and non-empty searched profiles MUST NOT satisfy A8
+        let bundle = BoundedReasoningEvaluator.evaluateConsumerScan(
+            scanItem: legacyClaim,
+            searchReceipt: receipt,
+            calibratedPrototypeCount: 3
+        )
+        XCTAssertEqual(bundle.boundedAssessment.interpretationState, .insufficientEvidence)
+        XCTAssertEqual(bundle.boundedAssessment.triggeredAbstentionRule, .ruleA8UnvalidatedSourceBlock)
+        XCTAssertTrue(bundle.boundedAssessment.explanationReceipt.q5WhyOutcome.contains("SLICE1_UNVALIDATED_SOURCE_BLOCKED") || bundle.legacyDecision.reasonCodes.isEmpty == false)
+        XCTAssertEqual(bundle.boundedAssessment.confidenceVector.integrity, .pass)
+    }
+
+    func testB4_3_ModeBSimulatorOutputsLabeledSimulatedAndBlockedFromValidatedIdentification() throws {
+        let core = LiquidAnalyzerContactCore(
+            sampleRateHz: 40_000_000.0,
+            carrierFrequencyHz: 5_000_000.0,
+            containerDiameterMeters: 0.065,
+            gateStartUs: 18.0,
+            gateEndUs: 260.0,
+            detectionThreshold: 0.14
+        )
+        let trace = core.generateSimulatedTrace(liquid: .water, temperatureCelsius: 20.0, snrDb: 34.0, deterministicSeed: 7001)
+        let meas = try XCTUnwrap(core.processAScan(rfSignal: trace, temperatureCelsius: 20.0))
+        let simDecision = try XCTUnwrap(MultiModalFusionClassifier().evaluateModeBContactMeasurement(meas))
+        XCTAssertEqual(simDecision.gateDecision, "SIMULATED_MODE_B_SYNTHETIC_ONLY")
+        XCTAssertTrue(simDecision.statusBadgeText.contains("SIMULATED"))
+        XCTAssertTrue(simDecision.statusBadgeText.contains("Not Physical"))
+
+        let capID = UUID()
+        let txSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.5) }
+        let rxSamples: [Float] = (0..<128).map { Float(sin(2.0 * .pi * 3_000.0 * Double($0) / 48_000.0) * 0.2) }
+        let dTX = SignalHandoffStageDescriptor(waveformID: "B4_SIM_TX", samples: txSamples, sampleRateHz: 48_000.0)
+        let dRX = SignalHandoffStageDescriptor(waveformID: "B4_SIM_RX", samples: rxSamples, sampleRateHz: 48_000.0)
+        let txOK = SignalHandshakeEvaluator.verifyTXHandshake(captureID: capID, runID: "B4_SIM_RUN", generated: dTX, scheduled: dTX)
+        let rxOK = SignalHandshakeEvaluator.verifyRXLibraryHandshake(captureID: capID, runID: "B4_SIM_RUN", rxCaptured: dRX, rxAnalyzed: dRX, rxLibraryInput: dRX, reading: nil)
+
+        let feats = ExtractedConsumerFeatures(
+            activeSNRDB: 30.0, peakDBFS: -18.0, clippedSamples: 0,
+            dominantPeakHz: 2_250.0, spectralCentroidHz: 3_100.0,
+            midToHighBandDB: 1.5, decaySlopeDBPerSec: 650.0
+        )
+        let simItem = ConsumerScanItem(
+            id: capID,
+            batchRunID: "B4_SIM_RUN",
+            gateDecision: simDecision.gateDecision,
+            status: .referenceMatch,
+            title: simDecision.profile.displayName,
+            formulaDisplay: simDecision.profile.formulaDisplay,
+            statusBadgeText: simDecision.statusBadgeText,
+            confidencePercent: simDecision.confidencePercent,
+            scientificNote: simDecision.scientificNote,
+            constituents: [],
+            tuneProfile: simDecision.profile.tuneProfile,
+            measuredPeakHz: 2_250.0,
+            measuredCentroidHz: 3_100.0,
+            measuredDecayDBPerSec: 650.0,
+            measuredFeatures: feats,
+            topCandidateName: "Water",
+            topCandidateDistance: 0.20,
+            allCandidateDistances: [CandidateScoreEntry(profileID: "H2O_DIST", displayName: "Water", distance: 0.20)],
+            fusionAttribution: simDecision.attribution
+        )
+        let simReceipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
+            scanItem: simItem,
+            sampleID: "B4_SIM_SAMPLE",
+            txHandshake: txOK,
+            rxHandshake: rxOK
+        )
+        XCTAssertEqual(simReceipt.decisionAuthority?.origin, .simulatedSynthetic)
+        let bundle = BoundedReasoningEvaluator.evaluateConsumerScan(
+            scanItem: simItem,
+            searchReceipt: simReceipt,
+            calibratedPrototypeCount: 1
+        )
+        XCTAssertEqual(bundle.boundedAssessment.interpretationState, .insufficientEvidence)
+        XCTAssertEqual(bundle.boundedAssessment.triggeredAbstentionRule, .ruleA8UnvalidatedSourceBlock)
+    }
+
+    @MainActor
+    func testB4_4_HistoricalEvidenceImmutabilityInMemoryAndPersistentStorage_B4_7() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_B4_7_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let histURL = tempDir.appendingPathComponent("history.json")
+        let protoURL = tempDir.appendingPathComponent("protos.json")
+        let histStore = ConsumerHistoryStore(fileURL: histURL)
+        let protoStore = CalibratedPrototypeStore(fileURL: protoURL)
+
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let feats = ExtractedConsumerFeatures(
+            activeSNRDB: 26.0, peakDBFS: -20.0, clippedSamples: 0,
+            dominantPeakHz: 2_380.0, spectralCentroidHz: 3_320.0,
+            midToHighBandDB: 2.0, decaySlopeDBPerSec: 720.0
+        )
+        let rawSHA = String(repeating: "f", count: 64)
+        let originalItem = ConsumerScanItem(
+            scanSequenceNumber: 42,
+            batchRunID: "B4_PHYS_RUN",
+            geometryCondition: geom,
+            gateDecision: "LSL_UNKNOWN",
+            rejectionReason: "NO_VALIDATED_MODELS_IN_ACTIVE_LIBRARY",
+            status: .unmatchedSignature,
+            title: "Unknown / Not in Active Library",
+            formulaDisplay: "UNKNOWN",
+            statusBadgeText: "Unknown • Not in Active Library",
+            confidencePercent: nil,
+            scientificNote: "Original physical record.",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_380.0,
+            measuredCentroidHz: 3_320.0,
+            measuredDecayDBPerSec: 720.0,
+            measuredFeatures: feats,
+            rawWavSHA256: rawSHA
+        )
+        histStore.saveAll([originalItem])
+        let benchProto = CalibratedAcousticPrototype(
+            targetID: "H2O_DIST",
+            features: feats,
+            geometryCondition: geom,
+            rawWavSHA256: rawSHA
+        )
+        try protoStore.upsertBaselineVerified(benchProto)
+
+        let historyBytesBefore = try Data(contentsOf: histURL)
+        let protoBytesBefore = try Data(contentsOf: protoURL)
+
+        let coord = ConsumerScanCoordinator(
+            classifier: OnDeviceAcousticClassifier(),
+            historyStore: histStore,
+            prototypeStore: protoStore
+        )
+        XCTAssertEqual(coord.history, [originalItem])
+        XCTAssertEqual(coord.calibratedPrototypes, [benchProto])
+
+        // Switch inference modes repeatedly + run explicit research reanalysis
+        coord.selectedInferenceMode = .multiModalFusion
+        coord.selectedInferenceMode = .pureAcousticModeA
+        coord.selectedInferenceMode = .signatureLibraryStrict
+        let derivative = coord.runResearchReanalysis(for: originalItem, mode: .multiModalFusion)
+
+        // Both in-memory history and serialized disk storage for Store B & History MUST remain identical
+        XCTAssertEqual(coord.history, [originalItem])
+        XCTAssertEqual(coord.history.first?.rawWavSHA256, rawSHA)
+        XCTAssertEqual(coord.history.first?.gateDecision, "LSL_UNKNOWN")
+        XCTAssertEqual(coord.calibratedPrototypes, [benchProto])
+        XCTAssertEqual(try Data(contentsOf: histURL), historyBytesBefore)
+        XCTAssertEqual(try Data(contentsOf: protoURL), protoBytesBefore)
+
+        // Derivative is stored separately with explicit non-validated provenance linking back to sourceScanID
+        XCTAssertEqual(derivative.sourceScanID, originalItem.id)
+        XCTAssertEqual(derivative.sourceRawWavSHA256, rawSHA)
+        XCTAssertEqual(derivative.provenanceTag, "RESEARCH_REANALYSIS_DERIVATIVE_UNVALIDATED")
+        XCTAssertEqual(coord.researchReanalysisDerivatives.count, 1)
+    }
+
+    func testB4_5_VerifiableDecisionAuthorityChecksAllFiveSafeguards_B4_8() throws {
+        let cfg = LSLAcquisitionConfig(
+            configID: "B4_CFG",
+            hardwareDomain: "IPHONE_NATIVE",
+            couplingMode: "AIRBORNE_MODE_A",
+            containerSpec: "CUP_100ML",
+            geometryBounds: "FIXED",
+            preprocessingVersion: "PREP-1.0",
+            featureExtractorVersion: "FEAT-1.0"
+        )
+        let model = LSLClassDistributionModel(
+            featureNames: ["spectral_centroid_hz"],
+            requiredFeatureNames: ["spectral_centroid_hz"],
+            optionalFeatureNames: [],
+            featureExtractionVersion: cfg.featureExtractorVersion,
+            missingValuePolicy: LSLClassDistributionModel.defaultMissingValuePolicy,
+            meanVector: [3_000.0],
+            invCovMatrix: [[0.01]],
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 10,
+            trainingBatchCount: 2
+        )
+        let refs = [
+            LSLVerifiedSampleRef(sampleID: "S1", batchID: "B1", sessionID: "SES1", containerID: "C1", rawWavSHA256: String(repeating: "a", count: 64)),
+            LSLVerifiedSampleRef(sampleID: "S2", batchID: "B2", sessionID: "SES2", containerID: "C1", rawWavSHA256: String(repeating: "b", count: 64))
+        ]
+        func makeEntry(authority: DecisionReferenceAuthority?) -> LSLLibraryEntry {
+            LSLLibraryEntry(
+                entryID: "H2O_DIST",
+                displayName: "Water",
+                familyID: "AQUEOUS",
+                knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H₂O", typicalConstituents: [], nominalConcentrationNote: "Distilled"),
+                acquisitionConfigID: cfg.configID,
+                validationStatus: .validatedDeployable,
+                verifiedSampleRefs: refs,
+                distributionModel: model,
+                admissionAuthority: authority
+            )
+        }
+
+        let validAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "H2O_DIST",
+            admissionAuthorityID: "AUTH-PI-2026-001",
+            validationStatusRaw: "VALIDATED_DEPLOYABLE",
+            isAuthorityRevoked: false,
+            libraryID: "B4_LIB",
+            libraryVersion: "1.0.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: true,
+            origin: .validatedPhysicalLibrary
+        )
+        XCTAssertTrue(makeEntry(authority: validAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+
+        // 1. Authority belongs to wrong entry
+        let wrongEntryAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "OIL_VEG_SOY",
+            admissionAuthorityID: "AUTH-PI-2026-002",
+            validationStatusRaw: "VALIDATED_DEPLOYABLE",
+            isAuthorityRevoked: false,
+            libraryID: "B4_LIB",
+            libraryVersion: "1.0.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: true,
+            origin: .validatedPhysicalLibrary
+        )
+        XCTAssertFalse(makeEntry(authority: wrongEntryAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+
+        // 2. Provisional status even when admissionAuthorityID is populated
+        let provStatusAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "H2O_DIST",
+            admissionAuthorityID: "AUTH-PI-2026-003",
+            validationStatusRaw: "PROVISIONAL_BENCH",
+            isAuthorityRevoked: false,
+            libraryID: "B4_LIB",
+            libraryVersion: "1.0.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: true,
+            origin: .provisionalBench
+        )
+        XCTAssertFalse(makeEntry(authority: provStatusAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+
+        // 3. Revoked authority
+        let revokedAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "H2O_DIST",
+            admissionAuthorityID: "AUTH-PI-2026-004",
+            validationStatusRaw: "VALIDATED_DEPLOYABLE",
+            isAuthorityRevoked: true,
+            libraryID: "B4_LIB",
+            libraryVersion: "1.0.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: true,
+            origin: .validatedPhysicalLibrary
+        )
+        XCTAssertFalse(makeEntry(authority: revokedAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+
+        // 4. Frozen Library version mismatch
+        let staleVersionAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "H2O_DIST",
+            admissionAuthorityID: "AUTH-PI-2026-005",
+            validationStatusRaw: "VALIDATED_DEPLOYABLE",
+            isAuthorityRevoked: false,
+            libraryID: "B4_LIB",
+            libraryVersion: "0.9.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: true,
+            origin: .validatedPhysicalLibrary
+        )
+        XCTAssertFalse(makeEntry(authority: staleVersionAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+
+        // 5. Incompatible measurement conditions
+        let badCondAuth = DecisionReferenceAuthority(
+            entryID: "H2O_DIST",
+            authorizedEntryID: "H2O_DIST",
+            admissionAuthorityID: "AUTH-PI-2026-006",
+            validationStatusRaw: "VALIDATED_DEPLOYABLE",
+            isAuthorityRevoked: false,
+            libraryID: "B4_LIB",
+            libraryVersion: "1.0.0",
+            expectedLibraryVersion: "1.0.0",
+            measurementConditionsCompatible: false,
+            origin: .validatedPhysicalLibrary
+        )
+        XCTAssertFalse(makeEntry(authority: badCondAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: true))
+        XCTAssertFalse(makeEntry(authority: validAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: false))
+
+        // Verify BoundedReasoningEvaluator blocks each invalid authority via Rule A8 and permits only validAuth
+        let profile = LiquidProfile(
+            profileID: "H2O_DIST",
+            liquidLabel: "Water",
+            geometryCondition: "FIXED",
+            couplingMode: "AIRBORNE",
+            featureDistributions: ["peak_frequency_hz": FeatureDistribution(mean: 2_250.0, stdDev: 50.0)]
+        )
+        let bLib = LiquidProfileLibrary(libraryID: "B4_LIB", libraryVersion: "1.0.0", profiles: [profile])
+        let reading = LiquidReading(
+            readingID: "B4_AUTH_READ",
+            resonanceFrequencyHz: 2_250.0,
+            peakFrequencyHz: 2_250.0,
+            normalizedAmplitude: 0.45,
+            geometryCondition: "FIXED",
+            couplingMode: "AIRBORNE",
+            snrDB: 25.0,
+            clippingFraction: 0.0,
+            qualityStatus: .valid
+        )
+        let decision = LiquidLibraryComparator.evaluateSingleReading(reading: reading, library: bLib, mode: .quickScan1)
+        XCTAssertEqual(decision.disposition, .identified)
+
+        let passAssess = BoundedReasoningEvaluator.evaluate(
+            decision: decision,
+            library: bLib,
+            dualChannel: DualChannelEvidenceContext(decisionReferenceAuthority: validAuth)
+        )
+        XCTAssertEqual(passAssess.interpretationState, .identified)
+
+        for badAuth in [wrongEntryAuth, provStatusAuth, revokedAuth, staleVersionAuth, badCondAuth] {
+            let blockedAssess = BoundedReasoningEvaluator.evaluate(
+                decision: decision,
+                library: bLib,
+                dualChannel: DualChannelEvidenceContext(decisionReferenceAuthority: badAuth)
+            )
+            XCTAssertEqual(blockedAssess.interpretationState, .insufficientEvidence)
+            XCTAssertEqual(blockedAssess.triggeredAbstentionRule, .ruleA8UnvalidatedSourceBlock)
+        }
+    }
 }
 
 private enum LSLLibrarySignatureLibraryAliasHelper {

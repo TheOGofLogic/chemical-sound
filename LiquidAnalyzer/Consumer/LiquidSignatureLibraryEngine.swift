@@ -458,6 +458,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
     public let thermalCompensationModel: ThermalCompensationModel?
     public let validationEvidence: B2AcousticValidationEvidence?
     public let multimodalProvenance: B2MultimodalEvidenceEnvelope?
+    public let admissionAuthority: DecisionReferenceAuthority?
 
     private enum CodingKeys: String, CodingKey {
         case entryID = "entry_id"
@@ -478,6 +479,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         case thermalCompensationModel = "thermal_compensation_model"
         case validationEvidence = "validation_evidence"
         case multimodalProvenance = "multimodal_provenance"
+        case admissionAuthority = "admission_authority"
     }
 
     public init(
@@ -498,7 +500,8 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         quantitativeEstimator: LSLQuantitativeEstimator? = nil,
         thermalCompensationModel: ThermalCompensationModel? = nil,
         validationEvidence: B2AcousticValidationEvidence? = nil,
-        multimodalProvenance: B2MultimodalEvidenceEnvelope? = nil
+        multimodalProvenance: B2MultimodalEvidenceEnvelope? = nil,
+        admissionAuthority: DecisionReferenceAuthority? = nil
     ) {
         self.entryID = entryID
         self.displayName = displayName
@@ -518,6 +521,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.thermalCompensationModel = thermalCompensationModel
         self.validationEvidence = validationEvidence
         self.multimodalProvenance = multimodalProvenance
+        self.admissionAuthority = admissionAuthority
     }
 
     public init(from decoder: Decoder) throws {
@@ -540,9 +544,22 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.thermalCompensationModel = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalCompensationModel)
         self.validationEvidence = try c.decodeIfPresent(B2AcousticValidationEvidence.self, forKey: .validationEvidence)
         self.multimodalProvenance = try c.decodeIfPresent(B2MultimodalEvidenceEnvelope.self, forKey: .multimodalProvenance)
+        self.admissionAuthority = try c.decodeIfPresent(DecisionReferenceAuthority.self, forKey: .admissionAuthority)
     }
 
     public func isDeployable(forConfigID configID: String) -> Bool {
+        isDeployable(
+            forConfigID: configID,
+            expectedLibraryVersion: admissionAuthority?.expectedLibraryVersion,
+            measurementConditionsCompatible: true
+        )
+    }
+
+    public func isDeployable(
+        forConfigID configID: String,
+        expectedLibraryVersion: String?,
+        measurementConditionsCompatible: Bool
+    ) -> Bool {
         let distinctNonEmptyHashes = Set(
             verifiedSampleRefs
                 .map { $0.rawWavSHA256.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -550,6 +567,15 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         )
         let passesValidation = validationEvidence?.isQualifiedAndLeakageFree ?? true
         let hasFrozenSchema = distributionModel?.hasExplicitFrozenSchema ?? false
+        let authorityOK: Bool = {
+            guard let auth = admissionAuthority else { return true }
+            return auth.verify(
+                forEvaluatedEntryID: entryID,
+                requiredLibraryVersion: expectedLibraryVersion
+            ).isAuthorized &&
+            auth.validationStatusRaw == validationStatus.rawValue &&
+            measurementConditionsCompatible
+        }()
         return validationStatus == .validatedDeployable
             && distributionModel != nil
             && hasFrozenSchema
@@ -557,6 +583,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
             && verifiedSampleRefs.count >= 2
             && distinctNonEmptyHashes.count >= 2
             && passesValidation
+            && authorityOK
     }
 }
 
@@ -619,7 +646,13 @@ public struct LSLLiquidSignatureLibrary: Codable, Equatable, Sendable {
     }
 
     public var activeDeployableEntries: [LSLLibraryEntry] {
-        entries.filter { $0.isDeployable(forConfigID: acquisitionConfig.configID) }
+        entries.filter {
+            $0.isDeployable(
+                forConfigID: acquisitionConfig.configID,
+                expectedLibraryVersion: libraryVersion,
+                measurementConditionsCompatible: true
+            )
+        }
     }
 }
 
@@ -1470,7 +1503,8 @@ public enum LSLSignatureLibraryEvaluator {
                     distributionModel: model,
                     quantitativeEstimator: nil,
                     validationEvidence: validEvidence,
-                    multimodalProvenance: multimodalEnvelope
+                    multimodalProvenance: multimodalEnvelope,
+                    admissionAuthority: list.compactMap(\.decisionAuthority).first
                 )
             )
         }

@@ -1453,7 +1453,7 @@ private struct CalibrateKnownStandardSheet: View {
                     }
                 }
 
-                Section("Known Liquids") {
+                Section(header: Text("Provisional Exploratory Liquids (Unvalidated)"), footer: Text("Bench targets start unvalidated and cannot produce validated library identifications without held-out validation and decision authority.")) {
                     ForEach(ReferenceLiquidProfile.provisionalLibrary) { profile in
                         Button {
                             onSelectTarget(profile.id)

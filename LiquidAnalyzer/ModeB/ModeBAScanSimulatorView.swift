@@ -62,7 +62,21 @@ public struct ModeBAScanSimulatorView: View {
     // MARK: - 1. Banner
 
     private var scopeHeaderBanner: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.bold))
+                Text("SIMULATED BENCH DATA — NOT A PHYSICAL MEASUREMENT")
+                    .font(.caption2.weight(.heavy))
+            }
+            .foregroundStyle(Color(red: 0.68, green: 0.25, blue: 0.04))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(LiquidAnalyzerPalette.compositionOrange.opacity(0.16))
+            )
+
             HStack(spacing: 8) {
                 Image(systemName: "waveform.path.ecg.rectangle.fill")
                     .font(.headline)
@@ -71,7 +85,7 @@ public struct ModeBAScanSimulatorView: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.24))
             }
-            Text("Simulates direct wall-coupled 5 MHz pulse-echo waves (`c = 2D / (t₂ − t₁)`). Vary glass thickness below to confirm wall-thickness invariance and toggle air bubbles to observe 180° phase inversion.")
+            Text("Simulates synthetic 5 MHz pulse-echo waves (`c = 2D / (t₂ − t₁)`). Outputs are synthetic research previews only and are never written to physical scan history or Store B.")
                 .font(.caption)
                 .foregroundStyle(Color(red: 0.32, green: 0.38, blue: 0.48))
         }
@@ -230,19 +244,19 @@ public struct ModeBAScanSimulatorView: View {
     private var fusionResultCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("MultiModalFusionClassifier Output", systemImage: "atom")
+                Label("Simulated Output (Synthetic Only)", systemImage: "atom")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
                 Spacer()
                 if let dec = fusionDecision {
-                    Text("\(dec.confidencePercent)% Match")
+                    Text("Simulated • \(dec.confidencePercent)% Fit")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
+                        .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(LiquidAnalyzerPalette.resultGreenStart.opacity(0.14))
+                                .fill(LiquidAnalyzerPalette.compositionOrange.opacity(0.14))
                         )
                 }
             }
