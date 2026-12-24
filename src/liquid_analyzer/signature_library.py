@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from .catalog_seed import build_100plus_catalog_entries
+from .library_readiness import is_milk_holdout_excluded
 from .temperature_insignia import (
     TemperatureInsigniaAssessment,
     ThermalCompensationModel,
@@ -347,6 +348,9 @@ class LiquidLibraryEntry:
     thermal_compensation_model: ThermalCompensationModel | None = None
 
     def is_deployable_for(self, config_id: str) -> bool:
+        excluded, _, _ = is_milk_holdout_excluded(self.entry_id, family_id=self.family_id)
+        if excluded:
+            return False
         return (
             self.validation_status == "VALIDATED_DEPLOYABLE"
             and self.distribution_model is not None
@@ -687,6 +691,13 @@ def compile_library_from_verified_samples(
             )
         if sample.entry_id not in entry_by_id:
             raise KeyError(f"Unknown catalog entry_id '{sample.entry_id}'. Add to catalog before compiling.")
+        target_entry = entry_by_id[sample.entry_id]
+        excluded, _, detail = is_milk_holdout_excluded(
+            sample.entry_id,
+            family_id=target_entry.family_id,
+        )
+        if excluded:
+            raise ValueError(detail or "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING")
         grouped.setdefault(sample.entry_id, []).append(sample)
 
     # First pass: compute per-class statistics and leave-one-out normalized distances

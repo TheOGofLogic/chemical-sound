@@ -784,6 +784,7 @@ public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable 
     case validationLeakageDetected(Int)
     case insufficientPositiveControls(have: Int, required: Int)
     case insufficientNegativeControls(have: Int, required: Int)
+    case holdoutMilkExcludedFromTraining(String)
 
     public var errorDescription: String? {
         switch self {
@@ -805,6 +806,8 @@ public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable 
             return "Need at least \(req) held-out positive scans to validate (currently \(have))."
         case .insufficientNegativeControls(let have, let req):
             return "Need at least \(req) negative-control scans from another class to validate (currently \(have))."
+        case .holdoutMilkExcludedFromTraining(let detail):
+            return detail
         }
     }
 }

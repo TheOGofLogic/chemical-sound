@@ -10,15 +10,22 @@ from liquid_analyzer.library_comparator import (
     LiquidProfileLibrary,
 )
 from liquid_analyzer.library_readiness import (
+    EXPECTED_MILK_HOLDOUT_POLICY_SHA256,
+    FROZEN_MILK_HOLDOUT_IDS_V1,
+    HOLDOUT_MILK_REJECTION_CODE,
+    MILK_HOLDOUT_EXCLUSION_SET_ID,
+    MILK_HOLDOUT_POLICY_VERSION,
     ReferenceObservationContext,
     ReferenceProfileProvenance,
     ScannerProvenanceMetadata,
     attach_manual_label,
     attach_scanner_provenance,
+    compute_milk_holdout_policy_sha256,
     create_unidentified_pending_record,
     evaluate_admission_review_eligibility,
     evaluate_library_readiness,
     evaluate_profile_eligibility,
+    is_milk_holdout_excluded,
     revoke_provenance,
 )
 from liquid_analyzer.temperature_insignia import ThermalCompensationModel, ThermalFeatureCurve
@@ -602,6 +609,48 @@ class TestSlice3LibraryReadinessAndProvenance(unittest.TestCase):
         ok_legacy, err_legacy = evaluate_b3_required_schema(schema=legacy_schema, extracted=valid_no_slope)
         self.assertFalse(ok_legacy)
         self.assertEqual(err_legacy, "UNMIGRATED_LEGACY_MODEL_SCHEMA")
+
+    def test_b5_frozen_milk_holdout_policy_sha256_and_secondary_guard(self) -> None:
+        self.assertEqual(MILK_HOLDOUT_EXCLUSION_SET_ID, "LA_B5_MILK_HOLDOUT_V1")
+        self.assertEqual(MILK_HOLDOUT_POLICY_VERSION, "1.0.0")
+        self.assertEqual(HOLDOUT_MILK_REJECTION_CODE, "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING")
+        self.assertEqual(len(FROZEN_MILK_HOLDOUT_IDS_V1), 13)
+        self.assertEqual(
+            FROZEN_MILK_HOLDOUT_IDS_V1,
+            (
+                "BUTTERMILK_KEFIR",
+                "CREAM_HALF_HALF",
+                "CREAM_HEAVY",
+                "MILK",
+                "MILK_2PCT",
+                "MILK_ALMOND",
+                "MILK_COCONUT",
+                "MILK_DAIRY",
+                "MILK_OAT",
+                "MILK_SKIM",
+                "MILK_SOY",
+                "MILK_WHOLE",
+                "WHOLE_MILK",
+            ),
+        )
+        digest = compute_milk_holdout_policy_sha256()
+        self.assertEqual(digest, "09b585c066f689cb2dbfd2d1b26d0a7a79a410a6b2cc42c59bfddb725d7a3261")
+        self.assertEqual(digest, EXPECTED_MILK_HOLDOUT_POLICY_SHA256)
+
+        for eid in FROZEN_MILK_HOLDOUT_IDS_V1:
+            excluded, code, _ = is_milk_holdout_excluded(eid)
+            self.assertTrue(excluded, f"Expected {eid} to be excluded")
+            self.assertEqual(code, HOLDOUT_MILK_REJECTION_CODE)
+
+        # Secondary dairy/prefix guard blocks without altering frozen list/hash
+        sec_excluded, sec_code, _ = is_milk_holdout_excluded("MILK_TEST_NEW", family_id="DAIRY_AND_EMULSIONS")
+        self.assertTrue(sec_excluded)
+        self.assertEqual(sec_code, HOLDOUT_MILK_REJECTION_CODE)
+        self.assertEqual(compute_milk_holdout_policy_sha256(), EXPECTED_MILK_HOLDOUT_POLICY_SHA256)
+
+        allowed, allow_code, _ = is_milk_holdout_excluded("H2O_DIST")
+        self.assertFalse(allowed)
+        self.assertIsNone(allow_code)
 
 
 if __name__ == "__main__":

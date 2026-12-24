@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Primary consumer navigation tabs (`Scan | History | Library | Learn | More`).
@@ -733,6 +734,93 @@ public enum CanonicalReferenceRegistry {
             )
         }
     }
+
+    // MARK: - Scoped B5: Frozen Milk Holdout Exclusion Policy (`LA_B5_MILK_HOLDOUT_V1`)
+
+    public static let milkHoldoutExclusionSetID = "LA_B5_MILK_HOLDOUT_V1"
+    public static let milkHoldoutPolicyVersion = "1.0.0"
+    public static let milkHoldoutRejectionCode = "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"
+    public static let expectedMilkHoldoutPolicySHA256 =
+        "09b585c066f689cb2dbfd2d1b26d0a7a79a410a6b2cc42c59bfddb725d7a3261"
+
+    /// Authoritative sorted v1.0.0 Milk/Dairy catalog IDs and legacy aliases held out from training/admission.
+    /// Never modified dynamically by secondary prefix or family guards.
+    public static let frozenMilkHoldoutIDsV1: [String] = [
+        "BUTTERMILK_KEFIR",
+        "CREAM_HALF_HALF",
+        "CREAM_HEAVY",
+        "MILK",
+        "MILK_2PCT",
+        "MILK_ALMOND",
+        "MILK_COCONUT",
+        "MILK_DAIRY",
+        "MILK_OAT",
+        "MILK_SKIM",
+        "MILK_SOY",
+        "MILK_WHOLE",
+        "WHOLE_MILK"
+    ]
+
+    public static func milkHoldoutCanonicalJSONPayload() -> String {
+        let encodedIDs = frozenMilkHoldoutIDsV1
+            .map { "\"\($0)\"" }
+            .joined(separator: ",")
+        return "{\"exact_excluded_ids_and_aliases\":[\(encodedIDs)],\"exclusion_set_id\":\"\(milkHoldoutExclusionSetID)\",\"version\":\"\(milkHoldoutPolicyVersion)\"}"
+    }
+
+    public static func computeMilkHoldoutPolicySHA256() -> String {
+        let digest = SHA256.hash(data: Data(milkHoldoutCanonicalJSONPayload().utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public struct MilkHoldoutCheckResult: Equatable, Sendable {
+        public let isExcluded: Bool
+        public let isInFrozenV1List: Bool
+        public let triggeredSecondaryGuard: Bool
+        public let reasonCode: String?
+        public let detail: String?
+    }
+
+    /// Evaluates whether `rawID` (and optional `familyID`) is held out from training, enrollment, compilation,
+    /// and Store B / active Library admission under `LA_B5_MILK_HOLDOUT_V1`.
+    public static func checkMilkHoldout(rawID: String, familyID: String? = nil) -> MilkHoldoutCheckResult {
+        let normalized = rawID.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let canonical = resolveCanonicalID(rawID: rawID).canonicalID?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let exactSet = Set(frozenMilkHoldoutIDsV1)
+
+        if exactSet.contains(normalized) || (canonical.map { exactSet.contains($0) } ?? false) {
+            return MilkHoldoutCheckResult(
+                isExcluded: true,
+                isInFrozenV1List: true,
+                triggeredSecondaryGuard: false,
+                reasonCode: milkHoldoutRejectionCode,
+                detail: "\(milkHoldoutRejectionCode): '\(rawID)' is held out under frozen policy \(milkHoldoutExclusionSetID) v\(milkHoldoutPolicyVersion) for unseen unknown testing."
+            )
+        }
+
+        let normFamily = familyID?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        if normalized.hasPrefix("MILK_") || (canonical?.hasPrefix("MILK_") ?? false) || normFamily == "DAIRY_AND_EMULSIONS" {
+            return MilkHoldoutCheckResult(
+                isExcluded: true,
+                isInFrozenV1List: false,
+                triggeredSecondaryGuard: true,
+                reasonCode: milkHoldoutRejectionCode,
+                detail: "\(milkHoldoutRejectionCode): secondary dairy/prefix guard blocked uncatalogued target '\(rawID)' without altering frozen \(milkHoldoutExclusionSetID) v\(milkHoldoutPolicyVersion)."
+            )
+        }
+
+        return MilkHoldoutCheckResult(
+            isExcluded: false,
+            isInFrozenV1List: false,
+            triggeredSecondaryGuard: false,
+            reasonCode: nil,
+            detail: nil
+        )
+    }
+
+    public static func isMilkHoldoutExcluded(rawID: String, familyID: String? = nil) -> Bool {
+        checkMilkHoldout(rawID: rawID, familyID: familyID).isExcluded
+    }
 }
 
 // MARK: - Scoped B2: Provenance, Multimodal Separation & Held-Out Validation Models
@@ -1148,7 +1236,15 @@ public final class CalibratedPrototypeStore: @unchecked Sendable {
 
     /// Replaces any prior baseline sharing `(targetID, geometryCondition)`, writes atomically to disk,
     /// and verifies the persisted record reloads cleanly (throws `CalibrationError.persistenceFailed` on failure).
+    /// Blocks any frozen B5 Milk holdout target before touching persistent Store B state.
     public func upsertBaselineVerified(_ prototype: CalibratedAcousticPrototype) throws {
+        let holdoutCheck = CanonicalReferenceRegistry.checkMilkHoldout(rawID: prototype.targetID)
+        if holdoutCheck.isExcluded {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: prototype.targetID,
+                reason: holdoutCheck.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
         var current = loadAll()
         current.removeAll { existing in
             existing.targetID == prototype.targetID &&

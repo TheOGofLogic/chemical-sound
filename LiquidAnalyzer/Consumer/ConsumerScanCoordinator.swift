@@ -1065,6 +1065,13 @@ public final class ConsumerScanCoordinator: ObservableObject {
         displayName: String,
         placementItems: [String: [ConsumerScanItem]]
     ) throws -> (prototype: CalibratedAcousticPrototype, report: LSLPlacementPairReport) {
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: targetID)
+        if holdout.isExcluded {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: targetID,
+                reason: holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
         let allItems = LSLPlacementPairingEngine.requiredPlacements.flatMap { placementItems[$0] ?? [] }
         guard let agg = BatchSteadyStateFeatureAggregator.aggregate(items: allItems, targetID: targetID) else {
             throw CalibrationError.baselineCaptureFailed(
@@ -1160,6 +1167,13 @@ public final class ConsumerScanCoordinator: ObservableObject {
         items: [ConsumerScanItem],
         targetID: String
     ) throws -> CalibratedAcousticPrototype {
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: targetID)
+        if holdout.isExcluded {
+            throw CalibrationError.baselineCaptureFailed(
+                targetID: targetID,
+                reason: holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
         guard !items.isEmpty else {
             throw CalibrationError.baselineCaptureFailed(
                 targetID: targetID,
@@ -1320,6 +1334,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
     /// (enabling calibrated indirect acoustic inference for blind testing in clear or opaque containers).
     public func teachCalibratedStandard(from item: ConsumerScanItem, targetID: String) {
         guard let features = item.measuredFeatures else { return }
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: targetID)
+        if holdout.isExcluded {
+            consumerAlertMessage = holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            return
+        }
         let resolved = CanonicalReferenceRegistry.resolveCanonicalID(rawID: targetID)
         // Guard against premature training/admission of newly added B1 entries or unresolved legacy aliases
         if resolved.status == .unresolvedMissingConcentration || resolved.status == .unresolvedAmbiguousFormulation {

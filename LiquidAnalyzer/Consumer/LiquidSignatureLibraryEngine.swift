@@ -577,6 +577,7 @@ public struct LSLLibraryEntry: Codable, Equatable, Identifiable, Sendable {
             measurementConditionsCompatible
         }()
         return validationStatus == .validatedDeployable
+            && !CanonicalReferenceRegistry.isMilkHoldoutExcluded(rawID: entryID, familyID: familyID)
             && distributionModel != nil
             && hasFrozenSchema
             && acquisitionConfigID == configID
@@ -1331,7 +1332,8 @@ public enum LSLSignatureLibraryEvaluator {
                 continue
             }
             if p.targetID == CalibratedAcousticPrototype.emptyContainerTargetID ||
-                p.targetID == CalibratedAcousticPrototype.solidSurfaceTargetID {
+                p.targetID == CalibratedAcousticPrototype.solidSurfaceTargetID ||
+                CanonicalReferenceRegistry.isMilkHoldoutExcluded(rawID: p.targetID) {
                 continue
             }
             grouped[p.targetID, default: []].append(p)

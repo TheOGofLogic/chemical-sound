@@ -1482,6 +1482,383 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             XCTAssertEqual(blockedAssess.triggeredAbstentionRule, .ruleA8UnvalidatedSourceBlock)
         }
     }
+
+    // MARK: - B5 Tests: Frozen Milk Holdout Exclusion Policy (LA_B5_MILK_HOLDOUT_V1)
+
+    func testB5_1_FrozenMilkHoldoutPolicyReproducesExactSHA256And13IDs() {
+        XCTAssertEqual(CanonicalReferenceRegistry.milkHoldoutExclusionSetID, "LA_B5_MILK_HOLDOUT_V1")
+        XCTAssertEqual(CanonicalReferenceRegistry.milkHoldoutPolicyVersion, "1.0.0")
+        XCTAssertEqual(CanonicalReferenceRegistry.milkHoldoutRejectionCode, "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING")
+        XCTAssertEqual(CanonicalReferenceRegistry.frozenMilkHoldoutIDsV1.count, 13)
+        XCTAssertEqual(
+            CanonicalReferenceRegistry.frozenMilkHoldoutIDsV1,
+            [
+                "BUTTERMILK_KEFIR",
+                "CREAM_HALF_HALF",
+                "CREAM_HEAVY",
+                "MILK",
+                "MILK_2PCT",
+                "MILK_ALMOND",
+                "MILK_COCONUT",
+                "MILK_DAIRY",
+                "MILK_OAT",
+                "MILK_SKIM",
+                "MILK_SOY",
+                "MILK_WHOLE",
+                "WHOLE_MILK"
+            ]
+        )
+        let recomputedDigest = CanonicalReferenceRegistry.computeMilkHoldoutPolicySHA256()
+        XCTAssertEqual(recomputedDigest, "09b585c066f689cb2dbfd2d1b26d0a7a79a410a6b2cc42c59bfddb725d7a3261")
+        XCTAssertEqual(recomputedDigest, CanonicalReferenceRegistry.expectedMilkHoldoutPolicySHA256)
+
+        for target in CanonicalReferenceRegistry.frozenMilkHoldoutIDsV1 {
+            let res = CanonicalReferenceRegistry.checkMilkHoldout(rawID: target)
+            XCTAssertTrue(res.isExcluded, "Expected \(target) to be excluded")
+            XCTAssertTrue(res.isInFrozenV1List)
+            XCTAssertFalse(res.triggeredSecondaryGuard)
+            XCTAssertEqual(res.reasonCode, "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING")
+        }
+
+        // Refinement 1: secondary prefix/family guard blocks uncatalogued dairy items without mutating frozen v1.0.0 list
+        let sec = CanonicalReferenceRegistry.checkMilkHoldout(rawID: "MILK_EXPERIMENTAL_99", familyID: "DAIRY_AND_EMULSIONS")
+        XCTAssertTrue(sec.isExcluded)
+        XCTAssertFalse(sec.isInFrozenV1List)
+        XCTAssertTrue(sec.triggeredSecondaryGuard)
+        XCTAssertEqual(sec.reasonCode, "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING")
+        XCTAssertEqual(CanonicalReferenceRegistry.computeMilkHoldoutPolicySHA256(), CanonicalReferenceRegistry.expectedMilkHoldoutPolicySHA256)
+
+        XCTAssertFalse(CanonicalReferenceRegistry.isMilkHoldoutExcluded(rawID: "H2O_DIST"))
+        XCTAssertFalse(CanonicalReferenceRegistry.isMilkHoldoutExcluded(rawID: "EMPTY_CONTAINER"))
+    }
+
+    @MainActor
+    func testB5_2_AllTrainingCoordinatorAndStoreBAPIsRejectMilkBeforePersistence() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_B5_2_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let histURL = tempDir.appendingPathComponent("history.json")
+        let protoURL = tempDir.appendingPathComponent("protos.json")
+        let compDir = tempDir.appendingPathComponent("compiler", isDirectory: true)
+        let histStore = ConsumerHistoryStore(fileURL: histURL)
+        let protoStore = CalibratedPrototypeStore(fileURL: protoURL)
+        let compStore = AcousticCompilerStore(directoryURL: compDir, preloadBundledSignatures: false)
+
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let feats = ExtractedConsumerFeatures(
+            activeSNRDB: 28.0, peakDBFS: -18.0, clippedSamples: 0,
+            dominantPeakHz: 2_320.0, spectralCentroidHz: 3_150.0,
+            midToHighBandDB: 2.0, decaySlopeDBPerSec: 710.0
+        )
+        let baseDate = Date(timeIntervalSince1970: 1_766_000_000)
+        let scanItem = ConsumerScanItem(
+            scannedAt: baseDate,
+            scanSequenceNumber: 1,
+            batchRunID: "B5_TRAIN_RUN",
+            geometryCondition: geom,
+            gateDecision: "LSL_UNKNOWN",
+            status: .unmatchedSignature,
+            title: "Unknown / Not in Active Library",
+            formulaDisplay: "UNKNOWN",
+            statusBadgeText: "Unknown",
+            confidencePercent: nil,
+            scientificNote: "Scan observation",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_320.0,
+            measuredCentroidHz: 3_150.0,
+            measuredDecayDBPerSec: 710.0,
+            measuredFeatures: feats,
+            rawWavSHA256: String(repeating: "a", count: 64)
+        )
+        histStore.saveAll([scanItem])
+        let waterProto = CalibratedAcousticPrototype(
+            createdAt: baseDate,
+            targetID: "H2O_DIST",
+            features: feats,
+            geometryCondition: geom,
+            rawWavSHA256: String(repeating: "b", count: 64)
+        )
+        try protoStore.upsertBaselineVerified(waterProto)
+
+        let histBytesBefore = try Data(contentsOf: histURL)
+        let protoBytesBefore = try Data(contentsOf: protoURL)
+
+        let logger = AuditLogger(logFileURL: tempDir.appendingPathComponent("audit.jsonl"))
+        let machine = AcquisitionStateMachine(auditLogger: logger)
+        let acq = AcquisitionCoordinator(stateMachine: machine, auditLogger: logger)
+        let coord = ConsumerScanCoordinator(
+            researchCoordinator: acq,
+            classifier: OnDeviceAcousticClassifier(),
+            historyStore: histStore,
+            prototypeStore: protoStore,
+            compilerStore: compStore
+        )
+
+        let enrollment = SignatureEnrollmentService(store: compStore, policy: .frozen)
+        for milkTarget in ["MILK_WHOLE", "MILK_DAIRY", "WHOLE_MILK", "MILK_2PCT", "CREAM_HEAVY"] {
+            let milkProto = CalibratedAcousticPrototype(targetID: milkTarget, features: feats, geometryCondition: geom)
+            XCTAssertThrowsError(try protoStore.upsertBaselineVerified(milkProto)) { err in
+                XCTAssertTrue(err.localizedDescription.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"))
+            }
+            XCTAssertThrowsError(try coord.teachCalibratedBatchBaselineVerified(items: [scanItem], targetID: milkTarget)) { err in
+                XCTAssertTrue(err.localizedDescription.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"))
+            }
+            XCTAssertThrowsError(try coord.commitPlacementAwarePairVerified(targetID: milkTarget, displayName: "Milk", placementItems: ["P1": [scanItem]])) { err in
+                XCTAssertTrue(err.localizedDescription.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"))
+            }
+            coord.teachCalibratedStandard(from: scanItem, targetID: milkTarget)
+            XCTAssertTrue(coord.consumerAlertMessage?.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING") ?? false)
+
+            let compileRes = coord.enrollAndCompileScans(
+                items: [scanItem],
+                chemicalRecordID: milkTarget,
+                vesselType: "Glass",
+                fillVolumeML: 100.0,
+                temperatureC: 20.0,
+                placementID: "P1"
+            )
+            XCTAssertNil(compileRes.signature)
+            XCTAssertTrue(compileRes.errorMessage?.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING") ?? false)
+
+            XCTAssertThrowsError(try enrollment.beginEnrollment(chemicalRecordID: milkTarget, context: coord.currentAcquisitionContext())) { err in
+                XCTAssertTrue(err.localizedDescription.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"))
+            }
+        }
+
+        // Persistent Store B & History remain byte-for-byte unchanged
+        XCTAssertEqual(coord.calibratedPrototypes, [waterProto])
+        XCTAssertEqual(try Data(contentsOf: protoURL), protoBytesBefore)
+        XCTAssertEqual(try Data(contentsOf: histURL), histBytesBefore)
+    }
+
+    @MainActor
+    func testB5_3_LegacyStoreBMilkEntryCannotDeployAndHistoryPreservedReadOnly() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_B5_3_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let histURL = tempDir.appendingPathComponent("history.json")
+        let protoURL = tempDir.appendingPathComponent("protos.json")
+        let histStore = ConsumerHistoryStore(fileURL: histURL)
+        let protoStore = CalibratedPrototypeStore(fileURL: protoURL)
+
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let feats = ExtractedConsumerFeatures(
+            activeSNRDB: 28.0, peakDBFS: -18.0, clippedSamples: 0,
+            dominantPeakHz: 2_301.1, spectralCentroidHz: 3_154.0,
+            midToHighBandDB: 5.4, decaySlopeDBPerSec: 1_269.0
+        )
+        let legacyMilkScan = ConsumerScanItem(
+            scannedAt: Date(timeIntervalSince1970: 1_765_600_000),
+            scanSequenceNumber: 6,
+            batchRunID: "LEGACY_MILK_SCAN",
+            geometryCondition: geom,
+            gateDecision: "LSL_UNKNOWN",
+            status: .unmatchedSignature,
+            title: "Unknown / Not in Active Library",
+            formulaDisplay: "UNKNOWN",
+            statusBadgeText: "Historical Milk Observation",
+            confidencePercent: nil,
+            scientificNote: "Preserved physical milk scan.",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_301.1,
+            measuredCentroidHz: 3_154.0,
+            measuredDecayDBPerSec: 1_269.0,
+            measuredFeatures: feats,
+            rawWavSHA256: String(repeating: "c", count: 64)
+        )
+        histStore.saveAll([legacyMilkScan])
+
+        // Simulate a legacy MILK_WHOLE prototype pre-existing on disk alongside a valid validation report
+        let legacyMilkProto = CalibratedAcousticPrototype(
+            targetID: "MILK_WHOLE",
+            features: feats,
+            geometryCondition: geom,
+            sourceBatchRunID: "LEGACY_MILK_BATCH",
+            steadyStateSweepCount: 12,
+            rawWavSHA256: String(repeating: "d", count: 64),
+            captureID: UUID(),
+            measurementSessionID: "SES_MILK_TRAIN",
+            physicalSampleID: "PHY_MILK_TRAIN",
+            containerID: "CUP_100ML",
+            acousticValidationReport: B2AcousticValidationEvidence(
+                isIndependentlyValidated: true,
+                trainingCaptureIDs: [UUID()],
+                trainingRawWavSHA256s: [String(repeating: "d", count: 64)],
+                trainingSessionIDs: ["SES_MILK_TRAIN"],
+                trainingPhysicalSampleIDs: ["PHY_MILK_TRAIN"],
+                heldOutValidationCaptureIDs: [UUID()],
+                heldOutValidationRawWavSHA256s: [String(repeating: "e", count: 64)],
+                heldOutValidationSessionIDs: ["SES_MILK_VAL"],
+                heldOutValidationPhysicalSampleIDs: ["PHY_MILK_VAL"],
+                negativeControlPassed: true,
+                validatedAt: Date()
+            )
+        )
+        try protoStore.saveAllVerified([legacyMilkProto])
+
+        let built = LSLSignatureLibraryEvaluator.buildLocalVesselLibrary(
+            geometryCondition: geom,
+            prototypes: protoStore.loadAll(),
+            minSamplesPerClass: 2
+        )
+        XCTAssertTrue(built.activeDeployableEntries.isEmpty)
+        XCTAssertTrue(built.entries.isEmpty)
+
+        // Even a direct LSLLibraryEntry constructed with validationStatus == .validatedDeployable for MILK_WHOLE must refuse deployment
+        let cfg = built.acquisitionConfig
+        let model = LSLClassDistributionModel(
+            featureNames: ["spectral_centroid_hz"],
+            requiredFeatureNames: ["spectral_centroid_hz"],
+            optionalFeatureNames: [],
+            featureExtractionVersion: cfg.featureExtractorVersion,
+            missingValuePolicy: LSLClassDistributionModel.defaultMissingValuePolicy,
+            meanVector: [3_154.0],
+            invCovMatrix: [[0.01]],
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 12,
+            trainingBatchCount: 2
+        )
+        let directMilkEntry = LSLLibraryEntry(
+            entryID: "MILK_WHOLE",
+            displayName: "Whole Milk",
+            familyID: "DAIRY_AND_EMULSIONS",
+            knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "Emulsion", typicalConstituents: [], nominalConcentrationNote: "Dairy"),
+            acquisitionConfigID: cfg.configID,
+            validationStatus: .validatedDeployable,
+            verifiedSampleRefs: [
+                LSLVerifiedSampleRef(sampleID: "M1", batchID: "B1", sessionID: "S1", containerID: "C1", rawWavSHA256: String(repeating: "a", count: 64)),
+                LSLVerifiedSampleRef(sampleID: "M2", batchID: "B2", sessionID: "S2", containerID: "C1", rawWavSHA256: String(repeating: "b", count: 64))
+            ],
+            distributionModel: model
+        )
+        XCTAssertFalse(directMilkEntry.isDeployable(forConfigID: cfg.configID))
+
+        // Historical Milk record stays preserved read-only
+        let logger = AuditLogger(logFileURL: tempDir.appendingPathComponent("audit.jsonl"))
+        let coord = ConsumerScanCoordinator(
+            researchCoordinator: AcquisitionCoordinator(stateMachine: AcquisitionStateMachine(auditLogger: logger), auditLogger: logger),
+            classifier: OnDeviceAcousticClassifier(),
+            historyStore: histStore,
+            prototypeStore: protoStore
+        )
+        XCTAssertEqual(coord.history, [legacyMilkScan])
+    }
+
+    func testB5_4_CompilerValidationBlocksPreExistingPendingMilkSignature() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_B5_4_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let compStore = AcousticCompilerStore(directoryURL: tempDir, preloadBundledSignatures: false)
+        let enrollment = SignatureEnrollmentService(store: compStore, policy: .frozen)
+
+        let stats = FeatureStatistics(
+            mean: [Double?](repeating: 2_300.0, count: AcousticFeatureVector.dimensionCount),
+            standardDeviation: [Double?](repeating: 25.0, count: AcousticFeatureVector.dimensionCount),
+            median: [Double?](repeating: 2_300.0, count: AcousticFeatureVector.dimensionCount),
+            minimum: [Double?](repeating: 2_250.0, count: AcousticFeatureVector.dimensionCount),
+            maximum: [Double?](repeating: 2_350.0, count: AcousticFeatureVector.dimensionCount),
+            validCounts: [Int](repeating: 10, count: AcousticFeatureVector.dimensionCount),
+            featureWeights: [Double](repeating: 1.0, count: AcousticFeatureVector.dimensionCount),
+            varianceFloors: AcousticFeatureVector.defaultVarianceFloors
+        )
+        let pendingMilkSig = AcousticSignature(
+            chemicalRecordID: "MILK_WHOLE",
+            displayLabel: "Milk",
+            statistics: stats,
+            supportedDeviceModels: ["iPhone"],
+            supportedVesselTypes: ["Cup"],
+            supportedCouplingModes: ["AIRBORNE"],
+            excitationProtocolID: "SIG_ESS_v1",
+            trainingAcquisitionIDs: [UUID()],
+            trainingSampleCount: 10,
+            status: .validationPending,
+            isActive: false
+        )
+        try compStore.saveSignature(pendingMilkSig)
+
+        XCTAssertThrowsError(
+            try enrollment.validateAndActivate(
+                signatureID: pendingMilkSig.id,
+                heldOutTargetScans: [],
+                negativeControlScans: []
+            )
+        ) { err in
+            XCTAssertTrue(err.localizedDescription.contains("HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"))
+        }
+        XCTAssertEqual(compStore.signature(id: pendingMilkSig.id)?.isActive, false)
+    }
+
+    func testB5_5_BlindUnknownInferenceHasZeroMilkNameShortcuts() throws {
+        let cfg = LSLAcquisitionConfig(
+            configID: "B5_BLIND_CFG",
+            hardwareDomain: "IPHONE_NATIVE",
+            couplingMode: "AIRBORNE_MODE_A",
+            containerSpec: "CUP_100ML",
+            geometryBounds: "FIXED",
+            preprocessingVersion: "PREP-1.0",
+            featureExtractorVersion: "FEAT-1.0"
+        )
+        let featureNames = ["spectral_centroid_hz", "log_decay_db_per_s"]
+        let waterModel = LSLClassDistributionModel(
+            featureNames: featureNames,
+            requiredFeatureNames: featureNames,
+            optionalFeatureNames: [],
+            featureExtractionVersion: cfg.featureExtractorVersion,
+            missingValuePolicy: LSLClassDistributionModel.defaultMissingValuePolicy,
+            meanVector: [3_300.0, 2.8],
+            invCovMatrix: [[1.0 / (80.0 * 80.0), 0.0], [0.0, 1.0 / (0.15 * 0.15)]],
+            withinClassDispersion: 0.5,
+            matchThreshold: 1.35,
+            ambiguousThreshold: 1.95,
+            minMarginOverRunnerUp: 0.22,
+            trainingSampleCount: 12,
+            trainingBatchCount: 2
+        )
+        let waterEntry = LSLLibraryEntry(
+            entryID: "H2O_DIST",
+            displayName: "Water",
+            familyID: "AQUEOUS",
+            knownReferenceDescription: LSLKnownReferenceDescription(typicalFormula: "H₂O", typicalConstituents: [], nominalConcentrationNote: "Distilled"),
+            acquisitionConfigID: cfg.configID,
+            validationStatus: .validatedDeployable,
+            verifiedSampleRefs: [
+                LSLVerifiedSampleRef(sampleID: "W1", batchID: "B1", sessionID: "S1", containerID: "C1", rawWavSHA256: String(repeating: "a", count: 64)),
+                LSLVerifiedSampleRef(sampleID: "W2", batchID: "B2", sessionID: "S2", containerID: "C1", rawWavSHA256: String(repeating: "b", count: 64))
+            ],
+            distributionModel: waterModel
+        )
+        let lib = LSLLibrarySignatureLibraryAliasHelper.makeLib(cfg: cfg, entries: [waterEntry])
+
+        // 1. Acoustic vector outside H2O_DIST bounds returns UNKNOWN via distance math
+        let oodMilk = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "MILK_WHOLE_CHALLENGE_OOD",
+            scanConfig: cfg,
+            features: ["spectral_centroid_hz": 2_400.0, "log_decay_db_per_s": 3.8],
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(oodMilk.identityResult.status, .unknown)
+
+        // 2. Scan carrying "MILK_WHOLE" in scanID but physically matching H2O_DIST features still resolves via acoustic evidence
+        // (proving zero label/name shortcutting during blind inference)
+        let acousticWaterMatch = LSLSignatureLibraryEvaluator.evaluate(
+            scanID: "MILK_WHOLE_BLIND_VECTOR_TEST",
+            scanConfig: cfg,
+            features: ["spectral_centroid_hz": 3_305.0, "log_decay_db_per_s": 2.81],
+            qcPassed: true,
+            library: lib
+        )
+        XCTAssertEqual(acousticWaterMatch.identityResult.status, .match)
+        XCTAssertEqual(acousticWaterMatch.identityResult.matchedEntryID, "H2O_DIST")
+    }
 }
 
 private enum LSLLibrarySignatureLibraryAliasHelper {

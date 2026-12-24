@@ -291,6 +291,77 @@ class TestLiquidSignatureLibrary(unittest.TestCase):
         self.assertIsNone(res.known_reference_description)
         self.assertGreaterEqual(len(res.identity_result.plausible_candidates), 1)
 
+    def test_05_b5_milk_holdout_blocks_compilation_and_deployment_without_inference_shortcut(self) -> None:
+        cfg = _make_config()
+        rng = np.random.default_rng(55)
+        water_samples = _make_verified_samples(
+            cfg,
+            entry_id="H2O_DIST",
+            center={"dominant_peak_hz": 2300.0, "decay_db_per_s": 85.0},
+            rng=rng,
+            n=6,
+        )
+        milk_samples = _make_verified_samples(
+            cfg,
+            entry_id="MILK_WHOLE",
+            center={"dominant_peak_hz": 1900.0, "decay_db_per_s": 120.0},
+            rng=rng,
+            n=6,
+        )
+        feature_names = ["dominant_peak_hz", "decay_db_per_s"]
+
+        with self.assertRaisesRegex(ValueError, "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"):
+            compile_library_from_verified_samples(
+                library_id="LSL_B5_REJECT",
+                library_version="1.0.0",
+                acquisition_config=cfg,
+                verified_samples=water_samples + milk_samples,
+                feature_names=feature_names,
+            )
+
+        lib = compile_library_from_verified_samples(
+            library_id="LSL_B5_WATER_ONLY",
+            library_version="1.0.0",
+            acquisition_config=cfg,
+            verified_samples=water_samples,
+            feature_names=feature_names,
+        )
+        # Even if a stored catalog entry for MILK_WHOLE were marked VALIDATED_DEPLOYABLE in JSON, is_deployable_for rejects it
+        from copy import deepcopy
+        milk_entry = deepcopy(next(e for e in lib.entries if e.entry_id == "MILK_WHOLE"))
+        milk_entry.validation_status = "VALIDATED_DEPLOYABLE"
+        milk_entry.acquisition_config_id = cfg.config_id
+        milk_entry.distribution_model = lib.active_entries[0].distribution_model
+        milk_entry.verified_sample_refs = list(lib.active_entries[0].verified_sample_refs)
+        self.assertFalse(milk_entry.is_deployable_for(cfg.config_id))
+        self.assertTrue(lib.verify_integrity())
+
+        # Blind inference uses zero name shortcuts: Milk-named scan far from Water -> UNKNOWN; near Water -> MATCH H2O_DIST
+        ood_res = evaluate_unknown_scan(
+            AcousticScanObservation(
+                scan_id="MILK_WHOLE_CHALLENGE_OOD",
+                acquisition_config=cfg,
+                features={"dominant_peak_hz": 1900.0, "decay_db_per_s": 120.0},
+                qc_passed=True,
+                temperature_c=24.0,
+            ),
+            lib,
+        )
+        self.assertEqual(ood_res.identity_result.status, "UNKNOWN")
+
+        near_res = evaluate_unknown_scan(
+            AcousticScanObservation(
+                scan_id="MILK_WHOLE_CHALLENGE_NEAR_WATER",
+                acquisition_config=cfg,
+                features={"dominant_peak_hz": 2300.0, "decay_db_per_s": 85.0},
+                qc_passed=True,
+                temperature_c=24.0,
+            ),
+            lib,
+        )
+        self.assertEqual(near_res.identity_result.status, "MATCH")
+        self.assertEqual(near_res.identity_result.matched_entry_id, "H2O_DIST")
+
 
 if __name__ == "__main__":
     unittest.main()

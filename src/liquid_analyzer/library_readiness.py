@@ -12,6 +12,8 @@ Strict Slice 3 Boundaries:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import hashlib
+import json
 import math
 from typing import Any
 
@@ -854,6 +856,80 @@ class CanonicalReferenceRegistry:
             status=CanonicalReferenceResolutionStatus.UNRESOLVED_AMBIGUOUS_FORMULATION,
             reason=f"B1_UNRESOLVED_REFERENCE_ID:{normalized}",
         )
+
+
+# ---------------------------------------------------------------------------
+# Scoped B5: Frozen Milk Holdout Exclusion Policy (LA_B5_MILK_HOLDOUT_V1)
+# ---------------------------------------------------------------------------
+
+MILK_HOLDOUT_EXCLUSION_SET_ID = "LA_B5_MILK_HOLDOUT_V1"
+MILK_HOLDOUT_POLICY_VERSION = "1.0.0"
+HOLDOUT_MILK_REJECTION_CODE = "HOLDOUT_MILK_EXCLUDED_FROM_TRAINING"
+EXPECTED_MILK_HOLDOUT_POLICY_SHA256 = (
+    "09b585c066f689cb2dbfd2d1b26d0a7a79a410a6b2cc42c59bfddb725d7a3261"
+)
+
+FROZEN_MILK_HOLDOUT_IDS_V1: tuple[str, ...] = (
+    "BUTTERMILK_KEFIR",
+    "CREAM_HALF_HALF",
+    "CREAM_HEAVY",
+    "MILK",
+    "MILK_2PCT",
+    "MILK_ALMOND",
+    "MILK_COCONUT",
+    "MILK_DAIRY",
+    "MILK_OAT",
+    "MILK_SKIM",
+    "MILK_SOY",
+    "MILK_WHOLE",
+    "WHOLE_MILK",
+)
+
+
+def compute_milk_holdout_policy_sha256() -> str:
+    payload = json.dumps(
+        {
+            "exclusion_set_id": MILK_HOLDOUT_EXCLUSION_SET_ID,
+            "version": MILK_HOLDOUT_POLICY_VERSION,
+            "exact_excluded_ids_and_aliases": list(FROZEN_MILK_HOLDOUT_IDS_V1),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def is_milk_holdout_excluded(
+    raw_id: str,
+    family_id: _B1Optional[str] = None,
+) -> tuple[bool, _B1Optional[str], _B1Optional[str]]:
+    normalized = raw_id.strip().upper()
+    canonical = CanonicalReferenceRegistry.resolve_canonical_reference_id(raw_id).canonical_id
+    norm_canon = canonical.strip().upper() if canonical else None
+    frozen_set = frozenset(FROZEN_MILK_HOLDOUT_IDS_V1)
+
+    if normalized in frozen_set or (norm_canon is not None and norm_canon in frozen_set):
+        return (
+            True,
+            HOLDOUT_MILK_REJECTION_CODE,
+            (
+                f"{HOLDOUT_MILK_REJECTION_CODE}: '{raw_id}' is held out under frozen policy "
+                f"{MILK_HOLDOUT_EXCLUSION_SET_ID} v{MILK_HOLDOUT_POLICY_VERSION}."
+            ),
+        )
+
+    norm_family = (family_id or "").strip().upper()
+    if normalized.startswith("MILK_") or (norm_canon is not None and norm_canon.startswith("MILK_")) or norm_family == "DAIRY_AND_EMULSIONS":
+        return (
+            True,
+            HOLDOUT_MILK_REJECTION_CODE,
+            (
+                f"{HOLDOUT_MILK_REJECTION_CODE}: secondary dairy/prefix guard blocked '{raw_id}' "
+                f"without altering frozen {MILK_HOLDOUT_EXCLUSION_SET_ID} v{MILK_HOLDOUT_POLICY_VERSION}."
+            ),
+        )
+
+    return False, None, None
 
 
 # ---------------------------------------------------------------------------

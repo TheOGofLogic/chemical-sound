@@ -587,6 +587,12 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
         chemicalRecordID: String,
         context: AcquisitionContext
     ) throws -> EnrollmentSession {
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: chemicalRecordID)
+        if holdout.isExcluded {
+            throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
+                holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
         guard store.chemicalRecord(id: chemicalRecordID) != nil else {
             throw CompilerEnrollmentError.missingChemicalRecord(chemicalRecordID)
         }
@@ -632,6 +638,12 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
 
     /// Compiles accepted acquisitions into a candidate signature locked at `.validationPending` (`isActive = false`).
     public func compileSignature(from session: inout EnrollmentSession) throws -> AcousticSignature {
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: session.chemicalRecordID)
+        if holdout.isExcluded {
+            throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
+                holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
         let acquisitions = store.fetchAcquisitions(ids: session.acquisitionIDs)
         let accepted = acquisitions.filter {
             $0.qualityDecision == .accepted &&
@@ -690,6 +702,12 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
     ) throws -> ValidationReport {
         guard var signature = store.signature(id: signatureID) else {
             throw CompilerEnrollmentError.signatureNotFound(signatureID)
+        }
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: signature.chemicalRecordID)
+        if holdout.isExcluded {
+            throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
+                holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
         }
         guard signature.status == .validationPending else {
             throw CompilerEnrollmentError.signatureNotAwaitingValidation(signature.status)

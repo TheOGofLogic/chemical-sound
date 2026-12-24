@@ -1100,7 +1100,7 @@ public struct ActiveLibraryBrowserView: View {
     private static let coreBenchItems: [CoreBenchItem] = [
         CoreBenchItem(id: CalibratedAcousticPrototype.emptyContainerTargetID, number: 1, role: .control, displayName: "Control • Empty Cup / Glass", subtitle: "Dry vessel ΔH baseline control (not a liquid)", isB1AdmissionLocked: false),
         CoreBenchItem(id: "H2O_DIST", number: 2, role: .liquid, displayName: "Water (Distilled)", subtitle: "Distilled / purified water reference", isB1AdmissionLocked: false),
-        CoreBenchItem(id: "MILK_WHOLE", number: 3, role: .liquid, displayName: "Milk", subtitle: "Dairy milk (~3.25% fat)", isB1AdmissionLocked: false),
+        CoreBenchItem(id: "MILK_WHOLE", number: 3, role: .liquid, displayName: "Milk", subtitle: "Dairy milk (~3.25% fat) • Held out under B5 (Unknown Challenge Only)", isB1AdmissionLocked: true),
         CoreBenchItem(id: "OIL_VEG_SOY", number: 4, role: .liquid, displayName: "Vegetable Oil (Soybean)", subtitle: "Refined soybean / vegetable oil • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
         CoreBenchItem(id: CanonicalReferenceRegistry.hydrogenPeroxide3PctID, number: 5, role: .liquid, displayName: "Hydrogen Peroxide (3%)", subtitle: "3% aqueous H₂O₂ • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
         CoreBenchItem(id: CanonicalReferenceRegistry.simpleSyrupID, number: 6, role: .liquid, displayName: "Simple Syrup", subtitle: "Simple sucrose syrup • B1 ID only (Locked until B2–B5)", isB1AdmissionLocked: true),
@@ -1950,6 +1950,10 @@ public struct ActiveLibraryBrowserView: View {
                     } else {
                         ForEach(filteredEntries) { entry in
                             let pairedProto = protoByID[entry.entryID]
+                            let isMilkExcluded = CanonicalReferenceRegistry.isMilkHoldoutExcluded(
+                                rawID: entry.entryID,
+                                familyID: entry.familyID
+                            )
                             HStack(alignment: .center, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(entry.displayName)
@@ -1957,7 +1961,11 @@ public struct ActiveLibraryBrowserView: View {
                                     Text("\(entry.entryID) • \(entry.knownReferenceDescription?.typicalFormula ?? entry.familyID)")
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
-                                    if let p = pairedProto {
+                                    if isMilkExcluded {
+                                        Text("Held Out Under B5 (Excluded from Training & Admission)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                    } else if let p = pairedProto {
                                         let sub0 = p.features.subBandShapeDB.first ?? 0.0
                                         Text(
                                             String(
@@ -1974,14 +1982,14 @@ public struct ActiveLibraryBrowserView: View {
                                 Button {
                                     pairCurrentInput(to: entry.entryID, displayName: entry.displayName)
                                 } label: {
-                                    Text(pairedProto != nil ? "Re-Pair" : "Pair")
+                                    Text(isMilkExcluded ? "Held Out" : (pairedProto != nil ? "Re-Pair" : "Pair"))
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .background(
                                             Capsule().fill(
-                                                pending.isEmpty
+                                                (pending.isEmpty || isMilkExcluded)
                                                     ? Color.secondary.opacity(0.35)
                                                     : (pairedProto != nil
                                                         ? LiquidAnalyzerPalette.resultGreenStart
@@ -1990,7 +1998,7 @@ public struct ActiveLibraryBrowserView: View {
                                         )
                                 }
                                 .buttonStyle(.borderless)
-                                .disabled(pending.isEmpty)
+                                .disabled(pending.isEmpty || isMilkExcluded)
                             }
                             .padding(.vertical, 3)
                         }
