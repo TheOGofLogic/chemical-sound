@@ -1057,6 +1057,14 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         let txOK = SignalHandshakeEvaluator.verifyTXHandshake(captureID: capID, runID: "B4_RUN", generated: dTX, scheduled: dTX)
         let rxOK = SignalHandshakeEvaluator.verifyRXLibraryHandshake(captureID: capID, runID: "B4_RUN", rxCaptured: dRX, rxAnalyzed: dRX, rxLibraryInput: dRX, reading: nil)
 
+        let validTempInsignia = TemperatureInsigniaEvaluator.assessPassiveBounds(
+            temperatureC: 20.0,
+            secondaryTemperatureC: 20.0,
+            anchorStable: true,
+            hasConflictingEvidence: false,
+            minTempC: 15.0,
+            maxTempC: 30.0
+        )
         let legacyClaim = ConsumerScanItem(
             id: capID,
             batchRunID: "B4_RUN",
@@ -1076,7 +1084,8 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             measuredFeatures: features,
             topCandidateName: "Water",
             topCandidateDistance: 0.42,
-            allCandidateDistances: [CandidateScoreEntry(profileID: "H2O_DIST", displayName: "Water", distance: 0.42)]
+            allCandidateDistances: [CandidateScoreEntry(profileID: "H2O_DIST", displayName: "Water", distance: 0.42)],
+            temperatureInsignia: validTempInsignia
         )
         let receipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
             scanItem: legacyClaim,
@@ -1127,6 +1136,14 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             dominantPeakHz: 2_250.0, spectralCentroidHz: 3_100.0,
             midToHighBandDB: 1.5, decaySlopeDBPerSec: 650.0
         )
+        let simTempInsignia = TemperatureInsigniaEvaluator.assessPassiveBounds(
+            temperatureC: 20.0,
+            secondaryTemperatureC: 20.0,
+            anchorStable: true,
+            hasConflictingEvidence: false,
+            minTempC: 15.0,
+            maxTempC: 30.0
+        )
         let simItem = ConsumerScanItem(
             id: capID,
             batchRunID: "B4_SIM_RUN",
@@ -1146,7 +1163,8 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             topCandidateName: "Water",
             topCandidateDistance: 0.20,
             allCandidateDistances: [CandidateScoreEntry(profileID: "H2O_DIST", displayName: "Water", distance: 0.20)],
-            fusionAttribution: simDecision.attribution
+            fusionAttribution: simDecision.attribution,
+            temperatureInsignia: simTempInsignia
         )
         let simReceipt = SignalHandshakeEvaluator.buildConsumerScanReceipt(
             scanItem: simItem,
@@ -1182,7 +1200,9 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             midToHighBandDB: 2.0, decaySlopeDBPerSec: 720.0
         )
         let rawSHA = String(repeating: "f", count: 64)
+        let fixedDate = Date(timeIntervalSince1970: 1_766_000_000)
         let originalItem = ConsumerScanItem(
+            scannedAt: fixedDate,
             scanSequenceNumber: 42,
             batchRunID: "B4_PHYS_RUN",
             geometryCondition: geom,
@@ -1204,6 +1224,7 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         )
         histStore.saveAll([originalItem])
         let benchProto = CalibratedAcousticPrototype(
+            createdAt: fixedDate,
             targetID: "H2O_DIST",
             features: feats,
             geometryCondition: geom,
