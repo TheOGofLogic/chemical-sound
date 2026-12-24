@@ -1057,13 +1057,15 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         let txOK = SignalHandshakeEvaluator.verifyTXHandshake(captureID: capID, runID: "B4_RUN", generated: dTX, scheduled: dTX)
         let rxOK = SignalHandshakeEvaluator.verifyRXLibraryHandshake(captureID: capID, runID: "B4_RUN", rxCaptured: dRX, rxAnalyzed: dRX, rxLibraryInput: dRX, reading: nil)
 
-        let validTempInsignia = TemperatureInsigniaEvaluator.assessPassiveBounds(
-            temperatureC: 20.0,
-            secondaryTemperatureC: 20.0,
-            anchorStable: true,
-            hasConflictingEvidence: false,
-            minTempC: 15.0,
-            maxTempC: 30.0
+        let validTempInsignia = TemperatureInsigniaAssessment(
+            state: .valid,
+            measuredTemperatureC: 20.0,
+            referenceTemperatureC: 20.0,
+            validatedRangeC: [15.0, 30.0],
+            temperatureOffsetC: 0.0,
+            appliedCorrectionsByFeature: [:],
+            reasonCodes: [],
+            statusSummary: "Valid calibrated thermal range."
         )
         let legacyClaim = ConsumerScanItem(
             id: capID,
@@ -1136,13 +1138,15 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
             dominantPeakHz: 2_250.0, spectralCentroidHz: 3_100.0,
             midToHighBandDB: 1.5, decaySlopeDBPerSec: 650.0
         )
-        let simTempInsignia = TemperatureInsigniaEvaluator.assessPassiveBounds(
-            temperatureC: 20.0,
-            secondaryTemperatureC: 20.0,
-            anchorStable: true,
-            hasConflictingEvidence: false,
-            minTempC: 15.0,
-            maxTempC: 30.0
+        let simTempInsignia = TemperatureInsigniaAssessment(
+            state: .valid,
+            measuredTemperatureC: 20.0,
+            referenceTemperatureC: 20.0,
+            validatedRangeC: [15.0, 30.0],
+            temperatureOffsetC: 0.0,
+            appliedCorrectionsByFeature: [:],
+            reasonCodes: [],
+            statusSummary: "Valid calibrated thermal range."
         )
         let simItem = ConsumerScanItem(
             id: capID,
