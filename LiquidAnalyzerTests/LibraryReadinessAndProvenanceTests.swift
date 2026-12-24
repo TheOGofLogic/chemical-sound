@@ -1025,7 +1025,6 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
 
     func testB4_2_ProvisionalModelsBlockedAndAggregateCountsCannotSatisfyRuleA8() throws {
         let geom = GeometryTestCondition.stationary15InBaseline.rawValue
-        let classifier = OnDeviceAcousticClassifier()
         let features = ExtractedConsumerFeatures(
             activeSNRDB: 28.0,
             peakDBFS: -16.0,
@@ -1215,7 +1214,11 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         let historyBytesBefore = try Data(contentsOf: histURL)
         let protoBytesBefore = try Data(contentsOf: protoURL)
 
+        let logger = AuditLogger(logFileURL: tempDir.appendingPathComponent("audit.jsonl"))
+        let machine = AcquisitionStateMachine(auditLogger: logger)
+        let acq = AcquisitionCoordinator(stateMachine: machine, auditLogger: logger)
         let coord = ConsumerScanCoordinator(
+            researchCoordinator: acq,
             classifier: OnDeviceAcousticClassifier(),
             historyStore: histStore,
             prototypeStore: protoStore
@@ -1378,24 +1381,61 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertFalse(makeEntry(authority: validAuth).isDeployable(forConfigID: cfg.configID, expectedLibraryVersion: "1.0.0", measurementConditionsCompatible: false))
 
         // Verify BoundedReasoningEvaluator blocks each invalid authority via Rule A8 and permits only validAuth
+        let specFreqs = [1_500.0, 3_000.0, 6_000.0, 9_000.0]
+        let specLosses = [2.0, 4.0, 6.0, 8.0]
+        let spectrumPts = try zip(specFreqs, specLosses).map { f, l in
+            try AttenuationPoint(
+                frequencyHz: f,
+                transmittedAmplitude: 1.0,
+                receivedAmplitude: pow(10.0, -l / 20.0),
+                insertionLossDB: l,
+                snrDB: 26.0,
+                qualityOutcome: .pass
+            )
+        }
         let profile = LiquidProfile(
             profileID: "H2O_DIST",
             liquidLabel: "Water",
-            geometryCondition: "FIXED",
-            couplingMode: "AIRBORNE",
-            featureDistributions: ["peak_frequency_hz": FeatureDistribution(mean: 2_250.0, stdDev: 50.0)]
+            geometryCondition: "FIXED_JIG_V1",
+            couplingMode: "DIRECT_CONTACT",
+            featureDistributions: [
+                "resonance_frequency_hz": GaussianFeatureDistribution(mean: 12_300.0, standardDeviation: 150.0, weight: 0.12, critical: false, minimumSimilarity: 0.60),
+                "peak_frequency_hz": GaussianFeatureDistribution(mean: 12_345.0, standardDeviation: 150.0, weight: 0.10, critical: false, minimumSimilarity: 0.60),
+                "normalized_amplitude": GaussianFeatureDistribution(mean: 0.500, standardDeviation: 0.03, weight: 0.12, critical: true, minimumSimilarity: 0.70),
+                "insertion_loss_db": GaussianFeatureDistribution(mean: 6.0206, standardDeviation: 0.25, weight: 0.10, critical: false, minimumSimilarity: 0.60),
+                "time_of_flight_seconds": GaussianFeatureDistribution(mean: 0.0012345, standardDeviation: 0.000010, weight: 0.15, critical: true, minimumSimilarity: 0.75),
+                "waveform_shape_score": GaussianFeatureDistribution(mean: 0.980, standardDeviation: 0.02, weight: 0.13, critical: true, minimumSimilarity: 0.85),
+                "thermal_time_constant_seconds": GaussianFeatureDistribution(mean: 1.2345, standardDeviation: 0.05, weight: 0.08, critical: false, minimumSimilarity: 0.60)
+            ],
+            attenuationSpectrum: SpectrumDistribution(
+                frequenciesHz: specFreqs,
+                means: specLosses,
+                standardDeviations: [0.25, 0.25, 0.25, 0.25],
+                weight: 0.20,
+                critical: true,
+                minimumSimilarity: 0.80
+            )
         )
         let bLib = LiquidProfileLibrary(libraryID: "B4_LIB", libraryVersion: "1.0.0", profiles: [profile])
         let reading = LiquidReading(
             readingID: "B4_AUTH_READ",
-            resonanceFrequencyHz: 2_250.0,
-            peakFrequencyHz: 2_250.0,
-            normalizedAmplitude: 0.45,
-            geometryCondition: "FIXED",
-            couplingMode: "AIRBORNE",
-            snrDB: 25.0,
-            clippingFraction: 0.0,
-            qualityStatus: .valid
+            temperatureC: 20.0,
+            secondaryTemperatureC: 20.0,
+            temperatureAnchorStable: true,
+            resonanceFrequencyHz: 12_300.0,
+            peakFrequencyHz: 12_345.0,
+            transmittedAmplitude: 1.0,
+            receivedAmplitude: 0.500,
+            normalizedAmplitude: 0.500,
+            insertionLossDB: 6.0206,
+            attenuationSpectrum: spectrumPts,
+            timeOfFlightSeconds: 0.0012345,
+            waveformShapeScore: 0.980,
+            thermalResponse: ThermalResponseFingerprint(thermalTimeConstantSeconds: 1.2345),
+            geometryCondition: "FIXED_JIG_V1",
+            couplingMode: "DIRECT_CONTACT",
+            snrDB: 26.0,
+            clippingFraction: 0.0
         )
         let decision = LiquidLibraryComparator.evaluateSingleReading(reading: reading, library: bLib, mode: .quickScan1)
         XCTAssertEqual(decision.disposition, .identified)
