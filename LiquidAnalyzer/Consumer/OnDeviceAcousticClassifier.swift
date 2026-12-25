@@ -171,17 +171,42 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
         // 2. Independent Audio Signal Quality Verification (`INVALID_MEASUREMENT` — never deletes raw telemetry)
         let hasInverseDeconv = (inverseFilter != nil && !(inverseFilter?.isEmpty ?? true))
-        let insufficientFrames = samples.count < (preRollFrames + activeFrames / 2)
+        let frameCheck = Self.validateCaptureFrameRequirements(
+            samples: samples,
+            sampleRateHz: sampleRateHz,
+            preRollFrames: preRollFrames,
+            activeFrames: activeFrames
+        )
+        let invalidAcousticReason = features.invalidMeasurementReason ?? frameCheck.invalidReason
+        let hasInvalidMeasurement = !features.hasValidAcousticMeasurement || invalidAcousticReason != nil
         let hasClipping = features.clippedSamples > 8
         let hasLowActiveSNR = features.activeSNRDB < minimumSNRDB
         let hasLowTailSNR = hasInverseDeconv && features.tailSNRDB < 2.2
 
-        if insufficientFrames || hasClipping || hasLowActiveSNR || hasLowTailSNR {
+        if hasInvalidMeasurement || hasClipping || hasLowActiveSNR || hasLowTailSNR {
             let reasonNote: String
             let machineReason: String
-            if insufficientFrames {
-                reasonNote = "The audio capture ended early before completing the test sweep. Hold steady in a quiet spot and try again."
-                machineReason = "INSUFFICIENT_CAPTURE_FRAMES: \(samples.count) frames"
+            if let invalidReason = invalidAcousticReason ?? (!features.hasValidAcousticMeasurement ? "INVALID_ACOUSTIC_MEASUREMENT" : nil) {
+                switch invalidReason {
+                case "INVALID_FRAME_CONFIGURATION":
+                    reasonNote = "Audio capture timing configuration was invalid. Reset scan timing settings and try again."
+                    machineReason = "INVALID_FRAME_CONFIGURATION: preRoll=\(preRollFrames), active=\(activeFrames)"
+                case "INVALID_SAMPLE_RATE":
+                    reasonNote = "Audio sample rate was invalid or unsupported. Reinitialize audio capture and try again."
+                    machineReason = "INVALID_SAMPLE_RATE: \(sampleRateHz) Hz"
+                case "FRAME_BOUNDARY_OVERFLOW":
+                    reasonNote = "Audio capture frame boundaries exceeded supported limits. Reset scan timing settings and try again."
+                    machineReason = "FRAME_BOUNDARY_OVERFLOW: preRoll=\(preRollFrames), active=\(activeFrames)"
+                case "EMPTY_RECORDING":
+                    reasonNote = "No audio frames were recorded during the scan. Hold steady near the container and try again."
+                    machineReason = "EMPTY_RECORDING: 0 frames"
+                case "NON_FINITE_SAMPLES":
+                    reasonNote = "Recorded audio contained corrupted non-finite samples. Reinitialize audio capture and try again."
+                    machineReason = "NON_FINITE_SAMPLES: \(samples.count) frames"
+                default:
+                    reasonNote = "The audio capture ended early before completing the test sweep. Hold steady in a quiet spot and try again."
+                    machineReason = "INSUFFICIENT_CAPTURE_FRAMES: \(samples.count) frames"
+                }
             } else if hasClipping {
                 reasonNote = "The sound reflection was too loud or clipped. Lower your volume slightly and try again."
                 machineReason = String(
@@ -1902,6 +1927,86 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
     // MARK: - Raw Physical Feature Extraction (Repeatability Gate R1)
 
+    private static func validateCaptureFrameRequirements(
+        samples: [Float],
+        sampleRateHz: Double,
+        preRollFrames: Int,
+        activeFrames: Int
+    ) -> (invalidReason: String?, requiredTotalFrames: Int) {
+        // 1. Reject negative pre-roll and non-positive active-frame configs immediately (never clamp to zero).
+        guard preRollFrames >= 0, activeFrames > 0 else {
+            return ("INVALID_FRAME_CONFIGURATION", 0)
+        }
+        // 2. Reject non-finite or non-positive sample rates.
+        guard sampleRateHz.isFinite, sampleRateHz > 0.0 else {
+            return ("INVALID_SAMPLE_RATE", 0)
+        }
+        // 3. Checked overflow arithmetic; reject immediately on overflow without using wrapped .partialValue.
+        let minRequiredActive = max(2, activeFrames / 2)
+        let reqSum = preRollFrames.addingReportingOverflow(minRequiredActive)
+        let fullSum = preRollFrames.addingReportingOverflow(activeFrames)
+        guard !reqSum.overflow, !fullSum.overflow else {
+            return ("FRAME_BOUNDARY_OVERFLOW", 0)
+        }
+        // 4. Empty recording.
+        guard !samples.isEmpty else {
+            return ("EMPTY_RECORDING", reqSum.partialValue)
+        }
+        // 5. Corrupted non-finite samples.
+        if samples.contains(where: { !$0.isFinite }) {
+            return ("NON_FINITE_SAMPLES", reqSum.partialValue)
+        }
+        // 6. Insufficient capture frames.
+        if samples.count < reqSum.partialValue {
+            return ("INSUFFICIENT_CAPTURE_FRAMES", reqSum.partialValue)
+        }
+        return (nil, reqSum.partialValue)
+    }
+
+    private static func invalidPlaceholderFeatures(
+        reason: String,
+        visual: VisualContextSummary,
+        vision: VisionFeatureVector,
+        opticsLocked: Bool
+    ) -> ExtractedConsumerFeatures {
+        ExtractedConsumerFeatures(
+            activeSNRDB: 0.0,
+            activeRMSDBFS: -120.0,
+            peakDBFS: -120.0,
+            clippedSamples: 0,
+            dominantPeakHz: 0.0,
+            primaryPeakAmplitudeDB: -120.0,
+            secondaryPeaksHz: [],
+            secondaryPeakAmplitudesDB: [],
+            spectralCentroidHz: 0.0,
+            midToHighBandDB: 0.0,
+            decaySlopeDBPerSec: 0.0,
+            highFreqBubbleScatterDB: 0.0,
+            spectralFlatness: 0.0,
+            peakProminenceDB: 0.0,
+            cavityMultipathDB: 0.0,
+            subBandShapeDB: [],
+            echoReturnDB: -120.0,
+            echoRMSDBFS: -120.0,
+            tailSNRDB: 0.0,
+            alignmentOffsetSamples: 0,
+            echoArrivalDelayMs: 0.0,
+            intraScanPersistenceRatio: 0.0,
+            featureVectorChecksum: "00000000",
+            opticalCenterBrightness: visual.innerBrightness,
+            opticalInteriorContrast: visual.innerSpatialContrast,
+            opticalRimContrast: visual.rimContrast,
+            opticsLocked: opticsLocked,
+            latePreRollNoiseDBFS: -120.0,
+            preRollExcessHFDB: 0.0,
+            modalVector: nil,
+            visionFeatures: vision.hasCameraFrame ? vision : nil,
+            spectralEnvelopeDB: nil,
+            hasValidAcousticMeasurement: false,
+            invalidMeasurementReason: reason
+        )
+    }
+
     public func extractFeatures(
         samples: [Float],
         inverseFilter: [Float]?,
@@ -1914,39 +2019,18 @@ public struct OnDeviceAcousticClassifier: Sendable {
         opticsLocked: Bool = false,
         latePreRollSilence: [Float]? = nil
     ) -> ExtractedConsumerFeatures {
-        guard !samples.isEmpty else {
-            return ExtractedConsumerFeatures(
-                activeSNRDB: 0.0,
-                activeRMSDBFS: -120.0,
-                peakDBFS: -120.0,
-                clippedSamples: 0,
-                dominantPeakHz: 0.0,
-                primaryPeakAmplitudeDB: -120.0,
-                secondaryPeaksHz: [],
-                secondaryPeakAmplitudesDB: [],
-                spectralCentroidHz: 0.0,
-                midToHighBandDB: 0.0,
-                decaySlopeDBPerSec: 0.0,
-                highFreqBubbleScatterDB: 0.0,
-                spectralFlatness: 0.0,
-                peakProminenceDB: 0.0,
-                cavityMultipathDB: 0.0,
-                subBandShapeDB: [],
-                echoReturnDB: -120.0,
-                echoRMSDBFS: -120.0,
-                tailSNRDB: 0.0,
-                alignmentOffsetSamples: 0,
-                echoArrivalDelayMs: 0.0,
-                intraScanPersistenceRatio: 0.0,
-                featureVectorChecksum: "00000000",
-                opticalCenterBrightness: visual.innerBrightness,
-                opticalInteriorContrast: visual.innerSpatialContrast,
-                opticalRimContrast: visual.rimContrast,
-                opticsLocked: opticsLocked,
-                latePreRollNoiseDBFS: -120.0,
-                preRollExcessHFDB: 0.0,
-                modalVector: nil,
-                hasValidAcousticMeasurement: false
+        let frameCheck = Self.validateCaptureFrameRequirements(
+            samples: samples,
+            sampleRateHz: sampleRateHz,
+            preRollFrames: preRollFrames,
+            activeFrames: activeFrames
+        )
+        if let invalidReason = frameCheck.invalidReason {
+            return Self.invalidPlaceholderFeatures(
+                reason: invalidReason,
+                visual: visual,
+                vision: vision,
+                opticsLocked: opticsLocked
             )
         }
 
@@ -1961,7 +2045,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
 
         var preEnd = max(1, min(samples.count, preRollFrames))
         var actStart = min(samples.count, preRollFrames)
-        var actEnd = min(samples.count, preRollFrames + max(1, activeFrames))
+        var actEnd = actStart + min(samples.count - actStart, activeFrames)
 
         var preRMS = Self.segmentRMS(samples, start: 0, end: preEnd)
         var actRMS = actEnd > actStart ? Self.segmentRMS(samples, start: actStart, end: actEnd) : 0.0
@@ -2025,7 +2109,7 @@ public struct OnDeviceAcousticClassifier: Sendable {
             // 2. Recompute pre-roll & active sweep RMS using the clean LATE pre-roll silence window
             // (eliminating both Sweep-1-to-Sweep-2 early pre-roll bleed and post-tail late-echo contamination)
             let alignedActStart = max(0, min(samples.count - 1, peakIdx - (inv.count - 1)))
-            let alignedActEnd = min(samples.count, alignedActStart + max(1, activeFrames))
+            let alignedActEnd = alignedActStart + min(samples.count - alignedActStart, activeFrames)
             alignmentOffsetSamples = alignedActStart - preRollFrames
 
             let lateBounds = WarmBatchAudioEngine.extractLatePreRollSilenceBounds(

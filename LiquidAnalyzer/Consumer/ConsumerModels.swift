@@ -337,6 +337,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
     /// 64-bin uniform-resolution log-magnitude spectral envelope (1,200–7,600 Hz, 100 Hz/bin) for bounded shift-invariant NCC.
     public let spectralEnvelopeDB: [Double]?
     public let hasValidAcousticMeasurement: Bool
+    public let invalidMeasurementReason: String?
 
     public init(
         activeSNRDB: Double,
@@ -371,7 +372,8 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         modalVector: ModalVector4? = nil,
         visionFeatures: VisionFeatureVector? = nil,
         spectralEnvelopeDB: [Double]? = nil,
-        hasValidAcousticMeasurement: Bool = true
+        hasValidAcousticMeasurement: Bool = true,
+        invalidMeasurementReason: String? = nil
     ) {
         self.activeSNRDB = activeSNRDB
         self.activeRMSDBFS = activeRMSDBFS
@@ -406,6 +408,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.visionFeatures = visionFeatures
         self.spectralEnvelopeDB = spectralEnvelopeDB
         self.hasValidAcousticMeasurement = hasValidAcousticMeasurement
+        self.invalidMeasurementReason = invalidMeasurementReason
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -442,6 +445,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         case visionFeatures
         case spectralEnvelopeDB
         case hasValidAcousticMeasurement
+        case invalidMeasurementReason
     }
 
     public init(from decoder: Decoder) throws {
@@ -482,6 +486,7 @@ public struct ExtractedConsumerFeatures: Codable, Equatable, Sendable {
         self.visionFeatures = try c.decodeIfPresent(VisionFeatureVector.self, forKey: .visionFeatures)
         self.spectralEnvelopeDB = try c.decodeIfPresent([Double].self, forKey: .spectralEnvelopeDB)
         self.hasValidAcousticMeasurement = try c.decodeIfPresent(Bool.self, forKey: .hasValidAcousticMeasurement) ?? true
+        self.invalidMeasurementReason = try c.decodeIfPresent(String.self, forKey: .invalidMeasurementReason)
     }
 }
 

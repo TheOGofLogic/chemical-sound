@@ -1859,6 +1859,250 @@ final class LibraryReadinessAndProvenanceTests: XCTestCase {
         XCTAssertEqual(acousticWaterMatch.identityResult.status, .match)
         XCTAssertEqual(acousticWaterMatch.identityResult.matchedEntryID, "H2O_DIST")
     }
+
+    // MARK: - Short-Recording Guard Regression Tests (C1–C10)
+
+    private func makeCleanToneBuffer(
+        totalSamples: Int,
+        preRollFrames: Int = 7_200,
+        toneHz: Double = 2_650.0,
+        sampleRateHz: Double = 48_000.0,
+        amplitude: Float = 0.25
+    ) -> [Float] {
+        var buf = [Float](repeating: 0.0, count: totalSamples)
+        for i in 0..<totalSamples {
+            if i >= preRollFrames {
+                let t = Double(i - preRollFrames) / sampleRateHz
+                let env = Float(exp(-12.0 * t))
+                buf[i] = amplitude * env * Float(sin(2.0 * Double.pi * toneHz * t))
+            } else {
+                // Low-level deterministic dither (~ -85 dBFS) so pre-roll has a finite noise floor
+                buf[i] = (i % 2 == 0) ? 5e-5 : -5e-5
+            }
+        }
+        return buf
+    }
+
+    func testShortGuard_C1ToC5_EmptyAndShortBoundariesFailClosedWithoutSyntheticPeak() {
+        let classifier = OnDeviceAcousticClassifier()
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+
+        // C1: Empty buffer (0 samples)
+        let c1Feat = classifier.extractFeatures(samples: [], inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertFalse(c1Feat.hasValidAcousticMeasurement)
+        XCTAssertEqual(c1Feat.invalidMeasurementReason, "EMPTY_RECORDING")
+        XCTAssertEqual(c1Feat.dominantPeakHz, 0.0)
+        let c1Res = classifier.classifySamples(samples: [], inverseFilter: nil, geometryCondition: geom, calibratedPrototypes: [], inferenceModeOverride: .signatureLibraryStrict)
+        XCTAssertEqual(c1Res.status, .unclearScan)
+        XCTAssertEqual(c1Res.gateDecision, "REJECTED_SIGNAL_QUALITY")
+        XCTAssertTrue(c1Res.rejectionReason?.hasPrefix("EMPTY_RECORDING") ?? false)
+
+        // C2 (1 & 64 samples), C3 (7_200 exact preRoll), C4 (7_201 preRoll + 1), C5 (11_999 sub-threshold)
+        for count in [1, 64, 7_200, 7_201, 11_999] {
+            let tone = makeCleanToneBuffer(totalSamples: count, preRollFrames: 7_200)
+            let feat = classifier.extractFeatures(samples: tone, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+            XCTAssertFalse(feat.hasValidAcousticMeasurement, "Expected failure for count=\(count)")
+            XCTAssertEqual(feat.invalidMeasurementReason, "INSUFFICIENT_CAPTURE_FRAMES", "count=\(count)")
+            XCTAssertEqual(feat.dominantPeakHz, 0.0, "C4 must not emit synthetic 2,220 Hz fallback (count=\(count))")
+            XCTAssertNotEqual(feat.dominantPeakHz, 2_220.0, "count=\(count)")
+
+            let scanRes = classifier.classifySamples(
+                samples: tone,
+                inverseFilter: nil,
+                sampleRateHz: 48_000.0,
+                preRollFrames: 7_200,
+                activeFrames: 9_600,
+                geometryCondition: geom,
+                calibratedPrototypes: [],
+                inferenceModeOverride: .signatureLibraryStrict
+            )
+            XCTAssertEqual(scanRes.status, .unclearScan)
+            XCTAssertEqual(scanRes.gateDecision, "REJECTED_SIGNAL_QUALITY")
+            XCTAssertTrue(scanRes.rejectionReason?.hasPrefix("INSUFFICIENT_CAPTURE_FRAMES") ?? false)
+            XCTAssertFalse(scanRes.measuredFeatures?.hasValidAcousticMeasurement ?? true)
+        }
+    }
+
+    func testShortGuard_C6aAndC6b_ExactThresholdSeparatesFrameGateFromSignalQuality() {
+        let classifier = OnDeviceAcousticClassifier()
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+
+        // C6a: Exact 12_000-sample threshold + valid clean 2,650 Hz tone -> valid finite features
+        let valid12k = makeCleanToneBuffer(totalSamples: 12_000, preRollFrames: 7_200, toneHz: 2_650.0, amplitude: 0.25)
+        let f6a = classifier.extractFeatures(samples: valid12k, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertTrue(f6a.hasValidAcousticMeasurement)
+        XCTAssertNil(f6a.invalidMeasurementReason)
+        XCTAssertTrue(f6a.spectralCentroidHz.isFinite && f6a.spectralCentroidHz > 0.0)
+        XCTAssertTrue(f6a.dominantPeakHz.isFinite)
+        XCTAssertEqual(f6a.dominantPeakHz, 2_650.0, accuracy: 40.0)
+        XCTAssertTrue(f6a.decaySlopeDBPerSec.isFinite && f6a.decaySlopeDBPerSec > 0.0)
+        XCTAssertTrue(f6a.peakDBFS.isFinite)
+        XCTAssertTrue(f6a.activeSNRDB.isFinite && f6a.activeSNRDB > 20.0)
+        XCTAssertNotEqual(f6a.featureVectorChecksum, "00000000")
+
+        // C6b: Exact 12_000-sample threshold + poor signal quality (digital silence & excess clipping)
+        // Must clear the frame-count check cleanly yet STILL reject on signal quality (never INSUFFICIENT_CAPTURE_FRAMES)
+        let silent12k = [Float](repeating: 0.0, count: 12_000)
+        let f6bSilent = classifier.extractFeatures(samples: silent12k, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertNil(f6bSilent.invalidMeasurementReason)
+        let r6bSilent = classifier.classifySamples(
+            samples: silent12k,
+            inverseFilter: nil,
+            sampleRateHz: 48_000.0,
+            preRollFrames: 7_200,
+            activeFrames: 9_600,
+            geometryCondition: geom,
+            calibratedPrototypes: [],
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(r6bSilent.status, .unclearScan)
+        XCTAssertEqual(r6bSilent.gateDecision, "REJECTED_SIGNAL_QUALITY")
+        XCTAssertFalse(r6bSilent.rejectionReason?.contains("INSUFFICIENT_CAPTURE_FRAMES") ?? true)
+        XCTAssertTrue(r6bSilent.rejectionReason?.hasPrefix("LOW_ACTIVE_SNR") ?? false)
+
+        let clipped12k = makeCleanToneBuffer(totalSamples: 12_000, preRollFrames: 7_200, toneHz: 2_650.0, amplitude: 1.0)
+        let r6bClipped = classifier.classifySamples(
+            samples: clipped12k,
+            inverseFilter: nil,
+            sampleRateHz: 48_000.0,
+            preRollFrames: 7_200,
+            activeFrames: 9_600,
+            geometryCondition: geom,
+            calibratedPrototypes: [],
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(r6bClipped.status, .unclearScan)
+        XCTAssertEqual(r6bClipped.gateDecision, "REJECTED_SIGNAL_QUALITY")
+        XCTAssertTrue(r6bClipped.rejectionReason?.hasPrefix("ADC_CLIPPING") ?? false)
+    }
+
+    func testShortGuard_C7ToC9_ValidDeconvAndNegativeConfigAndOverflowAndBadRateAndNonFinite() {
+        let classifier = OnDeviceAcousticClassifier()
+        let geom = GeometryTestCondition.stationary15InBaseline.rawValue
+        let valid24k = makeCleanToneBuffer(totalSamples: 24_000, preRollFrames: 7_200, toneHz: 2_650.0, amplitude: 0.25)
+
+        // C7: Normal 24_000-sample direct + deconvolution path extraction remains valid
+        let f7Direct = classifier.extractFeatures(samples: valid24k, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertTrue(f7Direct.hasValidAcousticMeasurement)
+        XCTAssertNil(f7Direct.invalidMeasurementReason)
+        XCTAssertEqual(f7Direct.dominantPeakHz, 2_650.0, accuracy: 40.0)
+
+        let synthInv = [Float](repeating: 0.01, count: 600)
+        let f7Deconv = classifier.extractFeatures(samples: valid24k, inverseFilter: synthInv, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertTrue(f7Deconv.hasValidAcousticMeasurement)
+        XCTAssertNil(f7Deconv.invalidMeasurementReason)
+
+        // C8a: Negative preRollFrames (-100) with BOTH short and normal 24_000 buffers -> immediate INVALID_FRAME_CONFIGURATION (never clamped to 0)
+        for buf in [makeCleanToneBuffer(totalSamples: 100, preRollFrames: 0), valid24k] {
+            let f8a = classifier.extractFeatures(samples: buf, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: -100, activeFrames: 9_600)
+            XCTAssertFalse(f8a.hasValidAcousticMeasurement)
+            XCTAssertEqual(f8a.invalidMeasurementReason, "INVALID_FRAME_CONFIGURATION")
+            let r8a = classifier.classifySamples(
+                samples: buf,
+                inverseFilter: nil,
+                sampleRateHz: 48_000.0,
+                preRollFrames: -100,
+                activeFrames: 9_600,
+                geometryCondition: geom,
+                calibratedPrototypes: [],
+                inferenceModeOverride: .signatureLibraryStrict
+            )
+            XCTAssertEqual(r8a.status, .unclearScan)
+            XCTAssertEqual(r8a.gateDecision, "REJECTED_SIGNAL_QUALITY")
+            XCTAssertTrue(r8a.rejectionReason?.hasPrefix("INVALID_FRAME_CONFIGURATION") ?? false)
+        }
+
+        // C8b: Non-positive activeFrames (0 and -50) -> immediate INVALID_FRAME_CONFIGURATION
+        for badActive in [0, -50] {
+            let f8b = classifier.extractFeatures(samples: valid24k, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: badActive)
+            XCTAssertFalse(f8b.hasValidAcousticMeasurement)
+            XCTAssertEqual(f8b.invalidMeasurementReason, "INVALID_FRAME_CONFIGURATION")
+        }
+
+        // C8c: Arithmetic overflow (Int.max - 10, 9_600) and (7_200, Int.max) -> immediate FRAME_BOUNDARY_OVERFLOW without wrapping
+        for (pre, act) in [(Int.max - 10, 9_600), (7_200, Int.max)] {
+            let f8c = classifier.extractFeatures(samples: valid24k, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: pre, activeFrames: act)
+            XCTAssertFalse(f8c.hasValidAcousticMeasurement)
+            XCTAssertEqual(f8c.invalidMeasurementReason, "FRAME_BOUNDARY_OVERFLOW")
+            let r8c = classifier.classifySamples(
+                samples: valid24k,
+                inverseFilter: nil,
+                sampleRateHz: 48_000.0,
+                preRollFrames: pre,
+                activeFrames: act,
+                geometryCondition: geom,
+                calibratedPrototypes: [],
+                inferenceModeOverride: .signatureLibraryStrict
+            )
+            XCTAssertEqual(r8c.status, .unclearScan)
+            XCTAssertEqual(r8c.gateDecision, "REJECTED_SIGNAL_QUALITY")
+            XCTAssertTrue(r8c.rejectionReason?.hasPrefix("FRAME_BOUNDARY_OVERFLOW") ?? false)
+        }
+
+        // C9: Invalid sample rates & non-finite samples fail closed cleanly
+        for badRate in [0.0, -48_000.0, Double.nan, Double.infinity] {
+            let f9Rate = classifier.extractFeatures(samples: valid24k, inverseFilter: nil, sampleRateHz: badRate, preRollFrames: 7_200, activeFrames: 9_600)
+            XCTAssertFalse(f9Rate.hasValidAcousticMeasurement)
+            XCTAssertEqual(f9Rate.invalidMeasurementReason, "INVALID_SAMPLE_RATE")
+        }
+
+        var nanBuf = valid24k
+        nanBuf[8_000] = Float.nan
+        let f9NaN = classifier.extractFeatures(samples: nanBuf, inverseFilter: nil, sampleRateHz: 48_000.0, preRollFrames: 7_200, activeFrames: 9_600)
+        XCTAssertFalse(f9NaN.hasValidAcousticMeasurement)
+        XCTAssertEqual(f9NaN.invalidMeasurementReason, "NON_FINITE_SAMPLES")
+
+        var infBuf = valid24k
+        infBuf[9_000] = Float.infinity
+        let r9Inf = classifier.classifySamples(
+            samples: infBuf,
+            inverseFilter: nil,
+            sampleRateHz: 48_000.0,
+            preRollFrames: 7_200,
+            activeFrames: 9_600,
+            geometryCondition: geom,
+            calibratedPrototypes: [],
+            inferenceModeOverride: .signatureLibraryStrict
+        )
+        XCTAssertEqual(r9Inf.status, .unclearScan)
+        XCTAssertEqual(r9Inf.gateDecision, "REJECTED_SIGNAL_QUALITY")
+        XCTAssertTrue(r9Inf.rejectionReason?.hasPrefix("NON_FINITE_SAMPLES") ?? false)
+    }
+
+    func testShortGuard_C10_SerializationLegacyDecodingAndB1ToB5Parity() throws {
+        let classifier = OnDeviceAcousticClassifier()
+        let shortFeat = classifier.extractFeatures(
+            samples: makeCleanToneBuffer(totalSamples: 7_200, preRollFrames: 7_200),
+            inverseFilter: nil,
+            sampleRateHz: 48_000.0,
+            preRollFrames: 7_200,
+            activeFrames: 9_600
+        )
+        XCTAssertFalse(shortFeat.hasValidAcousticMeasurement)
+        XCTAssertEqual(shortFeat.invalidMeasurementReason, "INSUFFICIENT_CAPTURE_FRAMES")
+
+        // Round-trip preserves invalidMeasurementReason and stays excluded from canonical map & aggregation
+        let encoded = try JSONEncoder().encode(shortFeat)
+        let decoded = try JSONDecoder().decode(ExtractedConsumerFeatures.self, from: encoded)
+        XCTAssertFalse(decoded.hasValidAcousticMeasurement)
+        XCTAssertEqual(decoded.invalidMeasurementReason, "INSUFFICIENT_CAPTURE_FRAMES")
+        XCTAssertTrue(LSLSignatureLibraryEvaluator.canonicalFeatureMap(from: decoded).isEmpty)
+
+        // Legacy JSON omitting invalidMeasurementReason must still decode cleanly (nil)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var legacyObj = obj
+        legacyObj.removeValue(forKey: "invalidMeasurementReason")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObj)
+        let legacyDecoded = try JSONDecoder().decode(ExtractedConsumerFeatures.self, from: legacyData)
+        XCTAssertFalse(legacyDecoded.hasValidAcousticMeasurement)
+        XCTAssertNil(legacyDecoded.invalidMeasurementReason)
+
+        // B5 holdout digest remains invariant
+        XCTAssertEqual(
+            CanonicalReferenceRegistry.computeMilkHoldoutPolicySHA256(),
+            CanonicalReferenceRegistry.expectedMilkHoldoutPolicySHA256
+        )
+    }
 }
 
 private enum LSLLibrarySignatureLibraryAliasHelper {
