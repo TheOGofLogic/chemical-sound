@@ -22,7 +22,7 @@ concurrency:
 jobs:
   ios-testflight-build:
     name: Swift XCTest & Signed TestFlight Upload (macOS)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 35
     env:
       BUNDLE_ID: "org.chemicalsound.acquisition"
@@ -33,9 +33,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Record macOS, Xcode & Swift toolchain manifest
+      - name: Select newest installed Xcode & record toolchain manifest
         run: |
           set -euo pipefail
+          NEWEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$NEWEST_XCODE" ]; then
+            sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          fi
           {
             echo "=== LIQUID ANALYZER GITHUB ACTIONS TOOLCHAIN MANIFEST ==="
             echo "Commit: ${{ github.sha }}"
