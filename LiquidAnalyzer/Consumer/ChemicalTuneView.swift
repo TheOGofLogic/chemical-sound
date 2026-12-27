@@ -73,12 +73,13 @@ public struct ChemicalTuneView: View {
                 Spacer(minLength: 20)
 
                 // Formula & Explanation
+                let activeProfile = ChemicalTuneSynthesizer.uniqueLiquidSignature(for: item)
                 VStack(spacing: 8) {
-                    Text(item.tuneProfile.formulaDisplay)
+                    Text(activeProfile.formulaDisplay)
                         .font(.system(size: 36, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
 
-                    Text(item.tuneProfile.subtitle)
+                    Text(activeProfile.subtitle)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(
                             LinearGradient(
@@ -103,7 +104,7 @@ public struct ChemicalTuneView: View {
                         )
                         .padding(.top, 2)
 
-                    Text(item.tuneProfile.mappingSummary)
+                    Text(activeProfile.mappingSummary)
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.74))
                         .multilineTextAlignment(.center)

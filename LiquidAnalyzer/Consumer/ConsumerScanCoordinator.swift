@@ -194,6 +194,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var lastCompilerStatusBanner: String? = nil
     @Published public private(set) var lastSpokenPhrase: String? = nil
     @Published public private(set) var lastVoiceSessionError: String? = nil
+    @Published public private(set) var storedMusicalSignatures: [LiquidMusicalSignatureRecord] = []
     @Published public var testModeParameters: TestModeParameters
     @Published public private(set) var latestWaveformMonitorRecord: WaveformMonitorCaptureRecord? = nil
     @Published public private(set) var latestBoundedAssessment: BoundedReasoningAssessment? = nil
@@ -277,6 +278,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
         self.compilerChemicalRecords = resolvedCompilerStore.allChemicalRecords()
         self.compilerSignatures = resolvedCompilerStore.loadAllSignatures()
         self.compilerAcquisitions = resolvedCompilerStore.loadAllAcquisitions()
+        self.storedMusicalSignatures = self.tunePlayer.libraryStore.loadAll()
 
         resolvedCam.onAutoTargetLocked = { [weak self] in
             guard let self, self.autoScanWhenSteady, case .aim = self.flowStep else { return }
@@ -458,6 +460,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
 
     public func clearAllCompilerModels() {
         try? compilerStore.clearAllCompilerData()
+        tunePlayer.libraryStore.clearAll()
+        storedMusicalSignatures = []
         lastCompilerStatusBanner = nil
         reloadCompilerState()
     }
@@ -2047,6 +2051,13 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     searchReceipt: receipt,
                     dualChannel: nil
                 )
+
+                // Store the unique liquid musical sound & 3D acoustic coordinates in the library
+                // strictly when a liquid is validated & identified (never for Unknown / Empty / Invalid).
+                if ChemicalTunePlayer.canPlayMusicalNote(for: resultItem) {
+                    _ = try? tunePlayer.libraryStore.storeIdentifiedSignature(for: resultItem)
+                    storedMusicalSignatures = tunePlayer.libraryStore.loadAll()
+                }
 
                 // Preserve EVERY scan (including rejected quality & non-liquid controls) — never silently drop!
                 history.insert(resultItem, at: 0)

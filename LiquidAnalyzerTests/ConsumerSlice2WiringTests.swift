@@ -584,4 +584,68 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         XCTAssertTrue(lines[0].contains("test_mode_provenance,operator_ambient_temp_c,operator_thermometer_source,operator_humidity_pct,operator_liquid_temp_c,operator_distance_mm,operator_stand_height_mm,operator_vessel_id,operator_fill_volume_ml,operator_dry_cup_mass_g,operator_gross_mass_g,operator_net_liquid_mass_g,operator_cup_marker_intact,operator_notes"))
         XCTAssertTrue(lines[1].contains("OPERATOR_LOGGED_METADATA,23.70,COUNTER_PROBE,41.0,,10.0,40.0,CUP_01,0.0,97.8,97.8,0.0,true,Dry empty fixture check"))
     }
+
+    // MARK: - Build 52: Strict Silent-When-Unknown, Unique Liquid Musical Signatures & Library Storage
+
+    func testMusicalNote_SilentWhenUnknownAndUniqueStoredInLibraryPerLiquid() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_MUSIC_LIB_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let synth = ChemicalTuneSynthesizer(sampleRateHz: 48_000.0, durationSeconds: 1.0)
+        let store = LiquidMusicalSignatureStore(directoryURL: tempDir)
+
+        // 1. Unknown / Empty / Invalid scans MUST stay 100% silent and never store a liquid musical signature
+        let unknownItem = makeScanItem(status: .unmatchedSignature, title: "Unknown / Not in Active Library")
+        XCTAssertFalse(ChemicalTunePlayer.canPlayMusicalNote(for: unknownItem))
+        let unknownSamples = synth.synthesizeSamples(for: unknownItem)
+        XCTAssertEqual(unknownSamples.map { abs($0) }.max() ?? 1.0, 0.0, accuracy: 1e-9)
+        XCTAssertThrowsError(try store.storeIdentifiedSignature(for: unknownItem))
+
+        // 2. Identified Liquid Water (H2O) vs. Soybean Oil produce distinct, non-generic musical signatures
+        let waterItem = ConsumerScanItem(
+            status: .referenceMatch,
+            title: "Liquid Water",
+            formulaDisplay: "H₂O",
+            statusBadgeText: "Validated Match",
+            confidencePercent: 95,
+            scientificNote: "Validated match.",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_504.0,
+            measuredCentroidHz: 3_400.0,
+            measuredDecayDBPerSec: 85.0
+        )
+        let oilItem = ConsumerScanItem(
+            status: .referenceMatch,
+            title: "Soybean Oil",
+            formulaDisplay: "C₅₇H₁₀₄O₆",
+            statusBadgeText: "Validated Match",
+            confidencePercent: 94,
+            scientificNote: "Validated match.",
+            constituents: [],
+            tuneProfile: ReferenceLiquidProfile.provisionalLibrary[0].tuneProfile,
+            measuredPeakHz: 2_504.0,
+            measuredCentroidHz: 3_400.0,
+            measuredDecayDBPerSec: 85.0
+        )
+
+        XCTAssertTrue(ChemicalTunePlayer.canPlayMusicalNote(for: waterItem))
+        XCTAssertTrue(ChemicalTunePlayer.canPlayMusicalNote(for: oilItem))
+
+        let waterProfile = ChemicalTuneSynthesizer.uniqueLiquidSignature(for: waterItem)
+        let oilProfile = ChemicalTuneSynthesizer.uniqueLiquidSignature(for: oilItem)
+        XCTAssertNotEqual(waterProfile.baseFrequenciesHz, oilProfile.baseFrequenciesHz)
+        XCTAssertNotEqual(waterProfile.shimmerMultiplier, oilProfile.shimmerMultiplier)
+
+        // 3. Storing Liquid Water persists its WAV sound & 3D acoustic coordinates in the library for recall
+        let savedWater = try store.storeIdentifiedSignature(for: waterItem)
+        XCTAssertEqual(savedWater.substanceName, "Liquid Water")
+        XCTAssertEqual(savedWater.chemicalFormula, "H₂O")
+        XCTAssertEqual(savedWater.measuredPeakHz, 2_504.0, accuracy: 1e-6)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.audioFileURL(for: savedWater).path))
+
+        let reloaded = try XCTUnwrap(store.record(for: waterItem))
+        XCTAssertEqual(reloaded.id, savedWater.id)
+        XCTAssertEqual(reloaded.baseFrequenciesHz, waterProfile.baseFrequenciesHz)
+    }
 }

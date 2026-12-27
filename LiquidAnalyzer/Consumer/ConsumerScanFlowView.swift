@@ -372,6 +372,64 @@ public struct ConsumerScanFlowView: View {
                     }
                     .buttonStyle(.plain)
 
+                    // Big Front-Page Hero MUSICAL NOTE Button (Right underneath TRAIN SUBSTANCE (20x))
+                    // Strictly silent unless a liquid has been captured AND validated-identified.
+                    let latestIdentifiedLiquid: ConsumerScanItem? = {
+                        guard let latest = coordinator.history.first,
+                              ChemicalTunePlayer.canPlayMusicalNote(for: latest) else {
+                            return nil
+                        }
+                        return latest
+                    }()
+                    Button(action: {
+                        if let identified = latestIdentifiedLiquid {
+                            coordinator.stopVoiceAnnouncement()
+                            withAnimation(.easeInOut(duration: 0.24)) {
+                                activeTuneItem = identified
+                            }
+                            coordinator.tunePlayer.togglePlayPause(for: identified)
+                        } else if coordinator.history.isEmpty {
+                            coordinator.consumerAlertMessage = "No scan captured yet. Capture and identify a liquid first to unlock its unique musical note."
+                        } else {
+                            coordinator.consumerAlertMessage = "Substance unknown — musical note stays silent until a liquid is identified."
+                        }
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: latestIdentifiedLiquid != nil ? "music.note" : "speaker.slash.fill")
+                                .font(.system(size: 20, weight: .bold))
+                            Text("HEAR MUSICAL NOTE")
+                                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            Spacer()
+                            Text(
+                                latestIdentifiedLiquid.map {
+                                    let f = $0.formulaDisplay.isEmpty ? $0.title : $0.formulaDisplay
+                                    return "\(f) • \(SignalMusicalNote.from(item: $0).noteName)"
+                                } ?? (coordinator.history.isEmpty ? "Scan First" : "Silent • Unknown")
+                            )
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: latestIdentifiedLiquid != nil
+                                            ? [Color(red: 0.78, green: 0.22, blue: 0.58), LiquidAnalyzerPalette.tunePurple]
+                                            : [Color(red: 0.44, green: 0.47, blue: 0.54), Color(red: 0.34, green: 0.38, blue: 0.46)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        )
+                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(latestIdentifiedLiquid != nil ? 0.30 : 0.14), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
+
                     // Compact Saved Test Mode Setup Strip
                     HStack(spacing: 6) {
                         Image(systemName: "checklist")
@@ -943,19 +1001,20 @@ public struct ConsumerScanFlowView: View {
                 }
             }
 
-            if response.dominantPeakFrequencyHz != nil {
-                Divider()
+            Divider()
+            if isValidatedMatch {
+                let uniqueProfile = ChemicalTuneSynthesizer.uniqueLiquidSignature(for: item)
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Image(systemName: "music.note")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(LiquidAnalyzerPalette.tunePurple)
-                            Text("Signal Musical Note: \(signalNote.summaryBadgeText)")
+                            Text("Liquid Musical Signature: \(item.title) • \(item.formulaDisplay) (\(signalNote.noteName))")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
                         }
-                        Text(signalNote.detailLine)
+                        Text("\(uniqueProfile.subtitle) • Stored in library for 3D acoustic imaging")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -973,7 +1032,7 @@ public struct ConsumerScanFlowView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "music.note")
                                 .font(.subheadline.weight(.bold))
-                            Text("Hear Musical Note")
+                            Text("Hear \(item.title) Note")
                                 .font(.subheadline.weight(.bold))
                             Spacer()
                             Image(systemName: "play.circle.fill")
@@ -995,25 +1054,32 @@ public struct ConsumerScanFlowView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if isValidatedMatch {
-                        Button(action: {
-                            coordinator.stopVoiceAnnouncement()
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                activeCompositionItem = item
-                            }
-                        }) {
-                            Label("Formula", systemImage: "atom")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 11)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
-                                )
+                    Button(action: {
+                        coordinator.stopVoiceAnnouncement()
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            activeCompositionItem = item
                         }
-                        .buttonStyle(.plain)
+                    }) {
+                        Label("Formula", systemImage: "atom")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
+                            )
                     }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.slash.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Text("Musical Note: Silent — capture and identify a liquid to unlock and store its unique sound.")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
             }
         }

@@ -1,6 +1,6 @@
 workflows:
   liquid-analyzer-testflight:
-    name: Liquid Analyzer v0.9.0 — Test Mode Setup & Musical Note Brand Card (Build 51)
+    name: Liquid Analyzer v0.9.0 — Front-Page Musical Note Hero Button (Build 52)
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
@@ -18,7 +18,7 @@ workflows:
         script: |
           set -euo pipefail
           {
-            echo "=== LIQUID ANALYZER v0.9.0 (BUILD 51) TOOLCHAIN MANIFEST ==="
+            echo "=== LIQUID ANALYZER v0.9.0 (BUILD 52) TOOLCHAIN MANIFEST ==="
             sw_vers
             xcodebuild -version
             xcodebuild -showsdks | grep -E "iphoneos|macosx" || true
