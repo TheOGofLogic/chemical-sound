@@ -350,4 +350,115 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         XCTAssertTrue(histStore.loadAll().isEmpty)
         XCTAssertTrue(protoStore.loadAll().isEmpty)
     }
+
+    // MARK: - LA-BUG-VOICE-049: 20x Trial Spoken Feedback Tests
+
+    func testVoice_LA_BUG_VOICE_049_CompilerTrainingCompletionPhrasesAreStrictlyBounded() {
+        let pendingPhrase = LibraryVoiceRecitationFormatter.compilerTrainingCompletionText(
+            substanceName: "Empty Container (Control)",
+            acceptedCount: 17,
+            totalCount: 20,
+            compiledToPending: true
+        )
+        XCTAssertTrue(pendingPhrase.contains("20 scan training batch complete"))
+        XCTAssertTrue(pendingPhrase.contains("17 of 20 scans accepted"))
+        XCTAssertTrue(pendingPhrase.localizedCaseInsensitiveContains("validation pending"))
+        XCTAssertTrue(pendingPhrase.localizedCaseInsensitiveContains("not yet active"))
+        XCTAssertFalse(pendingPhrase.localizedCaseInsensitiveContains("identified"))
+
+        let insufficientPhrase = LibraryVoiceRecitationFormatter.compilerTrainingCompletionText(
+            substanceName: "Empty Container (Control)",
+            acceptedCount: 6,
+            totalCount: 20,
+            compiledToPending: false,
+            errorMessage: "Need at least 10 accepted scans (found 6)."
+        )
+        XCTAssertTrue(insufficientPhrase.contains("6 of 20 scans accepted"))
+        XCTAssertTrue(insufficientPhrase.localizedCaseInsensitiveContains("insufficient accepted scans"))
+        XCTAssertFalse(insufficientPhrase.localizedCaseInsensitiveContains("identified"))
+
+        let holdoutPhrase = LibraryVoiceRecitationFormatter.compilerTrainingCompletionText(
+            substanceName: "Whole Milk",
+            acceptedCount: 0,
+            totalCount: 20,
+            compiledToPending: false,
+            errorMessage: "Milk holdout excluded from training."
+        )
+        XCTAssertTrue(holdoutPhrase.localizedCaseInsensitiveContains("held-out test control"))
+    }
+
+    func testVoice_LA_BUG_VOICE_049_RepeatabilityBatchAndSingleScanAnnouncements() {
+        let unknownItem = makeScanItem(status: .unmatchedSignature, title: "Unknown / Not in Active Library")
+
+        let batch20 = LibraryVoiceRecitationFormatter.batchResultRecitationText(
+            for: unknownItem,
+            batchCount: 20
+        )
+        XCTAssertEqual(
+            batch20,
+            "20 scan batch complete. Material unknown. No validated library composition is available."
+        )
+
+        let single = LibraryVoiceRecitationFormatter.batchResultRecitationText(
+            for: unknownItem,
+            batchCount: 1
+        )
+        XCTAssertEqual(
+            single,
+            "Material unknown. No validated library composition is available."
+        )
+
+        let savedEmpty = LibraryVoiceRecitationFormatter.batchResultRecitationText(
+            for: unknownItem,
+            batchCount: 20,
+            autoSavedTargetID: CalibratedAcousticPrototype.emptyContainerTargetID
+        )
+        XCTAssertEqual(savedEmpty, "Empty cup saved. Next, pour plain water.")
+    }
+
+    func testVoice_LA_BUG_VOICE_049_CoordinatorVoiceToggleAndOnDemandOverride() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_VOICE_049_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (coord, _, _) = try makeCoordinator(tempDir: tempDir)
+        let unknownItem = makeScanItem(status: .unmatchedSignature, title: "Unknown / Not in Active Library")
+
+        XCTAssertTrue(coord.voiceAnnouncementsEnabled)
+        coord.speakCompilerTrainingAnnouncement(
+            substanceName: "Empty Container",
+            acceptedCount: 6,
+            totalCount: 20,
+            compiledToPending: false
+        )
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "20 scan training batch complete for Empty Container. 6 of 20 scans accepted. Insufficient accepted scans to compile a signature."
+        )
+
+        coord.speakResultAnnouncement(for: unknownItem, batchCount: 20)
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "20 scan batch complete. Material unknown. No validated library composition is available."
+        )
+
+        // When auto announcements are disabled, automatic speak calls must stay silent,
+        // while manual on-demand speaker taps still speak.
+        coord.voiceAnnouncementsEnabled = false
+        coord.speakCompilerTrainingAnnouncement(
+            substanceName: "Tap Water",
+            acceptedCount: 18,
+            totalCount: 20,
+            compiledToPending: true
+        )
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "20 scan batch complete. Material unknown. No validated library composition is available."
+        )
+
+        coord.speakResultOnDemand(for: unknownItem)
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "Material unknown. No validated library composition is available."
+        )
+    }
 }

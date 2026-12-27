@@ -163,6 +163,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var compilerPlacementID: String = "P1"
     @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
     @Published public var lastCompilerStatusBanner: String? = nil
+    @Published public private(set) var lastSpokenPhrase: String? = nil
+    @Published public private(set) var lastVoiceSessionError: String? = nil
     @Published public private(set) var latestWaveformMonitorRecord: WaveformMonitorCaptureRecord? = nil
     @Published public private(set) var latestBoundedAssessment: BoundedReasoningAssessment? = nil
     @Published public private(set) var latestLegacyDecision: SingleReadingDecision? = nil
@@ -301,13 +303,13 @@ public final class ConsumerScanCoordinator: ObservableObject {
             vesselTypeOverride: vesselType,
             placementOverride: placementID
         )
+        var accepted = 0
+        var rejected = 0
         do {
             var session = try enrollmentService.beginEnrollment(
                 chemicalRecordID: chemicalRecordID,
                 context: ctx
             )
-            var accepted = 0
-            var rejected = 0
             for item in items {
                 guard let feat = item.measuredFeatures else { continue }
                 let vec = AcousticFeatureVector.from(features: feat)
@@ -331,7 +333,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
             return (accepted, rejected, compiled, nil)
         } catch {
             reloadCompilerState()
-            return (0, 0, nil, error.localizedDescription)
+            return (accepted, rejected, nil, error.localizedDescription)
         }
     }
 
@@ -754,26 +756,39 @@ public final class ConsumerScanCoordinator: ObservableObject {
     }
 
     public func speakCalibrationFailureAnnouncement() {
-        #if os(iOS)
         guard voiceAnnouncementsEnabled else { return }
-        stopVoiceAnnouncement()
-        let utterance = AVSpeechUtterance(string: "Calibration failed. Please hold steady and try again.")
-        utterance.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier)
-            ?? AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
-        utterance.volume = 1.0
-        speechSynthesizer.speak(utterance)
-        #endif
+        speakPhrase("Calibration failed. Please hold steady and try again.")
+    }
+
+    public func speakCompilerTrainingAnnouncement(
+        substanceName: String,
+        acceptedCount: Int,
+        totalCount: Int,
+        compiledToPending: Bool,
+        errorMessage: String? = nil
+    ) {
+        guard voiceAnnouncementsEnabled else { return }
+        speakPhrase(
+            LibraryVoiceRecitationFormatter.compilerTrainingCompletionText(
+                substanceName: substanceName,
+                acceptedCount: acceptedCount,
+                totalCount: totalCount,
+                compiledToPending: compiledToPending,
+                errorMessage: errorMessage
+            )
+        )
     }
 
     public func speakResultAnnouncement(
         for item: ConsumerScanItem,
-        autoSavedTargetID: String? = nil
+        autoSavedTargetID: String? = nil,
+        batchCount: Int = 1
     ) {
         guard voiceAnnouncementsEnabled else { return }
         speakPhrase(
-            LibraryVoiceRecitationFormatter.recitationText(
+            LibraryVoiceRecitationFormatter.batchResultRecitationText(
                 for: item,
+                batchCount: batchCount,
                 autoSavedTargetID: autoSavedTargetID
             )
         )
@@ -787,18 +802,34 @@ public final class ConsumerScanCoordinator: ObservableObject {
 
     private func speakPhrase(_ phrase: String) {
         guard !phrase.isEmpty else { return }
+        lastSpokenPhrase = phrase
+        lastVoiceSessionError = nil
         tunePlayer.stop()
         #if os(iOS)
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
+        do {
+            // Clear any prior .playAndRecord/.speaker port override left by WarmBatchAudioEngine
+            // before switching to .playback so iOS routes speech cleanly out of the speaker.
+            try? session.overrideOutputAudioPort(.none)
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            } catch {
+                try session.setCategory(.playback, mode: .default, options: [])
+            }
+            try session.setActive(true)
+        } catch {
+            lastVoiceSessionError = error.localizedDescription
+        }
+        speechSynthesizer.usesApplicationAudioSession = true
         let utterance = AVSpeechUtterance(string: phrase)
         utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+            ?? AVSpeechSynthesisVoice(language: Locale.current.identifier)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
         utterance.volume = 1.0
+        utterance.preUtteranceDelay = 0.08
         speechSynthesizer.speak(utterance)
         #endif
     }
@@ -1929,7 +1960,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 let batchMembers = history.filter { $0.batchRunID == batchRunID }
                 _ = exportRepeatabilityCSVURL(items: batchMembers, filenameSuffix: batchRunID)
             }
-            try? await timing.sleepMilliseconds(120)
+            try? await timing.sleepMilliseconds(180)
             if Task.isCancelled { return }
             scanProgress = 1.0
 
@@ -1945,12 +1976,22 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 )
                 selectedTab = .library
                 flowStep = .home
+                let spokenName = outcome.signature?.displayLabel
+                    ?? compilerStore.chemicalRecord(id: req.chemicalRecordID)?.commonName
+                    ?? req.chemicalRecordID
                 if let sig = outcome.signature {
                     lastCompilerStatusBanner = "Compiled '\(sig.displayLabel)' from \(outcome.acceptedCount) accepted scans (\(outcome.rejectedCount) rejected). Status: Validation Pending — tap Validate & Activate to test held-out controls."
                 } else {
                     lastCompilerStatusBanner = nil
                     consumerAlertMessage = outcome.errorMessage ?? "Training batch captured, but signature compilation did not pass minimum accepted scans."
                 }
+                speakCompilerTrainingAnnouncement(
+                    substanceName: spokenName,
+                    acceptedCount: outcome.acceptedCount,
+                    totalCount: batchMembers.count,
+                    compiledToPending: outcome.signature != nil,
+                    errorMessage: outcome.errorMessage
+                )
             } else if let calErr = calibrationFailureError {
                 selectedTab = .scan
                 flowStep = .home
@@ -1974,7 +2015,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 selectedTab = .scan
                 if let lastResultItem {
                     flowStep = .result(lastResultItem)
-                    speakResultAnnouncement(for: lastResultItem, autoSavedTargetID: autoSaveBaselineTargetID)
+                    speakResultAnnouncement(
+                        for: lastResultItem,
+                        autoSavedTargetID: autoSaveBaselineTargetID,
+                        batchCount: targetCount
+                    )
                 } else {
                     flowStep = .home
                 }
@@ -1982,7 +2027,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 selectedTab = .history
                 if let lastResultItem {
                     flowStep = .result(lastResultItem)
-                    speakResultAnnouncement(for: lastResultItem, autoSavedTargetID: autoSaveBaselineTargetID)
+                    speakResultAnnouncement(
+                        for: lastResultItem,
+                        autoSavedTargetID: autoSaveBaselineTargetID,
+                        batchCount: targetCount
+                    )
                 } else {
                     flowStep = .home
                 }

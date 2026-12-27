@@ -185,6 +185,43 @@ public enum LibraryVoiceRecitationFormatter {
         }
     }
 
+    /// Builds the spoken completion announcement for a 1× or N× scan / repeatability batch.
+    /// For multi-scan batches (`batchCount > 1`) without a baseline auto-save prompt, prefixes the
+    /// bounded result with the completed scan count so the operator hears clear batch completion.
+    public static func batchResultRecitationText(
+        for item: ConsumerScanItem,
+        batchCount: Int,
+        autoSavedTargetID: String? = nil
+    ) -> String {
+        let base = recitationText(for: item, autoSavedTargetID: autoSavedTargetID)
+        guard batchCount > 1, autoSavedTargetID == nil else {
+            return base
+        }
+        return "\(batchCount) scan batch complete. \(base)"
+    }
+
+    /// Builds a strictly bounded spoken completion announcement for `TRAIN SUBSTANCE (20×)` (`LA-BUG-VOICE-049`).
+    /// Explicitly reports `validation pending` (not active) or insufficient accepted scans and
+    /// never claims a validated chemical identification.
+    public static func compilerTrainingCompletionText(
+        substanceName: String,
+        acceptedCount: Int,
+        totalCount: Int,
+        compiledToPending: Bool,
+        errorMessage: String? = nil
+    ) -> String {
+        let cleanName = cleanDisplayName(substanceName)
+        let batchPrefix = totalCount > 0 ? "\(totalCount) scan training batch complete" : "Training batch complete"
+        if compiledToPending {
+            return "\(batchPrefix) for \(cleanName). \(acceptedCount) of \(totalCount) scans accepted. Signature saved as validation pending. Not yet active."
+        }
+        if let err = errorMessage,
+           err.localizedCaseInsensitiveContains("holdout") || err.localizedCaseInsensitiveContains("excluded") {
+            return "\(batchPrefix). \(cleanName) is reserved as a held-out test control and was not compiled."
+        }
+        return "\(batchPrefix) for \(cleanName). \(acceptedCount) of \(totalCount) scans accepted. Insufficient accepted scans to compile a signature."
+    }
+
     /// Distinguishes stored pure-compound molecular formulas from mixture composition descriptions.
     public static func formulaStatusBadge(for item: ConsumerScanItem) -> String? {
         guard let meta = LiquidLibraryMVPMatcher.metadata(for: item) else { return nil }

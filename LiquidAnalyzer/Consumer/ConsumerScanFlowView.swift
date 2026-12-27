@@ -558,7 +558,7 @@ public struct ConsumerScanFlowView: View {
                                 .foregroundStyle(Color(red: 0.06, green: 0.11, blue: 0.22))
 
                             Button(action: {
-                                coordinator.speakResultAnnouncement(for: item)
+                                coordinator.speakResultOnDemand(for: item)
                             }) {
                                 Image(systemName: "speaker.wave.2.fill")
                                     .font(.system(size: 16, weight: .semibold))
