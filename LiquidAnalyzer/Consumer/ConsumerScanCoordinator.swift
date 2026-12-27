@@ -480,9 +480,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
             throw CompilerEnrollmentError.incompatibleAcquisitionConditions("Please enter a substance name.")
         }
         let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: trimmedName)
-        if holdout.isExcluded {
+        let isMilkByName = trimmedName.localizedCaseInsensitiveContains("milk")
+            || (formula?.localizedCaseInsensitiveContains("milk") ?? false)
+        if holdout.isExcluded || isMilkByName {
             throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
-                holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+                holdout.detail ?? "\(CanonicalReferenceRegistry.milkHoldoutRejectionCode): '\(trimmedName)' is held out for unseen unknown testing."
             )
         }
         let allowed = CharacterSet.alphanumerics
