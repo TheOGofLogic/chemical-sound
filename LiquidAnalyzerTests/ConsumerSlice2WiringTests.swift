@@ -648,4 +648,39 @@ final class ConsumerSlice2WiringTests: XCTestCase {
         XCTAssertEqual(reloaded.id, savedWater.id)
         XCTAssertEqual(reloaded.baseFrequenciesHz, waterProfile.baseFrequenciesHz)
     }
+
+    // MARK: - Build 53: Custom Substance Creation & Persistence in Train Substance (20x)
+
+    func testCustomSubstance_AddSelectPersistAndPreserveMilkHoldout() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_CUSTOM_SUB_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let histStore = ConsumerHistoryStore(fileURL: tempDir.appendingPathComponent("history.json"))
+        let protoStore = CalibratedPrototypeStore(fileURL: tempDir.appendingPathComponent("protos.json"))
+        let compilerStore = AcousticCompilerStore(directoryURL: tempDir.appendingPathComponent("compiler"), preloadBundledSignatures: false)
+        let logger = AuditLogger(logFileURL: tempDir.appendingPathComponent("audit.jsonl"))
+        let machine = AcquisitionStateMachine(auditLogger: logger)
+        let acq = AcquisitionCoordinator(stateMachine: machine, auditLogger: logger)
+        let coord = ConsumerScanCoordinator(
+            researchCoordinator: acq,
+            historyStore: histStore,
+            prototypeStore: protoStore,
+            compilerStore: compilerStore
+        )
+
+        let added = try coord.addCustomCompilerSubstance(
+            name: "Pearl Milling Butter Lite Syrup",
+            formula: "Commercial Reduced-Calorie Syrup"
+        )
+        XCTAssertEqual(added.id, "CUSTOM_PEARL_MILLING_BUTTER_LITE_SYRUP")
+        XCTAssertEqual(added.commonName, "Pearl Milling Butter Lite Syrup")
+        XCTAssertEqual(added.formula, "Commercial Reduced-Calorie Syrup")
+        XCTAssertTrue(coord.compilerChemicalRecords.contains(where: { $0.id == added.id }))
+        XCTAssertNotNil(compilerStore.chemicalRecord(id: added.id))
+
+        // Frozen Milk holdout policy MUST remain enforced even via custom substance entry
+        XCTAssertThrowsError(
+            try coord.addCustomCompilerSubstance(name: "Creamland 2% Milk", formula: "Milk Emulsion")
+        )
+    }
 }

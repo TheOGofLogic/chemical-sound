@@ -194,6 +194,11 @@ public struct TestModeSetupSheet: View {
     let onDismiss: () -> Void
 
     @State private var selectedChemicalID: String = "EMPTY_VESSEL_CTRL"
+    @State private var showAddCustomSubstance: Bool = false
+    @State private var customSubstanceName: String = ""
+    @State private var customSubstanceFormula: String = ""
+    @State private var customSubstanceError: String? = nil
+    @State private var customSubstanceConfirmation: String? = nil
     @State private var temperatureUnit: TemperatureDisplayUnit = .fahrenheit
     @State private var ambientTempText: String = ""
     @State private var thermometerSource: ThermometerSourceOption = .counterProbe
@@ -267,6 +272,58 @@ public struct TestModeSetupSheet: View {
                             ForEach(coordinator.compilerChemicalRecords) { rec in
                                 Text(rec.commonName).tag(rec.id)
                             }
+                        }
+
+                        Button(action: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showAddCustomSubstance.toggle()
+                                customSubstanceError = nil
+                            }
+                        }) {
+                            Label(
+                                showAddCustomSubstance ? "Hide Custom Substance Form" : "+ Add Custom Substance",
+                                systemImage: showAddCustomSubstance ? "chevron.up.circle.fill" : "plus.circle.fill"
+                            )
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(LiquidAnalyzerPalette.tunePurple)
+                        }
+                        .buttonStyle(.plain)
+
+                        if showAddCustomSubstance {
+                            VStack(alignment: .leading, spacing: 10) {
+                                TextField("Custom Name (e.g., Butter Lite Syrup)", text: $customSubstanceName)
+                                TextField("Formula / Formulation (optional)", text: $customSubstanceFormula)
+
+                                if let err = customSubstanceError {
+                                    Text(err)
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
+
+                                Button(action: saveAndSelectCustomSubstance) {
+                                    HStack {
+                                        Spacer()
+                                        Label("Save & Select Custom Substance", systemImage: "checkmark.circle.fill")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(LiquidAnalyzerPalette.tunePurple)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(customSubstanceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        if let confirm = customSubstanceConfirmation {
+                            Text(confirm)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(LiquidAnalyzerPalette.resultGreenStart)
                         }
                     }
                 }
@@ -438,7 +495,43 @@ public struct TestModeSetupSheet: View {
         )
     }
 
+    private func saveAndSelectCustomSubstance() {
+        customSubstanceError = nil
+        customSubstanceConfirmation = nil
+        do {
+            let saved = try coordinator.addCustomCompilerSubstance(
+                name: customSubstanceName,
+                formula: customSubstanceFormula
+            )
+            selectedChemicalID = saved.id
+            customSubstanceName = ""
+            customSubstanceFormula = ""
+            showAddCustomSubstance = false
+            customSubstanceConfirmation = "Added & selected: \(saved.commonName)"
+        } catch {
+            customSubstanceError = error.localizedDescription
+        }
+    }
+
     private func saveAndStart() {
+        if mode == .trainSubstance20x,
+           showAddCustomSubstance,
+           !customSubstanceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            do {
+                let saved = try coordinator.addCustomCompilerSubstance(
+                    name: customSubstanceName,
+                    formula: customSubstanceFormula
+                )
+                selectedChemicalID = saved.id
+                customSubstanceName = ""
+                customSubstanceFormula = ""
+                showAddCustomSubstance = false
+                customSubstanceError = nil
+            } catch {
+                customSubstanceError = error.localizedDescription
+                return
+            }
+        }
         let params = buildParameters()
         coordinator.saveTestModeParameters(params)
         onDismiss()

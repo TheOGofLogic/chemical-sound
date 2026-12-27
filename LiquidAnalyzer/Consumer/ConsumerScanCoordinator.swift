@@ -466,6 +466,48 @@ public final class ConsumerScanCoordinator: ObservableObject {
         reloadCompilerState()
     }
 
+    /// Creates and persists a custom operator substance in the Acoustic Compiler library so samples
+    /// outside the 110 built-in catalog entries (e.g. commercial syrups or mixtures) can be trained.
+    /// Preserves the frozen Milk holdout policy fail-closed.
+    @discardableResult
+    public func addCustomCompilerSubstance(
+        name: String,
+        formula: String? = nil,
+        category: String? = "Custom Operator Sample"
+    ) throws -> ChemicalRecord {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw CompilerEnrollmentError.incompatibleAcquisitionConditions("Please enter a substance name.")
+        }
+        let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: trimmedName)
+        if holdout.isExcluded {
+            throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
+                holdout.detail ?? CanonicalReferenceRegistry.milkHoldoutRejectionCode
+            )
+        }
+        let allowed = CharacterSet.alphanumerics
+        let cleanedScalars = trimmedName.uppercased().unicodeScalars.map {
+            allowed.contains($0) ? Character($0) : Character("_")
+        }
+        var slug = String(cleanedScalars)
+        while slug.contains("__") { slug = slug.replacingOccurrences(of: "__", with: "_") }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        let recordID = "CUSTOM_\(slug.isEmpty ? UUID().uuidString.prefix(8) : Substring(slug.prefix(48)))"
+
+        let cleanFormula = formula?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = ChemicalRecord(
+            id: recordID,
+            commonName: trimmedName,
+            formula: (cleanFormula?.isEmpty == false) ? cleanFormula : nil,
+            category: category,
+            description: "Operator-defined custom sample for empirical acoustic training.",
+            sourceNotes: "OPERATOR_CUSTOM_RECORD"
+        )
+        try compilerStore.upsertCustomChemicalRecord(record)
+        reloadCompilerState()
+        return record
+    }
+
     public func saveTestModeParameters(_ params: TestModeParameters) {
         testModeParameters = params
         compilerVesselType = params.vesselID
