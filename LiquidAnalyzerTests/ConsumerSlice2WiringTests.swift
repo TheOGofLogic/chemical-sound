@@ -461,4 +461,127 @@ final class ConsumerSlice2WiringTests: XCTestCase {
             "Material unknown. No validated library composition is available."
         )
     }
+
+    // MARK: - Guided Test Mode (20x) Parameters, Persistence, Voice & CSV Metadata Tests
+
+    func testTestModeParameters_TemperatureConversionNetMassAndPersistence() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_TESTMODE_PARAMS_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        XCTAssertEqual(TemperatureDisplayUnit.fahrenheit.toCelsius(74.6), 23.6667, accuracy: 0.01)
+        XCTAssertEqual(TemperatureDisplayUnit.fahrenheit.fromCelsius(23.7), 74.66, accuracy: 0.05)
+        XCTAssertEqual(TemperatureDisplayUnit.celsius.toCelsius(23.7), 23.7, accuracy: 1e-9)
+
+        let params = TestModeParameters(
+            temperatureUnit: .fahrenheit,
+            ambientTempC: TemperatureDisplayUnit.fahrenheit.toCelsius(74.6),
+            ambientThermometerSource: .counterProbe,
+            relativeHumidityPercent: 44.5,
+            liquidTempC: 22.0,
+            speakerToCupDistanceMM: 10.0,
+            standBookHeightMM: 40.0,
+            vesselID: "CUP_01",
+            placementID: "P1",
+            fillVolumeML: 300.0,
+            dryCupMassGrams: 97.8,
+            grossMassGrams: 397.8,
+            cupMarkerIntact: true,
+            sampleNotes: "Tap Water Run 1"
+        )
+        XCTAssertEqual(try XCTUnwrap(params.netLiquidMassGrams), 300.0, accuracy: 1e-6)
+        XCTAssertTrue(params.compactSummary.contains("CUP_01"))
+        XCTAssertTrue(params.compactSummary.contains("300 mL"))
+        XCTAssertTrue(params.compactSummary.contains("10.0 mm gap"))
+        XCTAssertTrue(params.compactSummary.contains("°F"))
+
+        // Invalid gross < dry yields nil net mass cleanly
+        var badMass = params
+        badMass.grossMassGrams = 50.0
+        XCTAssertNil(badMass.netLiquidMassGrams)
+
+        // Atomic store persistence round-trip
+        let store = TestModeParametersStore(fileURL: tempDir.appendingPathComponent("test_mode_parameters.json"))
+        store.save(params)
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded, params)
+    }
+
+    func testTestMode_StartVoiceAnnouncementAndCSVMetadataColumns() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LA_TESTMODE_CSV_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let histStore = ConsumerHistoryStore(fileURL: tempDir.appendingPathComponent("history.json"))
+        let protoStore = CalibratedPrototypeStore(fileURL: tempDir.appendingPathComponent("protos.json"))
+        let paramStore = TestModeParametersStore(fileURL: tempDir.appendingPathComponent("params.json"))
+        let logger = AuditLogger(logFileURL: tempDir.appendingPathComponent("audit.jsonl"))
+        let machine = AcquisitionStateMachine(auditLogger: logger)
+        let acq = AcquisitionCoordinator(stateMachine: machine, auditLogger: logger)
+        let coord = ConsumerScanCoordinator(
+            researchCoordinator: acq,
+            historyStore: histStore,
+            prototypeStore: protoStore,
+            testModeParametersStore: paramStore
+        )
+
+        await coord.speakTestModeStartAndAwaitSilence(
+            mode: .repeatability20x,
+            scanCount: 20,
+            postSpeechSettleMs: 0
+        )
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "Test mode active. Starting 20 scan repeatability trial. Keep container still."
+        )
+
+        await coord.speakTestModeStartAndAwaitSilence(
+            mode: .trainSubstance20x,
+            scanCount: 20,
+            substanceName: "Empty Container (Control)",
+            postSpeechSettleMs: 0
+        )
+        XCTAssertEqual(
+            coord.lastSpokenPhrase,
+            "Test mode active. Starting 20 scan training trial for Empty Container (Control). Keep container still."
+        )
+
+        let savedParams = TestModeParameters(
+            temperatureUnit: .fahrenheit,
+            ambientTempC: 23.7,
+            ambientThermometerSource: .counterProbe,
+            relativeHumidityPercent: 41.0,
+            liquidTempC: nil,
+            speakerToCupDistanceMM: 10.0,
+            standBookHeightMM: 40.0,
+            vesselID: "CUP_01",
+            placementID: "P1",
+            fillVolumeML: 0.0,
+            dryCupMassGrams: 97.8,
+            grossMassGrams: 97.8,
+            cupMarkerIntact: true,
+            sampleNotes: "Dry empty fixture check"
+        )
+        coord.saveTestModeParameters(savedParams)
+        XCTAssertEqual(paramStore.load(), savedParams)
+
+        let stampedItem = makeScanItem(status: .unmatchedSignature, title: "Unknown / Not in Active Library")
+            .withB2Provenance(
+                rawWavSHA256: nil,
+                measurementSessionID: "R1_20X_TEST",
+                containerID: savedParams.vesselID,
+                recordingConditions: savedParams.compactSummary,
+                measuredLiquidTempC: savedParams.liquidTempC,
+                measuredAmbientTempC: savedParams.ambientTempC,
+                testModeParameters: savedParams
+            )
+
+        let csv = coord.exportRepeatabilityCSVText(items: [stampedItem])
+        let lines = csv.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 2)
+        let headerCols = lines[0].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let dataCols = lines[1].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(headerCols.count, 69)
+        XCTAssertEqual(dataCols.count, 69)
+        XCTAssertTrue(lines[0].contains("test_mode_provenance,operator_ambient_temp_c,operator_thermometer_source,operator_humidity_pct,operator_liquid_temp_c,operator_distance_mm,operator_stand_height_mm,operator_vessel_id,operator_fill_volume_ml,operator_dry_cup_mass_g,operator_gross_mass_g,operator_net_liquid_mass_g,operator_cup_marker_intact,operator_notes"))
+        XCTAssertTrue(lines[1].contains("OPERATOR_LOGGED_METADATA,23.70,COUNTER_PROBE,41.0,,10.0,40.0,CUP_01,0.0,97.8,97.8,0.0,true,Dry empty fixture check"))
+    }
 }

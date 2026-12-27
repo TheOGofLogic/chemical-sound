@@ -2088,6 +2088,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
     public let measuredLiquidTempC: Double?
     public let measuredAmbientTempC: Double?
     public let barcodeProvenance: ScannerProvenanceMetadata?
+    public let testModeParameters: TestModeParameters?
 
     public init(
         id: UUID = UUID(),
@@ -2137,7 +2138,8 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         recordingConditions: String? = nil,
         measuredLiquidTempC: Double? = nil,
         measuredAmbientTempC: Double? = nil,
-        barcodeProvenance: ScannerProvenanceMetadata? = nil
+        barcodeProvenance: ScannerProvenanceMetadata? = nil,
+        testModeParameters: TestModeParameters? = nil
     ) {
         self.id = id
         self.scannedAt = scannedAt
@@ -2192,6 +2194,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.measuredLiquidTempC = measuredLiquidTempC
         self.measuredAmbientTempC = measuredAmbientTempC
         self.barcodeProvenance = barcodeProvenance
+        self.testModeParameters = testModeParameters
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2205,7 +2208,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         case isConditioningCycle, conditioningTag, modeAScreeningState
         case deltaEmptyBaseline, deltaWaterBaseline, fusionAttribution, temperatureInsignia
         case rawWavSHA256, measurementSessionID, physicalSampleID, containerID, recordingConditions
-        case measuredLiquidTempC, measuredAmbientTempC, barcodeProvenance
+        case measuredLiquidTempC, measuredAmbientTempC, barcodeProvenance, testModeParameters
     }
 
     public init(from decoder: Decoder) throws {
@@ -2263,6 +2266,7 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         self.measuredLiquidTempC = try c.decodeIfPresent(Double.self, forKey: .measuredLiquidTempC)
         self.measuredAmbientTempC = try c.decodeIfPresent(Double.self, forKey: .measuredAmbientTempC)
         self.barcodeProvenance = try c.decodeIfPresent(ScannerProvenanceMetadata.self, forKey: .barcodeProvenance)
+        self.testModeParameters = try c.decodeIfPresent(TestModeParameters.self, forKey: .testModeParameters)
     }
 
     public func withB2Provenance(
@@ -2273,7 +2277,8 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
         recordingConditions: String? = nil,
         measuredLiquidTempC: Double? = nil,
         measuredAmbientTempC: Double? = nil,
-        barcodeProvenance: ScannerProvenanceMetadata? = nil
+        barcodeProvenance: ScannerProvenanceMetadata? = nil,
+        testModeParameters: TestModeParameters? = nil
     ) -> ConsumerScanItem {
         ConsumerScanItem(
             id: id,
@@ -2323,7 +2328,8 @@ public struct ConsumerScanItem: Codable, Equatable, Identifiable, Sendable {
             recordingConditions: recordingConditions ?? self.recordingConditions,
             measuredLiquidTempC: measuredLiquidTempC ?? self.measuredLiquidTempC,
             measuredAmbientTempC: measuredAmbientTempC ?? self.measuredAmbientTempC,
-            barcodeProvenance: barcodeProvenance ?? self.barcodeProvenance
+            barcodeProvenance: barcodeProvenance ?? self.barcodeProvenance,
+            testModeParameters: testModeParameters ?? self.testModeParameters
         )
     }
 

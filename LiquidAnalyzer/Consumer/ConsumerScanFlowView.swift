@@ -9,6 +9,7 @@ public struct ConsumerScanFlowView: View {
         case calibration(ConsumerScanItem)
         case libraryPairing([ConsumerScanItem])
         case comparator
+        case testModeRepeatability
         case quickTrain
         case waveformMonitor(ConsumerScanItem?)
 
@@ -17,6 +18,7 @@ public struct ConsumerScanFlowView: View {
             case .calibration(let item): return "calibration-\(item.id.uuidString)"
             case .libraryPairing(let items): return "library-pair-\(items.first?.id.uuidString ?? "latest")"
             case .comparator: return "comparator"
+            case .testModeRepeatability: return "test-mode-repeatability"
             case .quickTrain: return "quick-train"
             case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
             }
@@ -117,9 +119,16 @@ public struct ConsumerScanFlowView: View {
                 )
             case .comparator:
                 LiquidComparatorWizardView(coordinator: coordinator)
-            case .quickTrain:
-                QuickCompilerTrainSheet(
+            case .testModeRepeatability:
+                TestModeSetupSheet(
                     coordinator: coordinator,
+                    mode: .repeatability20x,
+                    onDismiss: { activeSheet = nil }
+                )
+            case .quickTrain:
+                TestModeSetupSheet(
+                    coordinator: coordinator,
+                    mode: .trainSubstance20x,
                     onDismiss: { activeSheet = nil }
                 )
             case .waveformMonitor(let targetItem):
@@ -300,9 +309,9 @@ public struct ConsumerScanFlowView: View {
                     }
                     .buttonStyle(.plain)
 
-                    // Direct 20x Repeatability Batch CTA (Exports CSV automatically)
+                    // Direct 20x Repeatability Batch CTA (Opens Saved Test Mode Parameters Sheet)
                     Button(action: {
-                        coordinator.startRepeatabilityGateR1Batch(count: 20)
+                        activeSheet = .testModeRepeatability
                     }) {
                         HStack(spacing: 10) {
                             Image(systemName: "repeat.circle.fill")
@@ -310,7 +319,7 @@ public struct ConsumerScanFlowView: View {
                             Text("RUN 20× REPEATABILITY BATCH")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                             Spacer()
-                            Text("Auto CSV")
+                            Text("Test Mode")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
@@ -327,7 +336,7 @@ public struct ConsumerScanFlowView: View {
                     }
                     .buttonStyle(.plain)
 
-                    // Big Front-Page Hero TRAIN Button (Right underneath 20x Repeatability)
+                    // Big Front-Page Hero TRAIN Button (Opens Saved Test Mode Parameters + Substance Picker)
                     Button(action: {
                         activeSheet = .quickTrain
                     }) {
@@ -337,7 +346,7 @@ public struct ConsumerScanFlowView: View {
                             Text("TRAIN SUBSTANCE (20×)")
                                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                             Spacer()
-                            Text("Auto Compile")
+                            Text("Test Mode")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
@@ -362,6 +371,19 @@ public struct ConsumerScanFlowView: View {
                         .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.32), radius: 10, y: 4)
                     }
                     .buttonStyle(.plain)
+
+                    // Compact Saved Test Mode Setup Strip
+                    HStack(spacing: 6) {
+                        Image(systemName: "checklist")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                        Text("Saved Setup: \(coordinator.testModeParameters.compactSummary)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 6)
                 }
                 .padding(20)
                 .background(
@@ -862,6 +884,151 @@ public struct ConsumerScanFlowView: View {
 
     // MARK: - 3. RESULT Screen (Measured-Response Acoustic Lab Dashboard)
 
+    @ViewBuilder
+    private func chemicalSignatureAndMusicalNoteCard(
+        item: ConsumerScanItem,
+        response: AcousticResponseResult
+    ) -> some View {
+        let signalNote = SignalMusicalNote.from(item: item)
+        let isValidatedMatch = (item.status == .referenceMatch)
+        let formulaBadge = LibraryVoiceRecitationFormatter.formulaStatusBadge(for: item)
+        let summaryCaption = LibraryVoiceRecitationFormatter.recitationCardCaption(for: item)
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "atom")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(isValidatedMatch ? LiquidAnalyzerPalette.resultGreenStart : LiquidAnalyzerPalette.tunePurple)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Chemical Signature & Musical Note")
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                    Text(isValidatedMatch ? "Validated Library Match • Stored Formula" : "Measured Acoustic Signature (Bounded)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(action: {
+                    coordinator.speakResultOnDemand(for: item)
+                }) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                        .padding(8)
+                        .background(Circle().fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Speak Scan Result")
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(item.title)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
+                    Spacer()
+                    if isValidatedMatch, !item.formulaDisplay.isEmpty {
+                        Text(item.formulaDisplay)
+                            .font(.subheadline.weight(.heavy))
+                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                    }
+                }
+                Text(summaryCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let badge = formulaBadge {
+                    Text(badge)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                }
+            }
+
+            if response.dominantPeakFrequencyHz != nil {
+                Divider()
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "music.note")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.tunePurple)
+                            Text("Signal Musical Note: \(signalNote.summaryBadgeText)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                        }
+                        Text(signalNote.detailLine)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 10) {
+                    Button(action: {
+                        coordinator.stopVoiceAnnouncement()
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            activeTuneItem = item
+                        }
+                        coordinator.tunePlayer.togglePlayPause(for: item)
+                    }) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "music.note")
+                                .font(.subheadline.weight(.bold))
+                            Text("Hear Musical Note")
+                                .font(.subheadline.weight(.bold))
+                            Spacer()
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [LiquidAnalyzerPalette.scanBlue, LiquidAnalyzerPalette.tunePurple],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if isValidatedMatch {
+                        Button(action: {
+                            coordinator.stopVoiceAnnouncement()
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                activeCompositionItem = item
+                            }
+                        }) {
+                            Label("Formula", systemImage: "atom")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 11)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.12))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(LiquidAnalyzerPalette.tunePurple.opacity(0.22), lineWidth: 1.2)
+                )
+                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
+        )
+    }
+
     private func resultScreen(for item: ConsumerScanItem) -> some View {
         let batchMembers: [ConsumerScanItem] = {
             guard let bID = item.batchRunID, !bID.isEmpty, (item.batchTotalCount ?? 1) > 1 else {
@@ -924,6 +1091,14 @@ public struct ConsumerScanFlowView: View {
                         )
 
                         VStack(spacing: 14) {
+                            // Signature Brand Card: Identification, Chemical Signature & 1-Tap Musical Note (User-Discretion)
+                            chemicalSignatureAndMusicalNoteCard(
+                                item: item,
+                                response: response
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 14)
+
                             // 1-Tap Reference Baseline Control (Change #1)
                             if item.measuredFeatures != nil {
                                 HStack(spacing: 10) {
@@ -968,7 +1143,6 @@ public struct ConsumerScanFlowView: View {
                                     }
                                 }
                                 .padding(.horizontal, 16)
-                                .padding(.top, 14)
                             }
 
                             CompilerTranslationCardView(
@@ -1019,52 +1193,6 @@ public struct ConsumerScanFlowView: View {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(Color(red: 0.96, green: 0.97, blue: 0.99))
                                 )
-                                .padding(.horizontal, 16)
-                            }
-
-                            if response.dominantPeakFrequencyHz != nil {
-                                Button(action: {
-                                    coordinator.stopVoiceAnnouncement()
-                                    withAnimation(.easeInOut(duration: 0.24)) {
-                                        activeTuneItem = item
-                                    }
-                                    if coordinator.autoPlayTunePreview {
-                                        coordinator.tunePlayer.togglePlayPause(for: item)
-                                    }
-                                }) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "music.note")
-                                            .font(.system(size: 18, weight: .bold))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("Sonify Detected Acoustic Peaks")
-                                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                            Text("Auditory mapping of measured peak frequencies (educational demo)")
-                                                .font(.caption2.weight(.medium))
-                                                .foregroundStyle(.white.opacity(0.86))
-                                        }
-                                        Spacer()
-                                        Image(systemName: "play.circle.fill")
-                                            .font(.system(size: 22, weight: .semibold))
-                                    }
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(
-                                                LinearGradient(
-                                                    colors: [
-                                                        LiquidAnalyzerPalette.scanBlue,
-                                                        LiquidAnalyzerPalette.tunePurple
-                                                    ],
-                                                    startPoint: .leading,
-                                                    endPoint: .trailing
-                                                )
-                                            )
-                                    )
-                                }
-                                .buttonStyle(.plain)
                                 .padding(.horizontal, 16)
                             }
 

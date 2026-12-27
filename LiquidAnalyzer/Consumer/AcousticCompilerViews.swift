@@ -340,8 +340,9 @@ public struct AcousticCompilerLabView: View {
             dualStatusChemicalLibraryCard
         }
         .sheet(isPresented: $showQuickTrainSheet) {
-            QuickCompilerTrainSheet(
+            TestModeSetupSheet(
                 coordinator: coordinator,
+                mode: .trainSubstance20x,
                 onDismiss: { showQuickTrainSheet = false }
             )
         }

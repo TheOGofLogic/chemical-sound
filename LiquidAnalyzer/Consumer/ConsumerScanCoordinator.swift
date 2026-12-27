@@ -4,6 +4,35 @@ import Foundation
 #if os(iOS)
 import AVFoundation
 import UIKit
+
+private final class SpeechCompletionBridge: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func arm(_ continuation: CheckedContinuation<Void, Never>) {
+        lock.lock()
+        let prev = self.continuation
+        self.continuation = continuation
+        lock.unlock()
+        prev?.resume()
+    }
+
+    func finish() {
+        lock.lock()
+        let cont = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        cont?.resume()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        finish()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        finish()
+    }
+}
 #endif
 
 /// Persists consumer scan items locally on disk for the History tab.
@@ -165,6 +194,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var lastCompilerStatusBanner: String? = nil
     @Published public private(set) var lastSpokenPhrase: String? = nil
     @Published public private(set) var lastVoiceSessionError: String? = nil
+    @Published public var testModeParameters: TestModeParameters
     @Published public private(set) var latestWaveformMonitorRecord: WaveformMonitorCaptureRecord? = nil
     @Published public private(set) var latestBoundedAssessment: BoundedReasoningAssessment? = nil
     @Published public private(set) var latestLegacyDecision: SingleReadingDecision? = nil
@@ -198,10 +228,12 @@ public final class ConsumerScanCoordinator: ObservableObject {
     private let classifier: OnDeviceAcousticClassifier
     private let historyStore: ConsumerHistoryStore
     private let prototypeStore: CalibratedPrototypeStore
+    private let testModeParametersStore: TestModeParametersStore
     private var activeScanTask: Task<Void, Never>?
     private var consumerScanCounter: Int = 0
     #if os(iOS)
     private let speechSynthesizer = AVSpeechSynthesizer()
+    private let speechCompletionBridge = SpeechCompletionBridge()
     #endif
 
     public init(
@@ -211,7 +243,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         classifier: OnDeviceAcousticClassifier = OnDeviceAcousticClassifier(),
         historyStore: ConsumerHistoryStore? = nil,
         prototypeStore: CalibratedPrototypeStore? = nil,
-        compilerStore: AcousticCompilerStore? = nil
+        compilerStore: AcousticCompilerStore? = nil,
+        testModeParametersStore: TestModeParametersStore? = nil
     ) {
         self.researchCoordinator = researchCoordinator
         let resolvedCam = cameraService ?? CameraTargetingService()
@@ -227,6 +260,15 @@ public final class ConsumerScanCoordinator: ObservableObject {
         let resolvedProtoStore = prototypeStore ?? CalibratedPrototypeStore()
         self.prototypeStore = resolvedProtoStore
         self.calibratedPrototypes = resolvedProtoStore.loadAll()
+
+        let resolvedTestParamsStore = testModeParametersStore ?? TestModeParametersStore()
+        self.testModeParametersStore = resolvedTestParamsStore
+        let loadedParams = resolvedTestParamsStore.load()
+        self.testModeParameters = loadedParams
+        self.compilerVesselType = loadedParams.vesselID
+        self.compilerFillVolumeML = loadedParams.fillVolumeML
+        self.compilerTemperatureC = loadedParams.liquidTempC ?? loadedParams.ambientTempC ?? 20.0
+        self.compilerPlacementID = loadedParams.placementID
 
         let resolvedCompilerStore = compilerStore ?? AcousticCompilerStore()
         self.compilerStore = resolvedCompilerStore
@@ -420,6 +462,15 @@ public final class ConsumerScanCoordinator: ObservableObject {
         reloadCompilerState()
     }
 
+    public func saveTestModeParameters(_ params: TestModeParameters) {
+        testModeParameters = params
+        compilerVesselType = params.vesselID
+        compilerFillVolumeML = params.fillVolumeML
+        compilerTemperatureC = params.liquidTempC ?? params.ambientTempC ?? compilerTemperatureC
+        compilerPlacementID = params.placementID
+        testModeParametersStore.save(params)
+    }
+
     /// Launches a 20x acoustic capture that automatically enrolls & compiles all accepted scans
     /// into the selected Chemical Library record and opens the Train & Library tab when complete.
     public func startCompilerTrainingBatch(
@@ -428,7 +479,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         fillVolumeML: Double,
         temperatureC: Double,
         placementID: String,
-        count: Int = 20
+        count: Int = 20,
+        testParameters: TestModeParameters? = nil
     ) {
         guard activeScanTask == nil else { return }
         stopVoiceAnnouncement()
@@ -442,6 +494,10 @@ public final class ConsumerScanCoordinator: ObservableObject {
         compilerFillVolumeML = fillVolumeML
         compilerTemperatureC = temperatureC
         compilerPlacementID = placementID
+        if let testParameters {
+            saveTestModeParameters(testParameters)
+        }
+        let activeTestParams = testParameters ?? testModeParameters
 
         let targetN = max(12, min(30, count))
         let geometryTag = selectedGeometryCondition.rawValue
@@ -457,7 +513,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
 
         selectedTab = .scan
         scanProgress = 0.04
-        scanningStatusTitle = "Training \(recordName) (1/\(targetN))…"
+        scanningStatusTitle = "Test Mode • Training \(recordName) (1/\(targetN))…"
         scanningStatusSubtitle = "48 kHz Acoustic Capture • Auto-Compiles into Compiler"
         flowStep = .scanning
 
@@ -476,7 +532,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 geometryCondition: geometryTag,
                 controlSeriesTag: controlTag,
                 batchTotalCount: targetN,
-                autoEnrollCompilerRequest: req
+                autoEnrollCompilerRequest: req,
+                testModeParameters: activeTestParams
             )
             self.activeScanTask = nil
         }
@@ -543,7 +600,10 @@ public final class ConsumerScanCoordinator: ObservableObject {
 
     /// Runs a hands-free N-scan untouched blind acoustic batch (default 20 sweeps) using a single warm
     /// measurement-mode `AVAudioEngine` with zero camera startup delay, preserving every sweep for CSV export.
-    public func startRepeatabilityGateR1Batch(count: Int = 20) {
+    public func startRepeatabilityGateR1Batch(
+        count: Int = 20,
+        testParameters: TestModeParameters? = nil
+    ) {
         guard activeScanTask == nil else { return }
         stopVoiceAnnouncement()
         tunePlayer.stop()
@@ -551,12 +611,17 @@ public final class ConsumerScanCoordinator: ObservableObject {
         consumerAlertMessage = nil
         triggerLightHaptic()
 
+        if let testParameters {
+            saveTestModeParameters(testParameters)
+        }
+        let activeTestParams = testParameters ?? testModeParameters
+
         let targetN = max(2, min(30, count))
         let geometryTag = selectedGeometryCondition.rawValue
         let controlTag = ControlSeriesTag.unlabeledBlind.rawValue
 
         scanProgress = 0.04
-        scanningStatusTitle = "Blind Acoustic Batch (1 / \(targetN))"
+        scanningStatusTitle = "Test Mode • 20× Batch (1 / \(targetN))"
         scanningStatusSubtitle = "Speaker → mic sweep • Keep cup untouched"
         flowStep = .scanning
 
@@ -575,7 +640,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 lockSnapshot: lockSnapshot,
                 geometryCondition: geometryTag,
                 controlSeriesTag: controlTag,
-                batchTotalCount: targetN
+                batchTotalCount: targetN,
+                testModeParameters: activeTestParams
             )
             self.activeScanTask = nil
         }
@@ -834,11 +900,54 @@ public final class ConsumerScanCoordinator: ObservableObject {
         #endif
     }
 
+    /// Speaks a pre-scan Test Mode announcement and awaits completion (plus quiet settle)
+    /// BEFORE `WarmBatchAudioEngine` opens the microphone so zero speech leaks into sweep #1.
+    public func speakTestModeStartAndAwaitSilence(
+        mode: TestModeTrialKind,
+        scanCount: Int,
+        substanceName: String? = nil,
+        postSpeechSettleMs: Int = 250
+    ) async {
+        guard voiceAnnouncementsEnabled else { return }
+        let phrase = LibraryVoiceRecitationFormatter.testModeStartText(
+            mode: mode,
+            scanCount: scanCount,
+            substanceName: substanceName
+        )
+        #if os(iOS)
+        let bridge = speechCompletionBridge
+        speechSynthesizer.delegate = bridge
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    bridge.arm(cont)
+                    self.speakPhrase(phrase)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(6_500))
+                bridge.finish()
+            }
+            await group.next()
+            group.cancelAll()
+        }
+        bridge.finish()
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if postSpeechSettleMs > 0 {
+            try? await Task.sleep(for: .milliseconds(postSpeechSettleMs))
+        }
+        #else
+        speakPhrase(phrase)
+        _ = postSpeechSettleMs
+        #endif
+    }
+
     public func stopVoiceAnnouncement() {
         #if os(iOS)
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
+        speechCompletionBridge.finish()
         #endif
     }
 
@@ -860,7 +969,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
         guard !source.isEmpty else { return "" }
         let ordered = Array(source.reversed())
         var lines: [String] = [
-            "scan_num,batch_run_id,batch_index,batch_total,timestamp_iso,geometry_condition,control_series_tag,ae_af_wb_lock_state,target_lock_state,target_lock_score,final_status,gate_decision,rejection_reason,final_classification,primary_peak_hz,primary_peak_db,secondary_peaks_hz,secondary_peaks_db,intra_scan_persistence,container_centroid_hz,active_rms_dbfs,peak_dbfs,snr_db,echo_rms_dbfs,echo_return_db,tail_snr_db,alignment_offset_samples,echo_arrival_delay_ms,hf_scatter_db,decay_db_per_s,cavity_multipath_db,feature_checksum,subband_db_vector,top_candidate,top_dist,second_candidate,second_dist,winning_margin,all_candidate_scores,is_conditioning_cycle,mode_a_screening,modal_f1_f4_hz,modal_mask_1_4,modal_q1_q4,modal_edc_alpha1_4_per_s,modal_s_att_db_per_khz,late_preroll_dbfs,delta_f_empty_pct_1_4,delta_f_water_pct_1_4,delta_s_hf_db,vision_hue_deg,vision_sat_wb,vision_turbidity,meniscus_angle_deg,fusion_mode"
+            "scan_num,batch_run_id,batch_index,batch_total,timestamp_iso,geometry_condition,control_series_tag,ae_af_wb_lock_state,target_lock_state,target_lock_score,final_status,gate_decision,rejection_reason,final_classification,primary_peak_hz,primary_peak_db,secondary_peaks_hz,secondary_peaks_db,intra_scan_persistence,container_centroid_hz,active_rms_dbfs,peak_dbfs,snr_db,echo_rms_dbfs,echo_return_db,tail_snr_db,alignment_offset_samples,echo_arrival_delay_ms,hf_scatter_db,decay_db_per_s,cavity_multipath_db,feature_checksum,subband_db_vector,top_candidate,top_dist,second_candidate,second_dist,winning_margin,all_candidate_scores,is_conditioning_cycle,mode_a_screening,modal_f1_f4_hz,modal_mask_1_4,modal_q1_q4,modal_edc_alpha1_4_per_s,modal_s_att_db_per_khz,late_preroll_dbfs,delta_f_empty_pct_1_4,delta_f_water_pct_1_4,delta_s_hf_db,vision_hue_deg,vision_sat_wb,vision_turbidity,meniscus_angle_deg,fusion_mode,test_mode_provenance,operator_ambient_temp_c,operator_thermometer_source,operator_humidity_pct,operator_liquid_temp_c,operator_distance_mm,operator_stand_height_mm,operator_vessel_id,operator_fill_volume_ml,operator_dry_cup_mass_g,operator_gross_mass_g,operator_net_liquid_mass_g,operator_cup_marker_intact,operator_notes"
         ]
         let isoFmt = ISO8601DateFormatter()
         for (idx, item) in ordered.enumerated() {
@@ -895,7 +1004,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
             let vMeniscusStr = vf.map { String(format: "%.1f", $0.meniscusContactAngleDegrees) } ?? ""
             let fusionModeStr = item.fusionAttribution?.inferenceMode ?? ""
             var columns: [String] = []
-            columns.reserveCapacity(55)
+            columns.reserveCapacity(69)
             columns.append("\(seq)")
             columns.append(Self.csvEscape(item.batchRunID ?? ""))
             columns.append(item.batchScanIndex.map { "\($0)" } ?? "1")
@@ -951,6 +1060,21 @@ public final class ConsumerScanCoordinator: ObservableObject {
             columns.append(vTurbStr)
             columns.append(vMeniscusStr)
             columns.append(Self.csvEscape(fusionModeStr))
+            let tp = item.testModeParameters
+            columns.append(Self.csvEscape(tp?.provenanceTag ?? ""))
+            columns.append((tp?.ambientTempC ?? item.measuredAmbientTempC).map { String(format: "%.2f", $0) } ?? "")
+            columns.append(Self.csvEscape(tp?.ambientThermometerSource.rawValue ?? ""))
+            columns.append(tp?.relativeHumidityPercent.map { String(format: "%.1f", $0) } ?? "")
+            columns.append((tp?.liquidTempC ?? item.measuredLiquidTempC).map { String(format: "%.2f", $0) } ?? "")
+            columns.append(tp?.speakerToCupDistanceMM.map { String(format: "%.1f", $0) } ?? "")
+            columns.append(tp?.standBookHeightMM.map { String(format: "%.1f", $0) } ?? "")
+            columns.append(Self.csvEscape(tp?.vesselID ?? ""))
+            columns.append(tp.map { String(format: "%.1f", $0.fillVolumeML) } ?? "")
+            columns.append(tp?.dryCupMassGrams.map { String(format: "%.1f", $0) } ?? "")
+            columns.append(tp?.grossMassGrams.map { String(format: "%.1f", $0) } ?? "")
+            columns.append(tp?.netLiquidMassGrams.map { String(format: "%.1f", $0) } ?? "")
+            columns.append(tp.map { $0.cupMarkerIntact ? "true" : "false" } ?? "")
+            columns.append(Self.csvEscape(tp?.sampleNotes ?? ""))
             lines.append(columns.joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -1531,7 +1655,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
         autoSaveBaselineTargetID: String? = nil,
         comparatorFollowUpStep: GuidedComparatorStep? = nil,
         stayOnResultAfterBatch: Bool = false,
-        autoEnrollCompilerRequest: CompilerTrainingRequest? = nil
+        autoEnrollCompilerRequest: CompilerTrainingRequest? = nil,
+        testModeParameters: TestModeParameters? = nil
     ) async {
         let protocolConfig = researchCoordinator.protocolConfiguration
         let waveformRepo = researchCoordinator.waveformRepository
@@ -1565,6 +1690,20 @@ public final class ConsumerScanCoordinator: ObservableObject {
             )
 
             warmAudioEngine.stopWarmBatchEngine()
+            if targetCount > 1, autoSaveBaselineTargetID == nil {
+                let trialKind: TestModeTrialKind = (autoEnrollCompilerRequest != nil) ? .trainSubstance20x : .repeatability20x
+                let spokenSampleName: String? = autoEnrollCompilerRequest.map { req in
+                    compilerStore.chemicalRecord(id: req.chemicalRecordID)?.commonName ?? req.chemicalRecordID
+                }
+                scanningStatusTitle = "Test Mode Active • Starting \(targetCount)× Trial…"
+                scanningStatusSubtitle = "Waiting for voice announcement to finish before sweep 1"
+                await speakTestModeStartAndAwaitSilence(
+                    mode: trialKind,
+                    scanCount: targetCount,
+                    substanceName: spokenSampleName
+                )
+                if Task.isCancelled { return }
+            }
             isConfiguringSession = true
             let routeSnapshot: WarmBatchAudioEngine.RouteSnapshot
             do {
@@ -1862,7 +2001,11 @@ public final class ConsumerScanCoordinator: ObservableObject {
                 resultItem = resultItem.withB2Provenance(
                     rawWavSHA256: rxCapturedDescriptor.sha256,
                     measurementSessionID: ConsumerScanItem.normalizedSessionID(batchRunID),
-                    containerID: geometryCondition
+                    containerID: testModeParameters?.vesselID ?? geometryCondition,
+                    recordingConditions: testModeParameters?.compactSummary,
+                    measuredLiquidTempC: testModeParameters?.liquidTempC,
+                    measuredAmbientTempC: testModeParameters?.ambientTempC,
+                    testModeParameters: testModeParameters
                 )
                 let monitorSnap = WaveformMonitorDSP.analyze(
                     record: WaveformMonitorCaptureRecord(
@@ -2024,7 +2167,7 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     flowStep = .home
                 }
             } else if targetCount > 1 {
-                selectedTab = .history
+                selectedTab = .scan
                 if let lastResultItem {
                     flowStep = .result(lastResultItem)
                     speakResultAnnouncement(

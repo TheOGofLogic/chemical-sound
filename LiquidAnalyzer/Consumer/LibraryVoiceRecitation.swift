@@ -200,6 +200,22 @@ public enum LibraryVoiceRecitationFormatter {
         return "\(batchCount) scan batch complete. \(base)"
     }
 
+    /// Builds the pre-scan spoken announcement when entering a 20× Test Mode trial.
+    /// Spoken and awaited BEFORE audio capture begins so zero speech leaks into sweep #1.
+    public static func testModeStartText(
+        mode: TestModeTrialKind,
+        scanCount: Int,
+        substanceName: String? = nil
+    ) -> String {
+        switch mode {
+        case .repeatability20x:
+            return "Test mode active. Starting \(scanCount) scan repeatability trial. Keep container still."
+        case .trainSubstance20x:
+            let cleanName = cleanDisplayName(substanceName ?? "selected sample")
+            return "Test mode active. Starting \(scanCount) scan training trial for \(cleanName). Keep container still."
+        }
+    }
+
     /// Builds a strictly bounded spoken completion announcement for `TRAIN SUBSTANCE (20×)` (`LA-BUG-VOICE-049`).
     /// Explicitly reports `validation pending` (not active) or insufficient accepted scans and
     /// never claims a validated chemical identification.
