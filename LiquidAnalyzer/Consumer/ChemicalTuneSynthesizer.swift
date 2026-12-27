@@ -415,7 +415,7 @@ public final class LiquidMusicalSignatureStore: @unchecked Sendable {
     private func writeAllUnlocked(_ records: [LiquidMusicalSignatureRecord]) throws {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
-        encoder.dateDecodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(records)
         try data.write(to: indexURL, options: .atomic)
