@@ -1,0 +1,138 @@
+name: iOS Signed TestFlight Build (Liquid Analyzer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_upload:
+        description: "Run swift test + XcodeGen only (skip signing & TestFlight upload)"
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "testflight-build-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ios-testflight-build:
+    name: Swift XCTest & Signed TestFlight Upload (macOS)
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      BUNDLE_ID: "org.chemicalsound.acquisition"
+      XCODE_PROJECT: "LiquidAnalyzer.xcodeproj"
+      XCODE_SCHEME: "LiquidAnalyzer"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Record macOS, Xcode & Swift toolchain manifest
+        run: |
+          set -euo pipefail
+          {
+            echo "=== LIQUID ANALYZER GITHUB ACTIONS TOOLCHAIN MANIFEST ==="
+            echo "Commit: ${{ github.sha }}"
+            echo "Ref:    ${{ github.ref }}"
+            sw_vers
+            xcodebuild -version
+            xcodebuild -showsdks | grep -E "iphoneos|macosx" || true
+            swift --version
+          } | tee toolchain_manifest.txt
+
+      - name: Run controlled Swift XCTest verification gate
+        run: |
+          set -euo pipefail
+          swift test 2>&1 | tee swift_test_output.txt
+
+      - name: Validate Apple App Store Connect secrets
+        if: ${{ inputs.skip_upload != true }}
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "${APP_STORE_CONNECT_ISSUER_ID:-}" ] && missing+=("APP_STORE_CONNECT_ISSUER_ID")
+          [ -z "${APP_STORE_CONNECT_KEY_IDENTIFIER:-}" ] && missing+=("APP_STORE_CONNECT_KEY_IDENTIFIER")
+          [ -z "${APP_STORE_CONNECT_PRIVATE_KEY:-}" ] && missing+=("APP_STORE_CONNECT_PRIVATE_KEY")
+          [ -z "${CERTIFICATE_PRIVATE_KEY:-}" ] && missing+=("CERTIFICATE_PRIVATE_KEY")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+          echo "All 4 Apple signing & App Store Connect secrets are configured."
+
+      - name: Install XcodeGen and Apple signing CLI tools
+        if: ${{ inputs.skip_upload != true }}
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          python3 -m venv "$RUNNER_TEMP/asc-venv"
+          "$RUNNER_TEMP/asc-venv/bin/pip" install --quiet --upgrade pip codemagic-cli-tools
+          echo "$RUNNER_TEMP/asc-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project, fetch Apple signing files & apply profiles
+        if: ${{ inputs.skip_upload != true }}
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          keychain initialize
+          printf '%s\n' "$CERTIFICATE_PRIVATE_KEY" > "$RUNNER_TEMP/dist_cert_key.pem"
+          chmod 600 "$RUNNER_TEMP/dist_cert_key.pem"
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create \
+            --certificate-key="@file:$RUNNER_TEMP/dist_cert_key.pem"
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Build signed TestFlight IPA
+        if: ${{ inputs.skip_upload != true }}
+        run: |
+          set -euo pipefail
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+
+      - name: Upload signed IPA to App Store Connect (Internal TestFlight)
+        if: ${{ inputs.skip_upload != true }}
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          IPA_PATH="$(ls -1 build/ios/ipa/*.ipa | head -n 1)"
+          echo "Uploading $IPA_PATH to App Store Connect..."
+          app-store-connect publish --path "$IPA_PATH"
+
+      - name: Clean up temporary private key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/dist_cert_key.pem"
+
+      - name: Upload test & toolchain verification logs (no signed binary)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiquidAnalyzer-iOS-TestFlight-Logs-${{ github.run_number }}
+          path: |
+            toolchain_manifest.txt
+            swift_test_output.txt
+          if-no-files-found: ignore
