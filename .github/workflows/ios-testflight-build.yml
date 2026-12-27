@@ -89,17 +89,24 @@ jobs:
       - name: Generate Xcode project, fetch Apple signing files & apply profiles
         if: ${{ inputs.skip_upload != true }}
         env:
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-          CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+          RAW_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          RAW_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          RAW_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          RAW_CERT_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           xcodegen generate
           keychain initialize
-          printf '%s\n' "$CERTIFICATE_PRIVATE_KEY" > "$RUNNER_TEMP/dist_cert_key.pem"
-          chmod 600 "$RUNNER_TEMP/dist_cert_key.pem"
+          CLEAN_ISSUER_ID="$(printf '%s' "$RAW_ISSUER_ID" | tr -d '[:space:]')"
+          CLEAN_KEY_ID="$(printf '%s' "$RAW_KEY_ID" | tr -d '[:space:]')"
+          printf '%s\n' "$RAW_PRIVATE_KEY" | tr -d '\r' > "$RUNNER_TEMP/asc_key.p8"
+          printf '%s\n' "$RAW_CERT_KEY" | tr -d '\r' > "$RUNNER_TEMP/dist_cert_key.pem"
+          chmod 600 "$RUNNER_TEMP/asc_key.p8" "$RUNNER_TEMP/dist_cert_key.pem"
+          echo "ASC diagnostics (non-secret): issuer_len=${#CLEAN_ISSUER_ID} key_id_len=${#CLEAN_KEY_ID} p8_lines=$(wc -l < "$RUNNER_TEMP/asc_key.p8") has_header=$(grep -c 'BEGIN PRIVATE KEY' "$RUNNER_TEMP/asc_key.p8" || true)"
           app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --issuer-id "$CLEAN_ISSUER_ID" \
+            --key-id "$CLEAN_KEY_ID" \
+            --private-key "@file:$RUNNER_TEMP/asc_key.p8" \
             --type IOS_APP_STORE \
             --create \
             --certificate-key="@file:$RUNNER_TEMP/dist_cert_key.pem"
@@ -117,19 +124,24 @@ jobs:
       - name: Upload signed IPA to App Store Connect (Internal TestFlight)
         if: ${{ inputs.skip_upload != true }}
         env:
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          RAW_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          RAW_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
         run: |
           set -euo pipefail
+          CLEAN_ISSUER_ID="$(printf '%s' "$RAW_ISSUER_ID" | tr -d '[:space:]')"
+          CLEAN_KEY_ID="$(printf '%s' "$RAW_KEY_ID" | tr -d '[:space:]')"
           IPA_PATH="$(ls -1 build/ios/ipa/*.ipa | head -n 1)"
           echo "Uploading $IPA_PATH to App Store Connect..."
-          app-store-connect publish --path "$IPA_PATH"
+          app-store-connect publish \
+            --issuer-id "$CLEAN_ISSUER_ID" \
+            --key-id "$CLEAN_KEY_ID" \
+            --private-key "@file:$RUNNER_TEMP/asc_key.p8" \
+            --path "$IPA_PATH"
 
-      - name: Clean up temporary private key
+      - name: Clean up temporary private keys
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/dist_cert_key.pem"
+          rm -f "$RUNNER_TEMP/dist_cert_key.pem" "$RUNNER_TEMP/asc_key.p8"
 
       - name: Upload test & toolchain verification logs (no signed binary)
         if: always()
