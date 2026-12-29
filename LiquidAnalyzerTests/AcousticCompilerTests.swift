@@ -1037,7 +1037,8 @@ final class AcousticCompilerTests: XCTestCase {
         mixedVectors.append(makeFeatureVector(peakHz: .infinity, decay: .infinity, centroid: 4_100.0, subBand: 0.0))
         mixedVectors.append(makeFeatureVector(peakHz: -.infinity, decay: -.infinity, centroid: 4_100.0, subBand: 0.0))
 
-        let reportMixed = TrainingBatchCoherenceEvaluator.evaluate(vectors: mixedVectors)
+        let fixedDate = Date(timeIntervalSince1970: 1_798_585_000)
+        let reportMixed = TrainingBatchCoherenceEvaluator.evaluate(vectors: mixedVectors, evaluatedAt: fixedDate)
         XCTAssertEqual(reportMixed.outcome, .insufficientData)
         XCTAssertEqual(reportMixed.usableScanCount, 9)
         XCTAssertEqual(reportMixed.totalInputScanCount, 12)
@@ -1110,6 +1111,7 @@ final class AcousticCompilerTests: XCTestCase {
             )
         }
         let stats = SignatureCompiler.calculateStatistics(vectors: trainVecs)
+        let fixedDate = Date(timeIntervalSince1970: 1_798_585_000)
         let validationReport = ValidationReport(
             targetAccepted: true,
             requiredControlsPassed: true,
@@ -1122,7 +1124,8 @@ final class AcousticCompilerTests: XCTestCase {
             medianPositiveDistance: 1.15,
             medianNegativeDistance: 4.80,
             separationRatio: 4.17,
-            reasonCodes: ["PREREGISTERED_VALIDATION_PASSED"]
+            reasonCodes: ["PREREGISTERED_VALIDATION_PASSED"],
+            evaluatedAt: fixedDate
         )
         let original = AcousticSignature(
             chemicalRecordID: "H2O_DIST",
