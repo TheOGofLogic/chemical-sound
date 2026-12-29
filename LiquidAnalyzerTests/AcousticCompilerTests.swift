@@ -520,6 +520,290 @@ final class AcousticCompilerTests: XCTestCase {
         XCTAssertLessThan(resAgree, 0.20)
     }
 
+    // MARK: - U19: LA-MODAL-INDEX-001 Inserted Modal Peak Invariance & Validation
+
+    func testU19ModalIndex001InsertedPeakDoesNotInflateDistanceOrBreakValidation() throws {
+        var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext())
+        for i in 0..<12 {
+            let jitter = Double(i - 6) * 0.4
+            let vec = AcousticFeatureVector(
+                dominantPeakHz: 2_628.8 + jitter,
+                decaySlopeDBPerSecond: 673.7 + jitter * 4.0,
+                spectralCentroidHz: 4_173.7 + jitter * 8.0,
+                midToHighBandDB: 1.5 + jitter * 0.05,
+                highFreqScatterDB: -5.22 + jitter * 0.05,
+                subBandEnergy1: 0.03,
+                subBandEnergy2: 4.66,
+                subBandEnergy3: 5.21,
+                subBandEnergy4: -0.04,
+                subBandEnergy5: -4.40,
+                subBandEnergy6: -5.45,
+                modalPeak1Hz: 1_803.9 + jitter,
+                modalPeak2Hz: 2_637.3 + jitter,
+                modalPeak3Hz: 4_054.5 + jitter * 10.0,
+                modalPeak4Hz: 4_335.1 + jitter
+            )
+            _ = try enrollment.addTrainingScan(features: vec, quality: goodQuality(), to: &session)
+        }
+        let waterSig = try enrollment.compileSignature(from: &session)
+
+        // All 4 modal peak statistics remain recorded for CSV/UI telemetry.
+        XCTAssertEqual(waterSig.statistics.featureWeights, AcousticFeatureVector.defaultFeatureWeights)
+        XCTAssertEqual(waterSig.statistics.mean[11] ?? 0.0, 1_803.9, accuracy: 2.0)
+        XCTAssertEqual(waterSig.statistics.mean[12] ?? 0.0, 2_637.3, accuracy: 2.0)
+        XCTAssertEqual(waterSig.statistics.mean[13] ?? 0.0, 4_054.5, accuracy: 20.0)
+        XCTAssertEqual(waterSig.statistics.mean[14] ?? 0.0, 4_335.1, accuracy: 2.0)
+
+        // Held-out Water with an inserted 2,327 Hz peak shifting slots 2..4 (exact Dec 27 Water 8x pattern).
+        let unshifted = AcousticFeatureVector(
+            dominantPeakHz: 2_648.7,
+            decaySlopeDBPerSecond: 790.0,
+            spectralCentroidHz: 4_123.7,
+            midToHighBandDB: 1.4,
+            highFreqScatterDB: -4.92,
+            subBandEnergy1: 1.80,
+            subBandEnergy2: 3.92,
+            subBandEnergy3: 4.01,
+            subBandEnergy4: -0.13,
+            subBandEnergy5: -3.48,
+            subBandEnergy6: -6.04,
+            modalPeak1Hz: 1_804.0,
+            modalPeak2Hz: 2_637.0,
+            modalPeak3Hz: 4_054.0,
+            modalPeak4Hz: 4_335.0
+        )
+        let insertedShift = AcousticFeatureVector(
+            dominantPeakHz: 2_648.7,
+            decaySlopeDBPerSecond: 790.0,
+            spectralCentroidHz: 4_123.7,
+            midToHighBandDB: 1.4,
+            highFreqScatterDB: -4.92,
+            subBandEnergy1: 1.80,
+            subBandEnergy2: 3.92,
+            subBandEnergy3: 4.01,
+            subBandEnergy4: -0.13,
+            subBandEnergy5: -3.48,
+            subBandEnergy6: -6.04,
+            modalPeak1Hz: 1_835.4,
+            modalPeak2Hz: 2_327.2,
+            modalPeak3Hz: 2_653.9,
+            modalPeak4Hz: 3_873.4
+        )
+
+        let resUnshifted = SignatureCompiler.distance(vector: unshifted, to: waterSig)
+        let resInserted = SignatureCompiler.distance(vector: insertedShift, to: waterSig)
+        XCTAssertEqual(resUnshifted.comparedDimensions, 11)
+        XCTAssertEqual(resInserted.comparedDimensions, 11)
+        XCTAssertEqual(resInserted.distance, resUnshifted.distance, accuracy: 1e-12)
+        XCTAssertLessThan(resInserted.distance, CompilerValidationPolicy.frozen.acceptanceDistanceThreshold)
+
+        let heldOutWater: [TrainingAcquisition] = (0..<6).map { i in
+            let v = AcousticFeatureVector(
+                dominantPeakHz: 2_648.7 + Double(i) * 0.5,
+                decaySlopeDBPerSecond: 785.0 + Double(i) * 5.0,
+                spectralCentroidHz: 4_123.7,
+                midToHighBandDB: 1.4,
+                highFreqScatterDB: -4.92,
+                subBandEnergy1: 1.80,
+                subBandEnergy2: 3.92,
+                subBandEnergy3: 4.01,
+                subBandEnergy4: -0.13,
+                subBandEnergy5: -3.48,
+                subBandEnergy6: -6.04,
+                modalPeak1Hz: 1_835.4,
+                modalPeak2Hz: 2_327.2,
+                modalPeak3Hz: 2_653.9,
+                modalPeak4Hz: 3_873.4
+            )
+            return TrainingAcquisition(
+                rawRecordingID: UUID(),
+                rawFeatures: v,
+                chemicalRecordID: "H2O_DIST",
+                context: defaultContext(),
+                qualitySnapshot: goodQuality(),
+                qualityDecision: .accepted,
+                qualityReasons: [],
+                operatorConfirmedIdentity: true
+            )
+        }
+        let emptyNegatives: [TrainingAcquisition] = (0..<6).map { i in
+            let v = AcousticFeatureVector(
+                dominantPeakHz: 2_818.0 + Double(i),
+                decaySlopeDBPerSecond: 1_062.0,
+                spectralCentroidHz: 5_001.0,
+                midToHighBandDB: -4.0,
+                highFreqScatterDB: -0.34,
+                subBandEnergy1: 2.64,
+                subBandEnergy2: 0.26,
+                subBandEnergy3: 3.18,
+                subBandEnergy4: -2.97,
+                subBandEnergy5: -0.79,
+                subBandEnergy6: -2.32,
+                modalPeak1Hz: 2_069.0,
+                modalPeak2Hz: 2_294.0,
+                modalPeak3Hz: 2_565.0,
+                modalPeak4Hz: 2_804.0
+            )
+            return TrainingAcquisition(
+                rawRecordingID: UUID(),
+                rawFeatures: v,
+                chemicalRecordID: "EMPTY_VESSEL_CTRL",
+                context: defaultContext(),
+                qualitySnapshot: goodQuality(),
+                qualityDecision: .accepted,
+                qualityReasons: [],
+                operatorConfirmedIdentity: true
+            )
+        }
+
+        let report = try enrollment.validateAndActivate(
+            signatureID: waterSig.id,
+            heldOutTargetScans: heldOutWater,
+            negativeControlScans: emptyNegatives
+        )
+        XCTAssertTrue(report.targetAccepted)
+        XCTAssertTrue(report.requiredControlsPassed)
+        XCTAssertEqual(report.trueAcceptCount, 6)
+        XCTAssertEqual(report.falseAcceptCount, 0)
+        XCTAssertGreaterThanOrEqual(report.separationRatio, CompilerValidationPolicy.frozen.minimumSeparationRatio)
+    }
+
+    // MARK: - U20: LA-MODAL-INDEX-001 Missing, Reordered & Non-Finite Modal Peaks
+
+    func testU20ModalIndex001MissingAndReorderedModalPeaksPreserveExactDistanceAndDimensionality() throws {
+        let sig = try trainAndCompile(
+            chemicalID: "H2O_DIST",
+            peakBase: 2_628.0,
+            decayBase: 675.0,
+            centroidBase: 4_170.0,
+            subBandBase: 1.0
+        )
+
+        func vecWithModals(_ m1: Double?, _ m2: Double?, _ m3: Double?, _ m4: Double?) -> AcousticFeatureVector {
+            AcousticFeatureVector(
+                dominantPeakHz: 2_632.0,
+                decaySlopeDBPerSecond: 690.0,
+                spectralCentroidHz: 4_150.0,
+                midToHighBandDB: 2.4,
+                highFreqScatterDB: -7.7,
+                subBandEnergy1: 1.0,
+                subBandEnergy2: 1.0,
+                subBandEnergy3: 1.0,
+                subBandEnergy4: 1.0,
+                subBandEnergy5: 1.0,
+                subBandEnergy6: 1.0,
+                modalPeak1Hz: m1,
+                modalPeak2Hz: m2,
+                modalPeak3Hz: m3,
+                modalPeak4Hz: m4
+            )
+        }
+
+        let baseline = vecWithModals(1_804.0, 2_637.0, 4_054.0, 4_335.0)
+        let missingSome = vecWithModals(1_804.0, nil, nil, nil)
+        let missingAll = vecWithModals(nil, nil, nil, nil)
+        let reordered = vecWithModals(4_335.0, 2_637.0, 1_804.0, 4_054.0)
+        let nonFinite = vecWithModals(.nan, .infinity, -.infinity, 9_999.0)
+
+        let baseDist = SignatureCompiler.distance(vector: baseline, to: sig)
+        XCTAssertEqual(baseDist.comparedDimensions, 11)
+
+        for variant in [missingSome, missingAll, reordered, nonFinite] {
+            let res = SignatureCompiler.distance(vector: variant, to: sig)
+            XCTAssertEqual(res.comparedDimensions, 11)
+            XCTAssertEqual(res.distance, baseDist.distance, accuracy: 1e-12)
+
+            let domains = AFVDomainPartition.evaluateDomains(vector: variant, signature: sig)
+            let domainC = try XCTUnwrap(domains.first { $0.domain == .domainCResonance })
+            XCTAssertEqual(domainC.comparedFeatureCount, 2)
+        }
+    }
+
+    // MARK: - U21: LA-MODAL-INDEX-001 Zero-Weight Exclusion From Normalization & Dimensionality
+
+    func testU21ModalIndex001ZeroWeightedDimensionsExcludedFromNormalizationAndDimensionality() throws {
+        let sig = try trainAndCompile(
+            chemicalID: "H2O_DIST",
+            peakBase: 2_628.0,
+            decayBase: 675.0,
+            centroidBase: 4_170.0,
+            subBandBase: 0.0
+        )
+
+        // Shift every one of the 11 active features by exactly +1.0 * denom;
+        // perturb all 4 zero-weighted modal peaks by +5,000 Hz (~100 sigma).
+        let stats = sig.statistics
+        func shifted(_ index: Int) -> Double {
+            let mu = stats.mean[index] ?? 0.0
+            let rawSD = stats.standardDeviation[index] ?? 0.0
+            let floor = stats.varianceFloors[index]
+            return mu + max(rawSD, floor)
+        }
+        let unitShifted = AcousticFeatureVector(
+            dominantPeakHz: shifted(0),
+            decaySlopeDBPerSecond: shifted(1),
+            spectralCentroidHz: shifted(2),
+            midToHighBandDB: shifted(3),
+            highFreqScatterDB: shifted(4),
+            subBandEnergy1: shifted(5),
+            subBandEnergy2: shifted(6),
+            subBandEnergy3: shifted(7),
+            subBandEnergy4: shifted(8),
+            subBandEnergy5: shifted(9),
+            subBandEnergy6: shifted(10),
+            modalPeak1Hz: (stats.mean[11] ?? 1_800.0) + 5_000.0,
+            modalPeak2Hz: (stats.mean[12] ?? 2_600.0) + 5_000.0,
+            modalPeak3Hz: 9_500.0,
+            modalPeak4Hz: 11_000.0
+        )
+
+        let res = SignatureCompiler.distance(vector: unitShifted, to: sig)
+        // Must equal exactly 1.0 (sqrt(11 / 11)), proving zero-weight slots do not alter normalization or dimensionality.
+        XCTAssertEqual(res.comparedDimensions, 11)
+        XCTAssertEqual(res.distance, 1.0, accuracy: 1e-12)
+
+        // Non-water profile remains cleanly rejected (> 2.50).
+        let nonWater = AcousticFeatureVector(
+            dominantPeakHz: 2_270.0,
+            decaySlopeDBPerSecond: 934.0,
+            spectralCentroidHz: 4_103.0,
+            midToHighBandDB: 2.0,
+            highFreqScatterDB: -4.43,
+            subBandEnergy1: 1.32,
+            subBandEnergy2: 2.48,
+            subBandEnergy3: 4.97,
+            subBandEnergy4: 3.47,
+            subBandEnergy5: -4.20,
+            subBandEnergy6: -8.36,
+            modalPeak1Hz: 2_070.0,
+            modalPeak2Hz: 2_270.0,
+            modalPeak3Hz: 2_444.0,
+            modalPeak4Hz: 5_230.0
+        )
+        let nonWaterDist = SignatureCompiler.distance(vector: nonWater, to: sig)
+        XCTAssertEqual(nonWaterDist.comparedDimensions, 11)
+        XCTAssertGreaterThan(nonWaterDist.distance, CompilerValidationPolicy.frozen.acceptanceDistanceThreshold)
+    }
+
+    // MARK: - U22: LA-MODAL-INDEX-001 Frozen Validation Policy Guard
+
+    func testU22ModalIndex001FrozenValidationThresholdsRemainUnchanged() {
+        let p = CompilerValidationPolicy.frozen
+        XCTAssertEqual(p.maxClippedSamples, 8)
+        XCTAssertEqual(p.minActiveSNRDB, 6.0, accuracy: 1e-12)
+        XCTAssertEqual(p.minTailSNRDB, 2.2, accuracy: 1e-12)
+        XCTAssertEqual(p.minPersistenceRatio, 0.05, accuracy: 1e-12)
+        XCTAssertEqual(p.minimumAcceptedTrainingScans, 10)
+        XCTAssertEqual(p.minimumPositiveValidationScans, 5)
+        XCTAssertEqual(p.minimumNegativeValidationScans, 5)
+        XCTAssertEqual(p.acceptanceDistanceThreshold, 2.50, accuracy: 1e-12)
+        XCTAssertEqual(p.ambiguityMarginThreshold, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(p.ambiguityRunnerUpCeiling, 3.25, accuracy: 1e-12)
+        XCTAssertEqual(p.minimumPositiveRecall, 0.80, accuracy: 1e-12)
+        XCTAssertEqual(p.maxNegativeFalseAccepts, 0)
+        XCTAssertEqual(p.minimumSeparationRatio, 1.50, accuracy: 1e-12)
+    }
+
     // MARK: - Helpers
 
     private func defaultContext(vesselType: String = "Plastic Beaker 100mL") -> AcquisitionContext {

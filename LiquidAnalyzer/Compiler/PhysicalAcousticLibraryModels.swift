@@ -170,7 +170,13 @@ public enum AFVDomainPartition {
             var sq = 0.0
             var wSum = 0.0
             var used = 0
+            var activeIndexCount = 0
             for j in indices where j < vals.count && j < stats.mean.count {
+                let w = j < stats.featureWeights.count ? stats.featureWeights[j] : 1.0
+                guard w > 0.0, w.isFinite else {
+                    continue
+                }
+                activeIndexCount += 1
                 guard let x = vals[j], x.isFinite,
                       let mu = stats.mean[j], mu.isFinite else {
                     continue
@@ -178,7 +184,6 @@ public enum AFVDomainPartition {
                 let rawSD = (j < stats.standardDeviation.count ? stats.standardDeviation[j] : nil) ?? 0.0
                 let floor = j < stats.varianceFloors.count ? stats.varianceFloors[j] : 1.0
                 let denom = max(rawSD, floor)
-                let w = j < stats.featureWeights.count ? stats.featureWeights[j] : 1.0
                 let z = (x - mu) / denom
                 sq += w * z * z
                 wSum += w
@@ -196,13 +201,14 @@ public enum AFVDomainPartition {
             }
             let d = sqrt(sq / wSum)
             let agree = d.isFinite ? exp(-0.5 * d) : 0.0
+            let denomCount = max(activeIndexCount, used)
             return DomainAgreementScore(
                 domain: domain,
                 provenance: provenance,
                 distance: d,
                 agreementScore: agree,
                 comparedFeatureCount: used,
-                statusNote: "\(used)/\(indices.count) \(activeNote)"
+                statusNote: "\(used)/\(denomCount) \(activeNote)"
             )
         }
 

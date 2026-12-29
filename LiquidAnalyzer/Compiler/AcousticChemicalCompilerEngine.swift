@@ -400,7 +400,7 @@ public enum SignatureCompiler {
             minimum: mins,
             maximum: maxs,
             validCounts: counts,
-            featureWeights: Array(repeating: 1.0, count: dim),
+            featureWeights: AcousticFeatureVector.defaultFeatureWeights,
             varianceFloors: floors
         )
     }
@@ -435,6 +435,9 @@ public enum SignatureCompiler {
             let floor = j < stats.varianceFloors.count ? stats.varianceFloors[j] : 1.0
             let denom = max(rawSD, floor)
             let w = j < stats.featureWeights.count ? stats.featureWeights[j] : 1.0
+            guard w > 0.0, w.isFinite else {
+                continue
+            }
             let z = (x - mu) / denom
             weightedSumSq += w * z * z
             totalWeight += w

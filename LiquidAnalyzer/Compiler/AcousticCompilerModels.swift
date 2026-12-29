@@ -176,6 +176,29 @@ public struct AcousticFeatureVector: Codable, Equatable, Sendable {
         75.0    // modalPeak4Hz (Hz)
     ]
 
+    /// Per-dimension distance weights (LA-MODAL-INDEX-001):
+    /// The 11 continuous, index-free acoustic features (indices 0..<11) carry weight 1.0.
+    /// The 4 slot-indexed modal frequency fields (indices 11..<15: modalPeak1Hz..modalPeak4Hz)
+    /// remain recorded in AcousticFeatureVector, CSV exports, and UI diagnostics, but carry
+    /// weight 0.0 so inserted, missing, or reordered peaks cannot cause cross-slot misalignment.
+    public static let defaultFeatureWeights: [Double] = [
+        1.0,    // dominantPeakHz
+        1.0,    // decaySlopeDBPerSecond
+        1.0,    // spectralCentroidHz
+        1.0,    // midToHighBandDB
+        1.0,    // highFreqScatterDB
+        1.0,    // subBandEnergy1
+        1.0,    // subBandEnergy2
+        1.0,    // subBandEnergy3
+        1.0,    // subBandEnergy4
+        1.0,    // subBandEnergy5
+        1.0,    // subBandEnergy6
+        0.0,    // modalPeak1Hz (preserved in telemetry/UI; excluded from slot-indexed distance)
+        0.0,    // modalPeak2Hz (preserved in telemetry/UI; excluded from slot-indexed distance)
+        0.0,    // modalPeak3Hz (preserved in telemetry/UI; excluded from slot-indexed distance)
+        0.0     // modalPeak4Hz (preserved in telemetry/UI; excluded from slot-indexed distance)
+    ]
+
     public var dominantPeakHz: Double
     public var decaySlopeDBPerSecond: Double
     public var spectralCentroidHz: Double
