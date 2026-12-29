@@ -891,6 +891,314 @@ final class AcousticCompilerTests: XCTestCase {
         XCTAssertEqual(legacyAfter.statistics.featureWeights, Array(repeating: 1.0, count: 15))
     }
 
+    // MARK: - LA-BIMODAL-001 Regression Tests (U24–U29)
+
+    func testU24_CoherentUnimodalBatchAllowsNormalCompilation() throws {
+        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext(vesselType: "CUP_01"))
+        var vectors: [AcousticFeatureVector] = []
+        for i in 0..<18 {
+            let jitter = Double(i % 5 - 2) * 0.25
+            let vec = makeFeatureVector(
+                peakHz: 2_628.8 + jitter,
+                decay: 673.7 + jitter * 4.0,
+                centroid: 4_173.7 + jitter * 5.0,
+                subBand: 0.0
+            )
+            vectors.append(vec)
+            _ = try enrollment.addTrainingScan(features: vec, quality: goodQuality(), to: &session)
+        }
+
+        let report = TrainingBatchCoherenceEvaluator.evaluate(vectors: vectors)
+        XCTAssertEqual(report.outcome, .coherent)
+        XCTAssertEqual(report.usableScanCount, 18)
+        XCTAssertEqual(report.reasonCodes, ["COHERENT_UNIMODAL_TRAINING"])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(report.dominantPeakSDHz), 67.5)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(report.largestSortedPeakGapHz), 100.0)
+        XCTAssertFalse(report.operatorAcknowledged)
+        XCTAssertNil(report.acknowledgedAt)
+
+        // Compiles cleanly without requiring warning acknowledgment, stays Validation Pending (inactive).
+        let sig = try enrollment.compileSignature(from: &session)
+        XCTAssertEqual(sig.status, .validationPending)
+        XCTAssertFalse(sig.isActive)
+        XCTAssertNil(sig.lastValidationReport)
+        XCTAssertEqual(sig.coherenceProvenanceState, "COHERENT")
+        XCTAssertEqual(sig.trainingCoherenceReport?.outcome, .coherent)
+        XCTAssertEqual(sig.trainingCoherenceReport?.operatorAcknowledged, false)
+        XCTAssertEqual(store.loadAllSignatures().count, 1)
+    }
+
+    func testU25_MultimodalSplitBatchRequiresExplicitAcknowledgmentAndNeverAutoActivates() throws {
+        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Reproduce Run10 bimodal competing-resonance split (9 scans @ ~2,241 Hz + 9 scans @ ~2,505 Hz, coupled decay).
+        var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext(vesselType: "CUP_01"))
+        var vectors: [AcousticFeatureVector] = []
+        for i in 0..<18 {
+            let isModeA = i < 9
+            let jitter = Double(i % 3 - 1) * 1.2
+            let vec = makeFeatureVector(
+                peakHz: (isModeA ? 2_240.9 : 2_505.4) + jitter,
+                decay: (isModeA ? 759.1 : 1_034.0) + jitter * 8.0,
+                centroid: 4_286.0 + jitter * 10.0,
+                subBand: 0.0
+            )
+            vectors.append(vec)
+            _ = try enrollment.addTrainingScan(features: vec, quality: goodQuality(), to: &session)
+        }
+
+        let eval = TrainingBatchCoherenceEvaluator.evaluate(vectors: vectors)
+        XCTAssertEqual(eval.outcome, .multimodalWarning)
+        XCTAssertEqual(eval.usableScanCount, 18)
+        XCTAssertGreaterThan(try XCTUnwrap(eval.dominantPeakSDHz), 67.5)
+        XCTAssertGreaterThan(try XCTUnwrap(eval.largestSortedPeakGapHz), 100.0)
+        XCTAssertGreaterThan(try XCTUnwrap(eval.decaySlopeSDDBPerS), 120.0)
+        XCTAssertTrue(eval.reasonCodes.contains("PEAK_SD_EXCEEDS_COHERENCE_LIMIT"))
+        XCTAssertTrue(eval.reasonCodes.contains("PEAK_CLUSTER_GAP_DETECTED"))
+        XCTAssertTrue(eval.reasonCodes.contains("COUPLED_DECAY_VARIANCE_INFLATED"))
+
+        // Without explicit acknowledgment, compilation MUST be blocked and NO signature persisted.
+        var caughtReport: TrainingCoherenceReport?
+        XCTAssertThrowsError(try enrollment.compileSignature(from: &session)) { err in
+            if case CompilerEnrollmentError.multimodalWarningRequiresAcknowledgment(let rep) = err {
+                caughtReport = rep
+            } else {
+                XCTFail("Expected multimodalWarningRequiresAcknowledgment, got \(err)")
+            }
+        }
+        XCTAssertEqual(caughtReport?.outcome, .multimodalWarning)
+        XCTAssertTrue(store.loadAllSignatures().isEmpty, "No signature may be persisted prior to explicit acknowledgment")
+        XCTAssertEqual(store.loadAllAcquisitions().count, 18, "Raw training acquisitions must remain preserved")
+
+        // After explicit acknowledgment, compilation succeeds ONLY to Validation Pending (never triggers validation or activation).
+        let compiled = try enrollment.compileSignature(from: &session, acknowledgeMultimodalWarning: true)
+        XCTAssertEqual(compiled.status, .validationPending)
+        XCTAssertFalse(compiled.isActive)
+        XCTAssertNil(compiled.lastValidationReport)
+        XCTAssertTrue(compiled.validationAcquisitionIDs.isEmpty)
+        XCTAssertEqual(compiled.coherenceProvenanceState, "MULTIMODAL_WARNING")
+        XCTAssertEqual(compiled.coherenceProvenanceLabel, "Multimodal Warning (Reviewed)")
+        XCTAssertEqual(compiled.trainingCoherenceReport?.operatorAcknowledged, true)
+        XCTAssertNotNil(compiled.trainingCoherenceReport?.acknowledgedAt)
+
+        // Verify auditable acknowledgment survives JSON persistence round-trip.
+        let reloaded = try XCTUnwrap(AcousticCompilerStore(directoryURL: tempDir, preloadBundledSignatures: false).signature(id: compiled.id))
+        XCTAssertEqual(reloaded.status, .validationPending)
+        XCTAssertFalse(reloaded.isActive)
+        XCTAssertEqual(reloaded.trainingCoherenceReport?.operatorAcknowledged, true)
+        XCTAssertNotNil(reloaded.trainingCoherenceReport?.acknowledgedAt)
+    }
+
+    func testU26_SingleOutlierClusterGapTriggersMultimodalWarning() throws {
+        // Run08B-like: 17 scans clustered near 2,270 Hz + 1 peak jump at 4,620 Hz.
+        var vectors: [AcousticFeatureVector] = []
+        for i in 0..<17 {
+            vectors.append(
+                makeFeatureVector(
+                    peakHz: 2_269.6 + Double(i % 4) * 0.5,
+                    decay: 640.0 + Double(i % 3) * 5.0,
+                    centroid: 4_120.0,
+                    subBand: 0.0
+                )
+            )
+        }
+        vectors.append(
+            makeFeatureVector(
+                peakHz: 4_622.8,
+                decay: 1_247.8,
+                centroid: 4_150.0,
+                subBand: 0.0
+            )
+        )
+
+        let report = TrainingBatchCoherenceEvaluator.evaluate(vectors: vectors)
+        XCTAssertEqual(report.outcome, .multimodalWarning)
+        XCTAssertEqual(report.usableScanCount, 18)
+        XCTAssertGreaterThan(try XCTUnwrap(report.largestSortedPeakGapHz), 2_300.0)
+        XCTAssertGreaterThan(try XCTUnwrap(report.dominantPeakSDHz), 500.0)
+        XCTAssertTrue(report.reasonCodes.contains("PEAK_CLUSTER_GAP_DETECTED"))
+        XCTAssertTrue(report.reasonCodes.contains("PEAK_SD_EXCEEDS_COHERENCE_LIMIT"))
+    }
+
+    func testU27_InsufficientDataAndNonFiniteSafetyPersistNoPartialSignature() throws {
+        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Case A: 9 finite scans (below minimum 10).
+        let nineVectors = (0..<9).map { i in
+            makeFeatureVector(peakHz: 2_600.0 + Double(i) * 0.5, decay: 650.0, centroid: 4_100.0, subBand: 0.0)
+        }
+        let report9 = TrainingBatchCoherenceEvaluator.evaluate(vectors: nineVectors)
+        XCTAssertEqual(report9.outcome, .insufficientData)
+        XCTAssertEqual(report9.usableScanCount, 9)
+        XCTAssertEqual(report9.reasonCodes, ["INSUFFICIENT_USABLE_SCANS"])
+        XCTAssertNil(report9.dominantPeakSDHz)
+        XCTAssertNil(report9.largestSortedPeakGapHz)
+        XCTAssertNil(report9.decaySlopeSDDBPerS)
+
+        // Case B: 12 vectors where 3 contain NaN / +Inf / -Inf dominant peaks (leaving 9 usable).
+        var mixedVectors = nineVectors
+        mixedVectors.append(makeFeatureVector(peakHz: .nan, decay: .nan, centroid: 4_100.0, subBand: 0.0))
+        mixedVectors.append(makeFeatureVector(peakHz: .infinity, decay: .infinity, centroid: 4_100.0, subBand: 0.0))
+        mixedVectors.append(makeFeatureVector(peakHz: -.infinity, decay: -.infinity, centroid: 4_100.0, subBand: 0.0))
+
+        let reportMixed = TrainingBatchCoherenceEvaluator.evaluate(vectors: mixedVectors)
+        XCTAssertEqual(reportMixed.outcome, .insufficientData)
+        XCTAssertEqual(reportMixed.usableScanCount, 9)
+        XCTAssertEqual(reportMixed.totalInputScanCount, 12)
+        XCTAssertNil(reportMixed.dominantPeakSDHz)
+        XCTAssertNil(reportMixed.largestSortedPeakGapHz)
+        XCTAssertNil(reportMixed.decaySlopeSDDBPerS)
+
+        // Verify JSON encoding never fails on non-finite values.
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encodedData = try encoder.encode(reportMixed)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedReport = try decoder.decode(TrainingCoherenceReport.self, from: encodedData)
+        XCTAssertEqual(decodedReport, reportMixed)
+
+        // Verify enrollment rejects compilation and persists ZERO partial signatures while preserving all raw scans.
+        var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext(vesselType: "CUP_01"))
+        for vec in nineVectors {
+            _ = try enrollment.addTrainingScan(features: vec, quality: goodQuality(), to: &session)
+        }
+        // Add 3 unusable zero-peak acquisitions (finite for JSON storage, rejected by quality/coherence gates).
+        for _ in 0..<3 {
+            let unusable = makeFeatureVector(peakHz: 0.0, decay: 650.0, centroid: 4_100.0, subBand: 0.0)
+            _ = try enrollment.addTrainingScan(features: unusable, quality: goodQuality(), to: &session)
+        }
+        XCTAssertThrowsError(try enrollment.compileSignature(from: &session)) { err in
+            if case CompilerEnrollmentError.insufficientAcceptedTrainingData(let have, let req) = err {
+                XCTAssertEqual(have, 9)
+                XCTAssertEqual(req, 10)
+            } else {
+                XCTFail("Expected insufficientAcceptedTrainingData, got \(err)")
+            }
+        }
+        XCTAssertTrue(store.loadAllSignatures().isEmpty, "No partial signature may be persisted after INSUFFICIENT_DATA rejection")
+        XCTAssertEqual(store.loadAllAcquisitions().count, 12, "Original acquisition records must be preserved")
+    }
+
+    func testU28_UnimodalPeakWithIsolatedDecayNoiseRemainsCoherent() throws {
+        // Run02A-like: dominantPeakHz tightly locked (SD ~ 0.9 Hz, max gap < 2 Hz), while decaySlope has isolated spread (SD > 120 dB/s).
+        var vectors: [AcousticFeatureVector] = []
+        for i in 0..<18 {
+            let decayVal = (i == 17) ? 1_260.0 : (710.0 + Double(i % 4) * 6.0)
+            vectors.append(
+                makeFeatureVector(
+                    peakHz: 3_520.0 + Double(i % 3) * 0.9,
+                    decay: decayVal,
+                    centroid: 4_350.0,
+                    subBand: 0.0
+                )
+            )
+        }
+
+        let report = TrainingBatchCoherenceEvaluator.evaluate(vectors: vectors)
+        XCTAssertEqual(report.outcome, .coherent, "Decay-slope telemetry alone must not trigger MULTIMODAL_WARNING when dominant peak is locked")
+        XCTAssertEqual(report.reasonCodes, ["COHERENT_UNIMODAL_TRAINING"])
+        XCTAssertLessThan(try XCTUnwrap(report.dominantPeakSDHz), 5.0)
+        XCTAssertLessThan(try XCTUnwrap(report.largestSortedPeakGapHz), 5.0)
+        XCTAssertGreaterThan(try XCTUnwrap(report.decaySlopeSDDBPerS), 120.0)
+    }
+
+    func testU29_LegacySignaturesDecodeAsNotEvaluatedLegacyAndPreserveFrozenInvariants() throws {
+        // Build a legacy Build 53/54 JSON payload intentionally omitting `trainingCoherenceReport`.
+        let trainVecs = (0..<12).map { i in
+            makeFeatureVector(
+                peakHz: 2_628.8 + Double(i - 6) * 0.5,
+                decay: 673.7 + Double(i - 6) * 1.5,
+                centroid: 4_173.7 + Double(i - 6) * 2.0,
+                subBand: 0.0
+            )
+        }
+        let stats = SignatureCompiler.calculateStatistics(vectors: trainVecs)
+        let validationReport = ValidationReport(
+            targetAccepted: true,
+            requiredControlsPassed: true,
+            positiveCount: 6,
+            negativeCount: 6,
+            trueAcceptCount: 6,
+            falseRejectCount: 0,
+            falseAcceptCount: 0,
+            trueRejectCount: 6,
+            medianPositiveDistance: 1.15,
+            medianNegativeDistance: 4.80,
+            separationRatio: 4.17,
+            reasonCodes: ["PREREGISTERED_VALIDATION_PASSED"]
+        )
+        let original = AcousticSignature(
+            chemicalRecordID: "H2O_DIST",
+            displayLabel: "Municipal Tap Water",
+            statistics: stats,
+            supportedDeviceModels: ["iPhone"],
+            supportedVesselTypes: ["CUP_01"],
+            supportedCouplingModes: ["DIRECT_CONTACT"],
+            excitationProtocolID: "R1_LINEAR_CHIRP_1200_12000HZ_V1",
+            trainingAcquisitionIDs: [UUID()],
+            validationAcquisitionIDs: [UUID()],
+            trainingSampleCount: 18,
+            validationSampleCount: 12,
+            status: .validated,
+            isActive: true,
+            lastValidationReport: validationReport,
+            trainingCoherenceReport: nil
+        )
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let rawData = try encoder.encode(original)
+        var jsonObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: rawData) as? [String: Any])
+        jsonObj.removeValue(forKey: "trainingCoherenceReport")
+        let legacyData = try JSONSerialization.data(withJSONObject: jsonObj)
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(AcousticSignature.self, from: legacyData)
+
+        // Missing report MUST be interpreted as NOT_EVALUATED_LEGACY, never COHERENT.
+        XCTAssertNil(decoded.trainingCoherenceReport)
+        XCTAssertEqual(decoded.coherenceProvenanceState, "NOT_EVALUATED_LEGACY")
+        XCTAssertEqual(decoded.coherenceProvenanceLabel, "Not Evaluated (Legacy)")
+        XCTAssertNotEqual(decoded.coherenceProvenanceState, "COHERENT")
+
+        // Validation status, activation flag, validation report, weights, and distance scoring remain bit-identical.
+        XCTAssertEqual(decoded.status, .validated)
+        XCTAssertTrue(decoded.isActive)
+        XCTAssertEqual(decoded.lastValidationReport, validationReport)
+        XCTAssertEqual(decoded.statistics.featureWeights, original.statistics.featureWeights)
+
+        let probe = makeFeatureVector(peakHz: 2_635.0, decay: 690.0, centroid: 4_185.0, subBand: 0.25)
+        let dBefore = SignatureCompiler.distance(vector: probe, to: original)
+        let dAfter = SignatureCompiler.distance(vector: probe, to: decoded)
+        XCTAssertEqual(dBefore.comparedDimensions, dAfter.comparedDimensions)
+        XCTAssertEqual(dBefore.distance, dAfter.distance, accuracy: 1e-12)
+
+        // Verify all 13 frozen validation constants, feature weights, and variance floors remain unchanged.
+        let p = CompilerValidationPolicy.frozen
+        XCTAssertEqual(p.maxClippedSamples, 8)
+        XCTAssertEqual(p.minActiveSNRDB, 6.0, accuracy: 1e-12)
+        XCTAssertEqual(p.minTailSNRDB, 2.2, accuracy: 1e-12)
+        XCTAssertEqual(p.minPersistenceRatio, 0.05, accuracy: 1e-12)
+        XCTAssertEqual(p.minimumAcceptedTrainingScans, 10)
+        XCTAssertEqual(p.minimumPositiveValidationScans, 5)
+        XCTAssertEqual(p.minimumNegativeValidationScans, 5)
+        XCTAssertEqual(p.acceptanceDistanceThreshold, 2.50, accuracy: 1e-12)
+        XCTAssertEqual(p.ambiguityMarginThreshold, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(p.ambiguityRunnerUpCeiling, 3.25, accuracy: 1e-12)
+        XCTAssertEqual(p.minimumPositiveRecall, 0.80, accuracy: 1e-12)
+        XCTAssertEqual(p.maxNegativeFalseAccepts, 0)
+        XCTAssertEqual(p.minimumSeparationRatio, 1.50, accuracy: 1e-12)
+        XCTAssertEqual(AcousticFeatureVector.defaultFeatureWeights, [1,1,1,1,1,1,1,1,1,1,1,0,0,0,0])
+        XCTAssertEqual(AcousticFeatureVector.defaultVarianceFloors, [45,60,55,0.75,1,1,1,1,1,1,1,45,55,65,75])
+    }
+
     // MARK: - Helpers
 
     private func defaultContext(vesselType: String = "Plastic Beaker 100mL") -> AcquisitionContext {

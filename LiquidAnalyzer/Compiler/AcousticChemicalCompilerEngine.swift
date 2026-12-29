@@ -328,6 +328,105 @@ public final class AcousticCompilerStore: @unchecked Sendable {
 
 // MARK: - Signature Compiler & Distance Engine
 
+// MARK: - Pre-Compilation Training Batch Coherence Evaluator (LA-BIMODAL-001)
+
+/// Stateless pre-compilation diagnostic that detects competing acoustic resonances
+/// (dominant-peak switching / multimodal training distributions) before signature persistence.
+/// Uses sample standard deviation (N - 1) to match `SignatureCompiler.calculateStatistics`.
+/// Never fabricates replacement values for non-finite measurements and never alters
+/// distance scoring, feature weights, variance floors, or frozen validation thresholds.
+public enum TrainingBatchCoherenceEvaluator {
+    public static func evaluate(
+        vectors: [AcousticFeatureVector],
+        policy: TrainingCoherencePolicy = .frozen,
+        evaluatedAt: Date = Date()
+    ) -> TrainingCoherenceReport {
+        let usablePeaks = vectors
+            .map(\.dominantPeakHz)
+            .filter { $0.isFinite && $0 > 0.0 }
+
+        guard usablePeaks.count >= policy.minimumUsableScans else {
+            return TrainingCoherenceReport(
+                outcome: .insufficientData,
+                usableScanCount: usablePeaks.count,
+                totalInputScanCount: vectors.count,
+                reasonCodes: ["INSUFFICIENT_USABLE_SCANS"],
+                operatorAcknowledged: false,
+                acknowledgedAt: nil,
+                evaluatedAt: evaluatedAt
+            )
+        }
+
+        let peakSD = sampleStandardDeviation(usablePeaks)
+        let sortedPeaks = usablePeaks.sorted()
+        var maxGap = 0.0
+        if sortedPeaks.count >= 2 {
+            for i in 1..<sortedPeaks.count {
+                let gap = sortedPeaks[i] - sortedPeaks[i - 1]
+                if gap.isFinite && gap > maxGap {
+                    maxGap = gap
+                }
+            }
+        }
+        let floorRatio = (policy.dominantPeakVarianceFloorHz > 0.0)
+            ? (peakSD / policy.dominantPeakVarianceFloorHz)
+            : nil
+
+        let finiteDecays = vectors
+            .map(\.decaySlopeDBPerSecond)
+            .filter(\.isFinite)
+        let decaySD: Double? = finiteDecays.count >= 2
+            ? sampleStandardDeviation(finiteDecays)
+            : nil
+
+        let sdExceeded = peakSD > policy.maxCoherentPeakSDHz
+        let gapExceeded = maxGap > policy.maxCoherentPeakGapHz
+
+        var reasons: [String] = []
+        if sdExceeded {
+            reasons.append("PEAK_SD_EXCEEDS_COHERENCE_LIMIT")
+        }
+        if gapExceeded {
+            reasons.append("PEAK_CLUSTER_GAP_DETECTED")
+        }
+
+        let outcome: TrainingCoherenceOutcome
+        if sdExceeded || gapExceeded {
+            outcome = .multimodalWarning
+            if let dSD = decaySD, dSD > policy.coupledDecaySDTelemetryThresholdDBPerS {
+                reasons.append("COUPLED_DECAY_VARIANCE_INFLATED")
+            }
+        } else {
+            outcome = .coherent
+            reasons.append("COHERENT_UNIMODAL_TRAINING")
+        }
+
+        return TrainingCoherenceReport(
+            outcome: outcome,
+            usableScanCount: usablePeaks.count,
+            totalInputScanCount: vectors.count,
+            dominantPeakSDHz: peakSD,
+            dominantPeakFloorRatio: floorRatio,
+            largestSortedPeakGapHz: maxGap,
+            dominantPeakMinHz: sortedPeaks.first,
+            dominantPeakMaxHz: sortedPeaks.last,
+            decaySlopeSDDBPerS: decaySD,
+            reasonCodes: reasons,
+            operatorAcknowledged: false,
+            acknowledgedAt: nil,
+            evaluatedAt: evaluatedAt
+        )
+    }
+
+    /// Sample standard deviation with Bessel's correction (N - 1), matching `SignatureCompiler.calculateStatistics`.
+    private static func sampleStandardDeviation(_ values: [Double]) -> Double {
+        guard values.count > 1 else { return 0.0 }
+        let mean = values.reduce(0.0, +) / Double(values.count)
+        let sumSq = values.reduce(0.0) { $0 + ($1 - mean) * ($1 - mean) }
+        return sqrt(max(0.0, sumSq / Double(values.count - 1)))
+    }
+}
+
 public enum SignatureCompiler {
     public static func conditionsAreCompatible(_ acquisitions: [TrainingAcquisition]) -> (Bool, String?) {
         guard let first = acquisitions.first else { return (false, "No acquisitions provided") }
@@ -639,8 +738,16 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
         return acq
     }
 
-    /// Compiles accepted acquisitions into a candidate signature locked at `.validationPending` (`isActive = false`).
-    public func compileSignature(from session: inout EnrollmentSession) throws -> AcousticSignature {
+    /// Compiles accepted training acquisitions into a candidate signature locked at `.validationPending` (`isActive = false`).
+    /// Runs LA-BIMODAL-001 pre-compilation coherence evaluation before persisting any signature:
+    /// - `.insufficientData`: throws `insufficientAcceptedTrainingData` (no signature persisted).
+    /// - `.multimodalWarning` without explicit acknowledgment: throws `multimodalWarningRequiresAcknowledgment` (no signature persisted).
+    /// - `.multimodalWarning` with `acknowledgeMultimodalWarning == true`: stamps auditable acknowledgment and compiles to `.validationPending` (`isActive = false`, never triggers validation or activation).
+    public func compileSignature(
+        from session: inout EnrollmentSession,
+        acknowledgeMultimodalWarning: Bool = false,
+        coherencePolicy: TrainingCoherencePolicy = .frozen
+    ) throws -> AcousticSignature {
         let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: session.chemicalRecordID)
         if holdout.isExcluded {
             throw CompilerEnrollmentError.holdoutMilkExcludedFromTraining(
@@ -664,7 +771,28 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
             throw CompilerEnrollmentError.incompatibleAcquisitionConditions(reason ?? "Unknown mismatch")
         }
 
-        let stats = SignatureCompiler.calculateStatistics(vectors: accepted.map(\.rawFeatures))
+        let vectors = accepted.map(\.rawFeatures)
+        let rawCoherence = TrainingBatchCoherenceEvaluator.evaluate(
+            vectors: vectors,
+            policy: coherencePolicy
+        )
+        let stampedCoherence: TrainingCoherenceReport
+        switch rawCoherence.outcome {
+        case .insufficientData:
+            throw CompilerEnrollmentError.insufficientAcceptedTrainingData(
+                have: rawCoherence.usableScanCount,
+                required: coherencePolicy.minimumUsableScans
+            )
+        case .multimodalWarning:
+            guard acknowledgeMultimodalWarning else {
+                throw CompilerEnrollmentError.multimodalWarningRequiresAcknowledgment(rawCoherence)
+            }
+            stampedCoherence = rawCoherence.withOperatorAcknowledgment()
+        case .coherent:
+            stampedCoherence = rawCoherence
+        }
+
+        let stats = SignatureCompiler.calculateStatistics(vectors: vectors)
         let temps = accepted.compactMap { $0.context.temperatureC }
         let vols = accepted.compactMap { $0.context.fillVolumeML }
         let label = store.chemicalRecord(id: session.chemicalRecordID)?.commonName ?? session.chemicalRecordID
@@ -688,7 +816,8 @@ public final class SignatureEnrollmentService: @unchecked Sendable {
             trainingSampleCount: accepted.count,
             validationSampleCount: 0,
             status: .validationPending,
-            isActive: false
+            isActive: false,
+            trainingCoherenceReport: stampedCoherence
         )
         try store.saveSignature(candidate)
         session.compiledSignatureID = candidate.id

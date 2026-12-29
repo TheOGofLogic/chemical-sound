@@ -439,6 +439,126 @@ public enum SignatureStatus: String, Codable, Equatable, CaseIterable, Sendable 
     }
 }
 
+/// Pre-compilation training-batch coherence outcome (LA-BIMODAL-001).
+/// Evaluates dominant-peak selection consistency prior to signature persistence
+/// without modifying distance scoring, feature weights, variance floors, or frozen validation thresholds.
+public enum TrainingCoherenceOutcome: String, Codable, Equatable, CaseIterable, Sendable {
+    case coherent = "COHERENT"
+    case multimodalWarning = "MULTIMODAL_WARNING"
+    case insufficientData = "INSUFFICIENT_DATA"
+
+    public var displayLabel: String {
+        switch self {
+        case .coherent: return "Coherent"
+        case .multimodalWarning: return "Multimodal Warning"
+        case .insufficientData: return "Insufficient Data"
+        }
+    }
+}
+
+/// Preregistered candidate policy for LA-BIMODAL-001 pre-compilation coherence evaluation.
+/// Note: `maxCoherentPeakSDHz` (67.5 Hz) and `maxCoherentPeakGapHz` (100.0 Hz) are frozen
+/// candidate criteria derived from 11 archived training batches prior to prospective testing.
+/// Sample standard deviation (N - 1, matching `SignatureCompiler.calculateStatistics`) is used.
+public struct TrainingCoherencePolicy: Codable, Equatable, Sendable {
+    public let minimumUsableScans: Int
+    public let dominantPeakVarianceFloorHz: Double
+    public let maxCoherentPeakSDHz: Double
+    public let maxCoherentPeakGapHz: Double
+    /// Diagnostic telemetry threshold only — does not independently trigger `MULTIMODAL_WARNING`.
+    public let coupledDecaySDTelemetryThresholdDBPerS: Double
+
+    public static let frozen = TrainingCoherencePolicy(
+        minimumUsableScans: CompilerValidationPolicy.frozen.minimumAcceptedTrainingScans,
+        dominantPeakVarianceFloorHz: 45.0,
+        maxCoherentPeakSDHz: 67.5,
+        maxCoherentPeakGapHz: 100.0,
+        coupledDecaySDTelemetryThresholdDBPerS: 120.0
+    )
+
+    public init(
+        minimumUsableScans: Int,
+        dominantPeakVarianceFloorHz: Double,
+        maxCoherentPeakSDHz: Double,
+        maxCoherentPeakGapHz: Double,
+        coupledDecaySDTelemetryThresholdDBPerS: Double
+    ) {
+        self.minimumUsableScans = minimumUsableScans
+        self.dominantPeakVarianceFloorHz = dominantPeakVarianceFloorHz
+        self.maxCoherentPeakSDHz = maxCoherentPeakSDHz
+        self.maxCoherentPeakGapHz = maxCoherentPeakGapHz
+        self.coupledDecaySDTelemetryThresholdDBPerS = coupledDecaySDTelemetryThresholdDBPerS
+    }
+}
+
+/// Immutable, JSON-safe pre-compilation training-batch coherence report (LA-BIMODAL-001).
+/// All optional numeric fields are guaranteed finite when non-nil (never persisting NaN/Infinity).
+public struct TrainingCoherenceReport: Codable, Equatable, Sendable {
+    public let outcome: TrainingCoherenceOutcome
+    public let usableScanCount: Int
+    public let totalInputScanCount: Int
+    /// Sample standard deviation (N - 1) of finite dominantPeakHz measurements.
+    public let dominantPeakSDHz: Double?
+    public let dominantPeakFloorRatio: Double?
+    public let largestSortedPeakGapHz: Double?
+    public let dominantPeakMinHz: Double?
+    public let dominantPeakMaxHz: Double?
+    /// Sample standard deviation (N - 1) of finite decaySlopeDBPerSecond measurements (diagnostic telemetry).
+    public let decaySlopeSDDBPerS: Double?
+    public let reasonCodes: [String]
+    public let operatorAcknowledged: Bool
+    public let acknowledgedAt: Date?
+    public let evaluatedAt: Date
+
+    public init(
+        outcome: TrainingCoherenceOutcome,
+        usableScanCount: Int,
+        totalInputScanCount: Int,
+        dominantPeakSDHz: Double? = nil,
+        dominantPeakFloorRatio: Double? = nil,
+        largestSortedPeakGapHz: Double? = nil,
+        dominantPeakMinHz: Double? = nil,
+        dominantPeakMaxHz: Double? = nil,
+        decaySlopeSDDBPerS: Double? = nil,
+        reasonCodes: [String],
+        operatorAcknowledged: Bool = false,
+        acknowledgedAt: Date? = nil,
+        evaluatedAt: Date = Date()
+    ) {
+        self.outcome = outcome
+        self.usableScanCount = usableScanCount
+        self.totalInputScanCount = totalInputScanCount
+        self.dominantPeakSDHz = dominantPeakSDHz.flatMap { $0.isFinite ? $0 : nil }
+        self.dominantPeakFloorRatio = dominantPeakFloorRatio.flatMap { $0.isFinite ? $0 : nil }
+        self.largestSortedPeakGapHz = largestSortedPeakGapHz.flatMap { $0.isFinite ? $0 : nil }
+        self.dominantPeakMinHz = dominantPeakMinHz.flatMap { $0.isFinite ? $0 : nil }
+        self.dominantPeakMaxHz = dominantPeakMaxHz.flatMap { $0.isFinite ? $0 : nil }
+        self.decaySlopeSDDBPerS = decaySlopeSDDBPerS.flatMap { $0.isFinite ? $0 : nil }
+        self.reasonCodes = reasonCodes
+        self.operatorAcknowledged = operatorAcknowledged
+        self.acknowledgedAt = acknowledgedAt
+        self.evaluatedAt = evaluatedAt
+    }
+
+    public func withOperatorAcknowledgment(at timestamp: Date = Date()) -> TrainingCoherenceReport {
+        TrainingCoherenceReport(
+            outcome: outcome,
+            usableScanCount: usableScanCount,
+            totalInputScanCount: totalInputScanCount,
+            dominantPeakSDHz: dominantPeakSDHz,
+            dominantPeakFloorRatio: dominantPeakFloorRatio,
+            largestSortedPeakGapHz: largestSortedPeakGapHz,
+            dominantPeakMinHz: dominantPeakMinHz,
+            dominantPeakMaxHz: dominantPeakMaxHz,
+            decaySlopeSDDBPerS: decaySlopeSDDBPerS,
+            reasonCodes: reasonCodes,
+            operatorAcknowledged: true,
+            acknowledgedAt: timestamp,
+            evaluatedAt: evaluatedAt
+        )
+    }
+}
+
 public struct ValidationReport: Codable, Equatable, Sendable {
     public let targetAccepted: Bool
     public let requiredControlsPassed: Bool
@@ -518,10 +638,29 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
     public var status: SignatureStatus
     public var isActive: Bool
     public var lastValidationReport: ValidationReport?
+    /// Immutable LA-BIMODAL-001 training coherence provenance. `nil` for legacy signatures compiled
+    /// before LA-BIMODAL-001 (interpreted as `NOT_EVALUATED_LEGACY`, never as `COHERENT`).
+    public var trainingCoherenceReport: TrainingCoherenceReport?
     public var createdAt: Date
     public var updatedAt: Date
     public var thermalModel: ThermalCompensationModel?
     public var requiresTemperatureValidation: Bool
+
+    /// Provenance state string distinguishing evaluated signatures from pre-LA-BIMODAL-001 legacy records.
+    public var coherenceProvenanceState: String {
+        trainingCoherenceReport?.outcome.rawValue ?? "NOT_EVALUATED_LEGACY"
+    }
+
+    /// Human-readable provenance label for UI cards and audit reports.
+    public var coherenceProvenanceLabel: String {
+        guard let report = trainingCoherenceReport else {
+            return "Not Evaluated (Legacy)"
+        }
+        if report.outcome == .multimodalWarning && report.operatorAcknowledged {
+            return "Multimodal Warning (Reviewed)"
+        }
+        return report.outcome.displayLabel
+    }
 
     public init(
         id: UUID = UUID(),
@@ -545,6 +684,7 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         status: SignatureStatus = .validationPending,
         isActive: Bool = false,
         lastValidationReport: ValidationReport? = nil,
+        trainingCoherenceReport: TrainingCoherenceReport? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         thermalModel: ThermalCompensationModel? = nil,
@@ -571,6 +711,7 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         self.status = status
         self.isActive = isActive
         self.lastValidationReport = lastValidationReport
+        self.trainingCoherenceReport = trainingCoherenceReport
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.thermalModel = thermalModel
@@ -583,7 +724,7 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         case temperatureRangeMinC, temperatureRangeMaxC, volumeRangeMinML, volumeRangeMaxML
         case excitationProtocolID, trainingAcquisitionIDs, validationAcquisitionIDs
         case trainingSampleCount, validationSampleCount, status, isActive
-        case lastValidationReport, createdAt, updatedAt
+        case lastValidationReport, trainingCoherenceReport, createdAt, updatedAt
         case thermalModel, requiresTemperatureValidation
     }
 
@@ -610,6 +751,7 @@ public struct AcousticSignature: Codable, Equatable, Identifiable, Sendable {
         self.status = try c.decode(SignatureStatus.self, forKey: .status)
         self.isActive = try c.decode(Bool.self, forKey: .isActive)
         self.lastValidationReport = try c.decodeIfPresent(ValidationReport.self, forKey: .lastValidationReport)
+        self.trainingCoherenceReport = try c.decodeIfPresent(TrainingCoherenceReport.self, forKey: .trainingCoherenceReport)
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
         self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         self.thermalModel = try c.decodeIfPresent(ThermalCompensationModel.self, forKey: .thermalModel)
@@ -808,6 +950,7 @@ public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable 
     case insufficientPositiveControls(have: Int, required: Int)
     case insufficientNegativeControls(have: Int, required: Int)
     case holdoutMilkExcludedFromTraining(String)
+    case multimodalWarningRequiresAcknowledgment(TrainingCoherenceReport)
 
     public var errorDescription: String? {
         switch self {
@@ -831,6 +974,10 @@ public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable 
             return "Need at least \(req) negative-control scans from another class to validate (currently \(have))."
         case .holdoutMilkExcludedFromTraining(let detail):
             return detail
+        case .multimodalWarningRequiresAcknowledgment(let report):
+            let sdTxt = report.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+            let gapTxt = report.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+            return "Competing acoustic resonances detected (multimodal training distribution: Peak SD \(sdTxt), max peak gap \(gapTxt)). Explicit review and acknowledgment are required before compiling."
         }
     }
 }

@@ -192,6 +192,9 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public var compilerPlacementID: String = "P1"
     @Published public var compilerTeachTargetItem: ConsumerScanItem? = nil
     @Published public var lastCompilerStatusBanner: String? = nil
+    /// LA-BIMODAL-001: Holds a completed training batch whose dominant-peak distribution triggered
+    /// `MULTIMODAL_WARNING`, awaiting explicit operator review and acknowledgment before compiling.
+    @Published public var pendingMultimodalCompilation: PendingMultimodalCompilation? = nil
     @Published public private(set) var lastSpokenPhrase: String? = nil
     @Published public private(set) var lastVoiceSessionError: String? = nil
     @Published public private(set) var storedMusicalSignatures: [LiquidMusicalSignatureRecord] = []
@@ -202,6 +205,46 @@ public final class ConsumerScanCoordinator: ObservableObject {
     @Published public private(set) var latestSearchReceipt: LibrarySearchReceipt? = nil
     private let waveformPairStore = WaveformScanPairStore(capacity: 20)
     private var boundedBundlesByScanID: [UUID: ConsumerBoundedReasoningBundle] = [:]
+
+    public struct PendingMultimodalCompilation: Identifiable, Sendable {
+        public let id: UUID
+        public let items: [ConsumerScanItem]
+        public let chemicalRecordID: String
+        public let substanceName: String
+        public let vesselType: String
+        public let fillVolumeML: Double
+        public let temperatureC: Double
+        public let placementID: String
+        public let acceptedCount: Int
+        public let rejectedCount: Int
+        public let coherenceReport: TrainingCoherenceReport
+
+        public init(
+            id: UUID = UUID(),
+            items: [ConsumerScanItem],
+            chemicalRecordID: String,
+            substanceName: String,
+            vesselType: String,
+            fillVolumeML: Double,
+            temperatureC: Double,
+            placementID: String,
+            acceptedCount: Int,
+            rejectedCount: Int,
+            coherenceReport: TrainingCoherenceReport
+        ) {
+            self.id = id
+            self.items = items
+            self.chemicalRecordID = chemicalRecordID
+            self.substanceName = substanceName
+            self.vesselType = vesselType
+            self.fillVolumeML = fillVolumeML
+            self.temperatureC = temperatureC
+            self.placementID = placementID
+            self.acceptedCount = acceptedCount
+            self.rejectedCount = rejectedCount
+            self.coherenceReport = coherenceReport
+        }
+    }
 
     public struct CompilerTrainingRequest: Sendable {
         public let chemicalRecordID: String
@@ -330,14 +373,36 @@ public final class ConsumerScanCoordinator: ObservableObject {
         return acousticCompiler.classify(features: vec, quality: qual, context: ctx)
     }
 
+    /// Read-only pre-compilation coherence check (LA-BIMODAL-001) on the accepted training scans of a batch.
+    public func evaluateTrainingBatchCoherence(items: [ConsumerScanItem]) -> TrainingCoherenceReport {
+        var acceptedVectors: [AcousticFeatureVector] = []
+        for item in items {
+            guard let feat = item.measuredFeatures else { continue }
+            let vec = AcousticFeatureVector.from(features: feat)
+            let qual = AcquisitionQualitySnapshot.from(scanItem: item)
+            let eval = AcquisitionQualityGate.evaluate(features: vec, quality: qual)
+            if eval.decision == .accepted {
+                acceptedVectors.append(vec)
+            }
+        }
+        return TrainingBatchCoherenceEvaluator.evaluate(vectors: acceptedVectors)
+    }
+
     public func enrollAndCompileScans(
         items: [ConsumerScanItem],
         chemicalRecordID: String,
         vesselType: String,
         fillVolumeML: Double,
         temperatureC: Double,
-        placementID: String
-    ) -> (acceptedCount: Int, rejectedCount: Int, signature: AcousticSignature?, errorMessage: String?) {
+        placementID: String,
+        acknowledgeMultimodalWarning: Bool = false
+    ) -> (
+        acceptedCount: Int,
+        rejectedCount: Int,
+        signature: AcousticSignature?,
+        coherenceWarning: TrainingCoherenceReport?,
+        errorMessage: String?
+    ) {
         compilerVesselType = vesselType
         compilerFillVolumeML = fillVolumeML
         compilerTemperatureC = temperatureC
@@ -371,14 +436,52 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     rejected += 1
                 }
             }
-            let compiled = try enrollmentService.compileSignature(from: &session)
+            let compiled = try enrollmentService.compileSignature(
+                from: &session,
+                acknowledgeMultimodalWarning: acknowledgeMultimodalWarning
+            )
             reloadCompilerState()
             triggerLightHaptic()
-            return (accepted, rejected, compiled, nil)
+            return (accepted, rejected, compiled, nil, nil)
+        } catch CompilerEnrollmentError.multimodalWarningRequiresAcknowledgment(let report) {
+            reloadCompilerState()
+            return (accepted, rejected, nil, report, nil)
         } catch {
             reloadCompilerState()
-            return (accepted, rejected, nil, error.localizedDescription)
+            return (accepted, rejected, nil, nil, error.localizedDescription)
         }
+    }
+
+    /// Explicitly compiles a held multimodal batch ONLY after operator review and acknowledgment.
+    /// Produces a `.validationPending` (`isActive = false`) signature and never triggers validation or activation.
+    @discardableResult
+    public func confirmAndCompilePendingMultimodal() -> AcousticSignature? {
+        guard let pending = pendingMultimodalCompilation else { return nil }
+        pendingMultimodalCompilation = nil
+        let outcome = enrollAndCompileScans(
+            items: pending.items,
+            chemicalRecordID: pending.chemicalRecordID,
+            vesselType: pending.vesselType,
+            fillVolumeML: pending.fillVolumeML,
+            temperatureC: pending.temperatureC,
+            placementID: pending.placementID,
+            acknowledgeMultimodalWarning: true
+        )
+        if let sig = outcome.signature {
+            lastCompilerStatusBanner = "Compiled '\(sig.displayLabel)' after multimodal review (\(outcome.acceptedCount) accepted scans). Status: Validation Pending (isActive = false) — held-out validation is still required."
+            return sig
+        } else {
+            lastCompilerStatusBanner = nil
+            consumerAlertMessage = outcome.errorMessage ?? "Unable to compile after multimodal acknowledgment."
+            return nil
+        }
+    }
+
+    /// Cancels compilation of a held multimodal batch while preserving all raw scans in History.
+    public func cancelPendingMultimodalCompilation() {
+        guard let pending = pendingMultimodalCompilation else { return }
+        pendingMultimodalCompilation = nil
+        lastCompilerStatusBanner = "Compilation canceled for '\(pending.substanceName)' after multimodal training review. All \(pending.items.count) raw scans remain preserved in History."
     }
 
     public func validateCompilerSignature(
@@ -2170,7 +2273,8 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     vesselType: req.vesselType,
                     fillVolumeML: req.fillVolumeML,
                     temperatureC: req.temperatureC,
-                    placementID: req.placementID
+                    placementID: req.placementID,
+                    acknowledgeMultimodalWarning: false
                 )
                 selectedTab = .library
                 flowStep = .home
@@ -2179,6 +2283,20 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     ?? req.chemicalRecordID
                 if let sig = outcome.signature {
                     lastCompilerStatusBanner = "Compiled '\(sig.displayLabel)' from \(outcome.acceptedCount) accepted scans (\(outcome.rejectedCount) rejected). Status: Validation Pending — tap Validate & Activate to test held-out controls."
+                } else if let warningReport = outcome.coherenceWarning {
+                    pendingMultimodalCompilation = PendingMultimodalCompilation(
+                        items: batchMembers,
+                        chemicalRecordID: req.chemicalRecordID,
+                        substanceName: spokenName,
+                        vesselType: req.vesselType,
+                        fillVolumeML: req.fillVolumeML,
+                        temperatureC: req.temperatureC,
+                        placementID: req.placementID,
+                        acceptedCount: outcome.acceptedCount,
+                        rejectedCount: outcome.rejectedCount,
+                        coherenceReport: warningReport
+                    )
+                    lastCompilerStatusBanner = "Competing acoustic resonances detected for '\(spokenName)'. Explicit review is required before compiling — no signature was persisted."
                 } else {
                     lastCompilerStatusBanner = nil
                     consumerAlertMessage = outcome.errorMessage ?? "Training batch captured, but signature compilation did not pass minimum accepted scans."
@@ -2188,7 +2306,9 @@ public final class ConsumerScanCoordinator: ObservableObject {
                     acceptedCount: outcome.acceptedCount,
                     totalCount: batchMembers.count,
                     compiledToPending: outcome.signature != nil,
-                    errorMessage: outcome.errorMessage
+                    errorMessage: outcome.coherenceWarning != nil
+                        ? "Competing acoustic resonances detected. Review required before compiling."
+                        : outcome.errorMessage
                 )
             } else if let calErr = calibrationFailureError {
                 selectedTab = .scan

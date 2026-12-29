@@ -353,6 +353,17 @@ public struct AcousticCompilerLabView: View {
                 onDismiss: { trainRecord = nil }
             )
         }
+        .sheet(item: $coordinator.pendingMultimodalCompilation) { pending in
+            MultimodalCoherenceReviewSheet(
+                pending: pending,
+                onAcknowledgeAndCompile: {
+                    coordinator.confirmAndCompilePendingMultimodal()
+                },
+                onCancel: {
+                    coordinator.cancelPendingMultimodalCompilation()
+                }
+            )
+        }
         .sheet(item: $validateSignature) { sig in
             CompilerValidateSignatureSheet(
                 coordinator: coordinator,
@@ -466,6 +477,8 @@ public struct AcousticCompilerLabView: View {
                         )
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
+
+                        coherenceProvenanceRow(for: sig)
 
                         if let rep = sig.lastValidationReport {
                             VStack(alignment: .leading, spacing: 2) {
@@ -679,6 +692,38 @@ public struct AcousticCompilerLabView: View {
         )
     }
 
+    private func coherenceProvenanceRow(for sig: AcousticSignature) -> some View {
+        let tint: Color = {
+            switch sig.trainingCoherenceReport?.outcome {
+            case .coherent: return LiquidAnalyzerPalette.resultGreenStart
+            case .multimodalWarning: return LiquidAnalyzerPalette.compositionOrange
+            case .insufficientData: return .red
+            case nil: return .secondary
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text("Coherence:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(sig.coherenceProvenanceLabel)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(tint.opacity(0.14)))
+            }
+            if let rep = sig.trainingCoherenceReport, rep.outcome == .multimodalWarning {
+                let sdTxt = rep.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                let gapTxt = rep.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                let decTxt = rep.decaySlopeSDDBPerS.map { String(format: "%.1f dB/s", $0) } ?? "N/A"
+                Text("Peak SD: \(sdTxt) • Max gap: \(gapTxt) • Decay SD: \(decTxt)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+            }
+        }
+    }
+
     private func signatureStatusPill(_ status: SignatureStatus) -> some View {
         let color: Color = {
             switch status {
@@ -714,6 +759,7 @@ private struct CompilerTrainSubstanceSheet: View {
     @State private var selectedBatchID: String = ""
     @State private var statusMessage: String?
     @State private var didCompileSuccess: Bool = false
+    @State private var acknowledgeMultimodalWarning: Bool = false
 
     private var availableBatches: [RecordedBatchOption] {
         var options: [RecordedBatchOption] = []
@@ -880,18 +926,67 @@ private struct CompilerTrainSubstanceSheet: View {
                     } else {
                         Picker("Source Batch", selection: Binding<String>(
                             get: { activeBatch?.id ?? "" },
-                            set: { selectedBatchID = $0 }
+                            set: { newVal in
+                                if newVal != selectedBatchID {
+                                    acknowledgeMultimodalWarning = false
+                                }
+                                selectedBatchID = newVal
+                            }
                         )) {
                             ForEach(availableBatches) { b in
                                 Text(b.label).tag(b.id)
                             }
                         }
 
-                        Button(action: runCompile) {
-                            Label("Enroll & Compile Signature", systemImage: "slider.horizontal.3")
+                        if let batch = activeBatch {
+                            let preview = coordinator.evaluateTrainingBatchCoherence(items: batch.items)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("Batch Coherence:")
+                                        .font(.caption.weight(.bold))
+                                    Spacer()
+                                    Text(preview.outcome.displayLabel)
+                                        .font(.caption2.weight(.heavy))
+                                        .foregroundStyle(
+                                            preview.outcome == .coherent
+                                                ? LiquidAnalyzerPalette.resultGreenStart
+                                                : (preview.outcome == .multimodalWarning
+                                                    ? LiquidAnalyzerPalette.compositionOrange
+                                                    : .red)
+                                        )
+                                }
+                                if preview.outcome == .multimodalWarning {
+                                    let sdTxt = preview.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                                    let gapTxt = preview.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                                    Text("Competing acoustic resonances detected (dominant-peak switching: Peak SD \(sdTxt), max peak gap \(gapTxt)). Your apparatus may be completely stationary while peak selection alternates between resonances.")
+                                        .font(.caption2)
+                                        .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                                    Toggle(isOn: $acknowledgeMultimodalWarning) {
+                                        Text("I acknowledge competing resonances / dominant-peak switching in this batch")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                } else if preview.outcome == .insufficientData {
+                                    Text("Insufficient usable scans (\(preview.usableScanCount) of \(TrainingCoherencePolicy.frozen.minimumUsableScans) required). Compilation is blocked.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                            .padding(.vertical, 4)
+
+                            Button(action: runCompile) {
+                                Label(
+                                    preview.outcome == .multimodalWarning
+                                        ? "Acknowledge & Compile Signature"
+                                        : "Enroll & Compile Signature",
+                                    systemImage: "slider.horizontal.3"
+                                )
                                 .font(.subheadline.weight(.bold))
+                            }
+                            .disabled(
+                                preview.outcome == .insufficientData ||
+                                    (preview.outcome == .multimodalWarning && !acknowledgeMultimodalWarning)
+                            )
                         }
-                        .disabled(activeBatch == nil)
                     }
                 }
 
@@ -931,11 +1026,15 @@ private struct CompilerTrainSubstanceSheet: View {
             vesselType: vesselType,
             fillVolumeML: vol,
             temperatureC: temp,
-            placementID: placementID
+            placementID: placementID,
+            acknowledgeMultimodalWarning: acknowledgeMultimodalWarning
         )
         if let sig = res.signature {
             didCompileSuccess = true
             statusMessage = "Compiled '\(sig.displayLabel)' from \(res.acceptedCount) accepted scans (\(res.rejectedCount) rejected & preserved). Status: Validation Pending (isActive = false). Proceed to Validate with held-out positive + negative controls."
+        } else if res.coherenceWarning != nil {
+            didCompileSuccess = false
+            statusMessage = "Competing acoustic resonances detected (multimodal training distribution). Review and acknowledge above before compiling."
         } else {
             didCompileSuccess = false
             statusMessage = res.errorMessage ?? "Compilation failed."
@@ -1005,6 +1104,27 @@ private struct CompilerValidateSignatureSheet: View {
                 Section("Candidate Signature") {
                     Text("\(signature.displayLabel) • \(signature.trainingSampleCount) training scans")
                         .font(.headline)
+                    HStack(spacing: 6) {
+                        Text("Training coherence:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(signature.coherenceProvenanceLabel)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(
+                                signature.trainingCoherenceReport?.outcome == .coherent
+                                    ? LiquidAnalyzerPalette.resultGreenStart
+                                    : (signature.trainingCoherenceReport?.outcome == .multimodalWarning
+                                        ? LiquidAnalyzerPalette.compositionOrange
+                                        : .secondary)
+                            )
+                    }
+                    if let rep = signature.trainingCoherenceReport, rep.outcome == .multimodalWarning {
+                        let sdTxt = rep.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                        let gapTxt = rep.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+                        Text("Note: This signature was compiled after acknowledging competing acoustic resonances (Peak SD \(sdTxt), max peak gap \(gapTxt)).")
+                            .font(.caption2)
+                            .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                    }
                     Text("Preregistered gate: ≥ \(CompilerValidationPolicy.frozen.minimumPositiveValidationScans) held-out positives (≥ 80% recall at d ≤ 2.50), ≥ \(CompilerValidationPolicy.frozen.minimumNegativeValidationScans) negative controls (0 false accepts, median d_neg ≥ 1.5× d_pos). Reusing training scans is blocked.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1223,6 +1343,75 @@ public struct QuickCompilerTrainSheet: View {
             placementID: placementID,
             count: 20
         )
+    }
+}
+
+// MARK: - 6. Explicit Post-Acquisition Multimodal Coherence Review Sheet (LA-BIMODAL-001)
+
+private struct MultimodalCoherenceReviewSheet: View {
+    let pending: ConsumerScanCoordinator.PendingMultimodalCompilation
+    let onAcknowledgeAndCompile: () -> Void
+    let onCancel: () -> Void
+
+    @State private var hasAcknowledged: Bool = false
+
+    var body: some View {
+        let rep = pending.coherenceReport
+        let sdTxt = rep.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+        let gapTxt = rep.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
+        let rangeTxt: String = {
+            if let lo = rep.dominantPeakMinHz, let hi = rep.dominantPeakMaxHz {
+                return String(format: "%.1f – %.1f Hz", lo, hi)
+            }
+            return "N/A"
+        }()
+        let decayTxt = rep.decaySlopeSDDBPerS.map { String(format: "%.1f dB/s", $0) } ?? "N/A"
+
+        NavigationStack {
+            Form {
+                Section("Competing Acoustic Resonances Detected") {
+                    Text("\(pending.substanceName) • \(pending.acceptedCount) accepted scans")
+                        .font(.headline)
+                    Text("Peak-selection ambiguity was detected during this training batch (multimodal training distribution). Your fixture can remain completely stationary while dominant-peak selection alternates between competing resonances, which can widen training variance.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("No signature has been compiled or saved yet. All \(pending.items.count) raw scans are preserved in History.")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
+                }
+
+                Section("Coherence Diagnostics (Candidate Criteria)") {
+                    LabeledContent("Outcome", value: rep.outcome.rawValue)
+                    LabeledContent("Dominant-Peak SD (N − 1)", value: "\(sdTxt) (limit ≤ 67.5 Hz)")
+                    LabeledContent("Largest Sorted Peak Gap", value: "\(gapTxt) (limit ≤ 100.0 Hz)")
+                    LabeledContent("Dominant-Peak Range", value: rangeTxt)
+                    LabeledContent("Decay-Slope SD (Telemetry)", value: decayTxt)
+                    Text("Reasons: \(rep.reasonCodes.joined(separator: ", "))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Explicit Review & Acknowledgment") {
+                    Toggle(isOn: $hasAcknowledged) {
+                        Text("I acknowledge competing resonances / dominant-peak switching in this training batch and want to compile it as Validation Pending (inactive).")
+                            .font(.caption.weight(.semibold))
+                    }
+
+                    Button(action: onAcknowledgeAndCompile) {
+                        Label("Acknowledge & Compile (Validation Pending)", systemImage: "checkmark.shield.fill")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .disabled(!hasAcknowledged)
+
+                    Button(role: .cancel, action: onCancel) {
+                        Label("Cancel — Preserve Raw Scans Only", systemImage: "xmark.circle")
+                            .font(.subheadline)
+                    }
+                }
+            }
+            .navigationTitle("Training Coherence Review")
+            .interactiveDismissDisabled(true)
+        }
     }
 }
 
