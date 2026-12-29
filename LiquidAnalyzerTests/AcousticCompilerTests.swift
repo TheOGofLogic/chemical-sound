@@ -804,6 +804,93 @@ final class AcousticCompilerTests: XCTestCase {
         XCTAssertEqual(p.minimumSeparationRatio, 1.50, accuracy: 1e-12)
     }
 
+    // MARK: - U23: LA-MODAL-INDEX-001 Legacy Build 53 Signature Compatibility Guard
+
+    func testU23ModalIndex001LegacySignaturePreservedAndFreshBuild54SignatureUsesCorrectedWeights() throws {
+        // Persist a legacy Build 53 rejected signature whose 15 featureWeights are all 1.0.
+        let legacyStats = FeatureStatistics(
+            mean: [2_628.8, 673.7, 4_173.7, 1.5, -5.22, 0.03, 4.66, 5.21, -0.04, -4.40, -5.45, 1_803.9, 2_637.3, 4_054.5, 4_335.1],
+            standardDeviation: [0.47, 13.2, 41.8, 0.2, 0.24, 0.14, 0.08, 0.19, 0.16, 0.27, 0.46, 0.66, 0.34, 57.9, 1.67],
+            median: [2_628.8, 673.7, 4_173.7, 1.5, -5.22, 0.03, 4.66, 5.21, -0.04, -4.40, -5.45, 1_803.9, 2_637.3, 4_054.5, 4_335.1],
+            minimum: [2_627.9, 654.6, 4_111.2, 1.0, -5.62, -0.20, 4.58, 4.94, -0.39, -4.80, -6.19, 1_802.5, 2_636.4, 3_895.2, 4_331.8],
+            maximum: [2_629.6, 697.9, 4_246.4, 2.0, -4.81, 0.28, 4.90, 5.55, 0.20, -3.87, -4.74, 1_805.0, 2_637.8, 4_076.5, 4_337.2],
+            validCounts: Array(repeating: 18, count: AcousticFeatureVector.dimensionCount),
+            featureWeights: Array(repeating: 1.0, count: AcousticFeatureVector.dimensionCount),
+            varianceFloors: AcousticFeatureVector.defaultVarianceFloors
+        )
+        let legacySig = AcousticSignature(
+            chemicalRecordID: "H2O_DIST",
+            displayLabel: "Municipal Tap Water (Build 53 Legacy)",
+            statistics: legacyStats,
+            supportedDeviceModels: ["iPhone"],
+            supportedVesselTypes: ["Plastic Beaker 100mL"],
+            supportedCouplingModes: ["AIRBORNE"],
+            excitationProtocolID: "SIG_ESS_v1",
+            trainingAcquisitionIDs: [UUID()],
+            trainingSampleCount: 18,
+            status: .rejected,
+            isActive: false
+        )
+        try store.saveSignature(legacySig)
+
+        // Reloading preserves the legacy Build 53 signature untouched (no silent weight rewrite or reactivation).
+        let reloadedStore = AcousticCompilerStore(directoryURL: tempDir, preloadBundledSignatures: false)
+        let reloadedLegacy = try XCTUnwrap(reloadedStore.signature(id: legacySig.id))
+        XCTAssertEqual(reloadedLegacy.status, .rejected)
+        XCTAssertFalse(reloadedLegacy.isActive)
+        XCTAssertEqual(reloadedLegacy.statistics.featureWeights, Array(repeating: 1.0, count: 15))
+
+        // Freshly compiling under Build 54 creates a distinct signature with corrected defaultFeatureWeights
+        // without altering the archived legacy Build 53 signature.
+        let freshEnrollment = SignatureEnrollmentService(store: reloadedStore, policy: .frozen)
+        var session = try freshEnrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext())
+        for i in 0..<12 {
+            let jitter = Double(i - 6) * 0.5
+            _ = try freshEnrollment.addTrainingScan(
+                features: makeFeatureVector(
+                    peakHz: 2_628.8 + jitter,
+                    decay: 673.7 + jitter * 2.0,
+                    centroid: 4_173.7 + jitter * 4.0,
+                    subBand: 0.0
+                ),
+                quality: goodQuality(),
+                to: &session
+            )
+        }
+        let freshSig = try freshEnrollment.compileSignature(from: &session)
+        XCTAssertNotEqual(freshSig.id, legacySig.id)
+        XCTAssertEqual(freshSig.status, .validationPending)
+        XCTAssertFalse(freshSig.isActive)
+        XCTAssertEqual(freshSig.statistics.featureWeights, AcousticFeatureVector.defaultFeatureWeights)
+
+        let shiftedTest = AcousticFeatureVector(
+            dominantPeakHz: 2_630.0,
+            decaySlopeDBPerSecond: 675.0,
+            spectralCentroidHz: 4_175.0,
+            midToHighBandDB: 2.0,
+            highFreqScatterDB: -8.0,
+            subBandEnergy1: 0.0,
+            subBandEnergy2: 0.0,
+            subBandEnergy3: 0.0,
+            subBandEnergy4: 0.0,
+            subBandEnergy5: 0.0,
+            subBandEnergy6: 0.0,
+            modalPeak1Hz: 1_835.4,
+            modalPeak2Hz: 2_327.2,
+            modalPeak3Hz: 2_653.9,
+            modalPeak4Hz: 3_873.4
+        )
+        let freshDist = SignatureCompiler.distance(vector: shiftedTest, to: freshSig)
+        XCTAssertEqual(freshDist.comparedDimensions, 11)
+        XCTAssertLessThan(freshDist.distance, 0.50)
+
+        // Legacy Build 53 rejected signature remains unchanged on disk.
+        let legacyAfter = try XCTUnwrap(reloadedStore.signature(id: legacySig.id))
+        XCTAssertEqual(legacyAfter.status, .rejected)
+        XCTAssertFalse(legacyAfter.isActive)
+        XCTAssertEqual(legacyAfter.statistics.featureWeights, Array(repeating: 1.0, count: 15))
+    }
+
     // MARK: - Helpers
 
     private func defaultContext(vesselType: String = "Plastic Beaker 100mL") -> AcquisitionContext {
