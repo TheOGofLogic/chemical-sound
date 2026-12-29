@@ -894,9 +894,6 @@ final class AcousticCompilerTests: XCTestCase {
     // MARK: - LA-BIMODAL-001 Regression Tests (U24–U29)
 
     func testU24_CoherentUnimodalBatchAllowsNormalCompilation() throws {
-        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
         var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext(vesselType: "CUP_01"))
         var vectors: [AcousticFeatureVector] = []
         for i in 0..<18 {
@@ -932,9 +929,6 @@ final class AcousticCompilerTests: XCTestCase {
     }
 
     func testU25_MultimodalSplitBatchRequiresExplicitAcknowledgmentAndNeverAutoActivates() throws {
-        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
         // Reproduce Run10 bimodal competing-resonance split (9 scans @ ~2,241 Hz + 9 scans @ ~2,505 Hz, coupled decay).
         var session = try enrollment.beginEnrollment(chemicalRecordID: "H2O_DIST", context: defaultContext(vesselType: "CUP_01"))
         var vectors: [AcousticFeatureVector] = []
@@ -1025,9 +1019,6 @@ final class AcousticCompilerTests: XCTestCase {
     }
 
     func testU27_InsufficientDataAndNonFiniteSafetyPersistNoPartialSignature() throws {
-        let (store, enrollment, _, tempDir) = try makeCleanEnvironment()
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
         // Case A: 9 finite scans (below minimum 10).
         let nineVectors = (0..<9).map { i in
             makeFeatureVector(peakHz: 2_600.0 + Double(i) * 0.5, decay: 650.0, centroid: 4_100.0, subBand: 0.0)
