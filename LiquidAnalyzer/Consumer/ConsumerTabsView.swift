@@ -803,6 +803,7 @@ public struct ConsumerMoreView: View {
     @State private var showModeBLab = false
     @State private var showLibraryBrowser = false
     @State private var showWaveformMonitor = false
+    @State private var showSelfMeasureCalLab = false
 
     public init(appCoordinator: AppCoordinator, consumer: ConsumerScanCoordinator) {
         self.appCoordinator = appCoordinator
@@ -854,6 +855,11 @@ public struct ConsumerMoreView: View {
                         Label("Waveform Monitor (Oscilloscope)", systemImage: "waveform.path.ecg")
                     }
                     Button {
+                        showSelfMeasureCalLab = true
+                    } label: {
+                        Label("Self-Measure Calibration Lab (Diagnostic)", systemImage: "ruler")
+                    }
+                    Button {
                         showModeBLab = true
                     } label: {
                         Label("MODE_B Ultrasonic A-Scan Lab (Simulator)", systemImage: "waveform.path.ecg.rectangle")
@@ -882,6 +888,9 @@ public struct ConsumerMoreView: View {
             }
             .sheet(isPresented: $showModeBLab) {
                 ModeBAScanSimulatorView()
+            }
+            .sheet(isPresented: $showSelfMeasureCalLab) {
+                SelfMeasureCalibrationLabView()
             }
             .sheet(isPresented: $showLibraryBrowser) {
                 ActiveLibraryBrowserView(consumer: consumer, itemsToPair: nil, isPresentedAsSheet: true)
