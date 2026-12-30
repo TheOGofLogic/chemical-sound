@@ -256,4 +256,103 @@ final class LASelfMeasureCalibrationLabTests: XCTestCase {
         XCTAssertEqual(CompilerValidationPolicy.frozen.minimumSeparationRatio, 1.50, accuracy: 1e-12)
         XCTAssertEqual(AcousticFeatureVector.defaultFeatureWeights, [1,1,1,1,1,1,1,1,1,1,1,0,0,0,0])
     }
+
+    func testUI07EmptyAndShortBuffersDistinguishedAndNeverOverwriteOpenAirReference() throws {
+        let ctrl = SelfMeasureCalibrationLabController(exportDirectoryURL: tempDir, thermalStateProvider: { "nominal" })
+        ctrl.selectedWaveform = .w3ShortSubtracted
+        ctrl.ambientTempText = "21.3"
+        let sig = DiagnosticProbeWaveform.w3ShortSubtracted.signal
+
+        // 1. Valid open-air capture (full buffer, no reflector) -> stored as valid reference,
+        //    distinguishable by recordedSamples == 6000 and reason == NO_TIMING_CONSISTENT_ECHO.
+        ctrl.applyDefaultDistance(for: .openAirControl)
+        let validOpen = ctrl.ingestCapture(
+            makeSyntheticCapture(signal: sig, distanceMM: nil, tempC: 21.3, addRinging: true),
+            storeAsOpenAirReference: true
+        )
+        XCTAssertEqual(validOpen.recordedSamples, 6000)
+        XCTAssertEqual(validOpen.status, .requestVision)
+        XCTAssertEqual(validOpen.reason, "NO_TIMING_CONSISTENT_ECHO")
+        XCTAssertTrue(ctrl.hasOpenAirReferenceForSelectedWaveform)
+
+        // 2. Zero-sample empty buffer -> explicit EMPTY_CAPTURE_BUFFER, recordedSamples == 0,
+        //    MUST NOT overwrite the valid open-air reference.
+        let emptyCap = ProbeCapture(samples: [], sampleRate: rate, routeID: route, timestamp: Date(timeIntervalSince1970: 1_798_600_010))
+        let emptyEntry = ctrl.ingestCapture(emptyCap, storeAsOpenAirReference: true)
+        XCTAssertEqual(emptyEntry.recordedSamples, 0)
+        XCTAssertEqual(emptyEntry.status, .insufficientEvidence)
+        XCTAssertEqual(emptyEntry.reason, "EMPTY_CAPTURE_BUFFER")
+
+        // 3. Too-few-samples truncated buffer (< 48 samples for 1 ms chirp) -> explicit INSUFFICIENT_CAPTURE_SAMPLES,
+        //    recordedSamples == 16, MUST NOT overwrite the valid open-air reference.
+        let shortCap = ProbeCapture(samples: [Float](repeating: 0.01, count: 16), sampleRate: rate, routeID: route, timestamp: Date(timeIntervalSince1970: 1_798_600_020))
+        let shortEntry = ctrl.ingestCapture(shortCap, storeAsOpenAirReference: true)
+        XCTAssertEqual(shortEntry.recordedSamples, 16)
+        XCTAssertEqual(shortEntry.status, .insufficientEvidence)
+        XCTAssertEqual(shortEntry.reason, "INSUFFICIENT_CAPTURE_SAMPLES")
+
+        // 4. Subsequent W3 direct-subtraction capture at 300 mm MUST still succeed using capture #1's preserved open-air reference.
+        ctrl.applyDefaultDistance(for: .anchor1)
+        let w3Cap = makeSyntheticCapture(signal: sig, distanceMM: 300, tempC: 21.3, latencyMS: 0.0, echoGain: 0.06, addRinging: true)
+        let w3Entry = ctrl.ingestCapture(w3Cap)
+        XCTAssertEqual(w3Entry.recordedSamples, 6000)
+        XCTAssertTrue(w3Entry.usedDirectSubtraction)
+        XCTAssertEqual(w3Entry.status, .consistent)
+        XCTAssertEqual(ctrl.entries.count, 4, "All valid, empty, and truncated captures must be preserved")
+    }
+
+    func testUI08HardwareFailureCodesAndRecordedSamplesExportIntegrity() throws {
+        let ctrl = SelfMeasureCalibrationLabController(exportDirectoryURL: tempDir, thermalStateProvider: { "nominal" })
+        ctrl.selectedWaveform = .w1ShortRaw
+        ctrl.applyDefaultDistance(for: .anchor1)
+        ctrl.ambientTempText = "21.3"
+        let sig = DiagnosticProbeWaveform.w1ShortRaw.signal
+
+        // Verify explicit hardware error codes remain distinct and human-readable.
+        XCTAssertEqual(ActiveProbeHardwareError.emptyCaptureBuffer.description, "EMPTY_CAPTURE_BUFFER")
+        XCTAssertEqual(
+            ActiveProbeHardwareError.insufficientCaptureSamples(recorded: 12, required: 48).description,
+            "INSUFFICIENT_CAPTURE_SAMPLES(12/48)"
+        )
+        XCTAssertEqual(ActiveProbeHardwareError.captureAlreadyInProgress.description, "CAPTURE_ALREADY_IN_PROGRESS")
+
+        // Record explicit hardware failure (0 samples), truncated failure (12 samples), and a valid capture (6000 samples).
+        ctrl.recordCaptureFailure(
+            errorDescription: ActiveProbeHardwareError.emptyCaptureBuffer.description,
+            recordedSamples: 0,
+            timestamp: Date(timeIntervalSince1970: 1_798_600_100)
+        )
+        ctrl.recordCaptureFailure(
+            errorDescription: ActiveProbeHardwareError.insufficientCaptureSamples(recorded: 12, required: 48).description,
+            recordedSamples: 12,
+            timestamp: Date(timeIntervalSince1970: 1_798_600_105)
+        )
+        _ = ctrl.ingestCapture(makeSyntheticCapture(signal: sig, distanceMM: nil, tempC: 21.3))
+
+        let artifacts = try ctrl.exportEvidenceBundle(now: Date(timeIntervalSince1970: 1_798_600_200))
+        let csv = try String(contentsOf: artifacts.csvURL, encoding: .utf8)
+        let lines = csv.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 4, "Header + 3 distinct entries")
+
+        let headerCols = lines[0].split(separator: ",").map(String.init)
+        let recIdx = try XCTUnwrap(headerCols.firstIndex(of: "recorded_samples"))
+        let reasonIdx = try XCTUnwrap(headerCols.firstIndex(of: "reason"))
+
+        let row1 = lines[1].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let row2 = lines[2].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let row3 = lines[3].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+
+        XCTAssertEqual(row1[recIdx], "0")
+        XCTAssertTrue(row1[reasonIdx].contains("EMPTY_CAPTURE_BUFFER"))
+        XCTAssertEqual(row2[recIdx], "12")
+        XCTAssertTrue(row2[reasonIdx].contains("INSUFFICIENT_CAPTURE_SAMPLES"))
+        XCTAssertEqual(row3[recIdx], "6000")
+        XCTAssertEqual(row3[reasonIdx], "NO_TIMING_CONSISTENT_ECHO")
+
+        // Verify JSON preserves exact recordedSamples for all three entries.
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(CalibrationSessionReport.self, from: Data(contentsOf: artifacts.jsonURL))
+        XCTAssertEqual(decoded.entries.map(\.recordedSamples), [0, 12, 6000])
+    }
 }

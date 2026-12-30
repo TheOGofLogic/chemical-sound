@@ -90,6 +90,7 @@ public struct CalibrationCaptureEntry: Codable, Equatable, Identifiable, Sendabl
     public let reflectorNote: String
     public let routeID: String
     public let sampleRate: Double
+    public let recordedSamples: Int
     public let clippedSamples: Int
     public let phoneThermalState: String
     public let status: ProbeStatus
@@ -211,7 +212,11 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
         isCapturing = capturing
     }
 
-    public func recordCaptureFailure(errorDescription: String, timestamp: Date = Date()) {
+    public func recordCaptureFailure(
+        errorDescription: String,
+        recordedSamples: Int = 0,
+        timestamp: Date = Date()
+    ) {
         refreshThermalState()
         let seq = entries.count + 1
         let parsedDist = Double(operatorDistanceText.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -228,6 +233,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
             reflectorNote: reflectorNote,
             routeID: "CAPTURE_ERROR",
             sampleRate: selectedWaveform.signal.sampleRate,
+            recordedSamples: recordedSamples,
             clippedSamples: 0,
             phoneThermalState: currentThermalState,
             status: .insufficientEvidence,
@@ -270,17 +276,94 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
 
         let parsedDist = Double(operatorDistanceText.trimmingCharacters(in: .whitespacesAndNewlines))
         let parsedTemp = Double(ambientTempText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let sampleCount = capture.samples.count
         let clipped = capture.samples.filter { !$0.isFinite || abs($0) >= 0.999 }.count
 
         let wavFilename = saveRawWAV(samples: capture.samples, sampleRate: capture.sampleRate, sequence: seq, role: role, waveform: wf)
 
-        if storeAsOpenAirReference || role == .openAirControl {
-            if clipped == 0 {
-                openAirReferencesByWaveformID[sig.id] = capture
-            }
+        // LA-PROBE-ENGINE-001: Distinguish zero recorded samples vs truncated captures
+        // BEFORE accepting any open-air reference so invalid buffers can never overwrite a valid reference.
+        if sampleCount == 0 {
+            let entry = CalibrationCaptureEntry(
+                id: UUID(),
+                sequenceNumber: seq,
+                capturedAt: capture.timestamp,
+                role: role,
+                waveform: wf,
+                operatorDistanceMM: parsedDist,
+                ambientTempC: parsedTemp,
+                thermometerSource: thermometerSource,
+                reflectorNote: reflectorNote,
+                routeID: capture.routeID,
+                sampleRate: capture.sampleRate,
+                recordedSamples: 0,
+                clippedSamples: 0,
+                phoneThermalState: currentThermalState,
+                status: .insufficientEvidence,
+                reason: "EMPTY_CAPTURE_BUFFER",
+                userPrompt: nil,
+                acousticDistanceMM: nil,
+                signedErrorMM: nil,
+                predictedEchoMS: nil,
+                observedEchoMS: nil,
+                residualMS: nil,
+                estimatedAirTemperatureC: nil,
+                directCorrelation: nil,
+                echoCorrelation: nil,
+                competingEchoCount: 0,
+                competingEchoCorrelations: [],
+                ringingDetected: false,
+                ringingTailDB: nil,
+                usedDirectSubtraction: false,
+                rawWavFilename: wavFilename,
+                calibrationIDUsed: activeCalibration?.id
+            )
+            entries.insert(entry, at: 0)
+            statusMessage = "Capture #\(seq) rejected (EMPTY_CAPTURE_BUFFER: 0 samples) — preserved in log."
+            return entry
         }
 
-        // Fail closed immediately on any clipped sample (zero clipped samples allowed by protocol).
+        if sampleCount < sig.samples.count {
+            let entry = CalibrationCaptureEntry(
+                id: UUID(),
+                sequenceNumber: seq,
+                capturedAt: capture.timestamp,
+                role: role,
+                waveform: wf,
+                operatorDistanceMM: parsedDist,
+                ambientTempC: parsedTemp,
+                thermometerSource: thermometerSource,
+                reflectorNote: reflectorNote,
+                routeID: capture.routeID,
+                sampleRate: capture.sampleRate,
+                recordedSamples: sampleCount,
+                clippedSamples: clipped,
+                phoneThermalState: currentThermalState,
+                status: .insufficientEvidence,
+                reason: "INSUFFICIENT_CAPTURE_SAMPLES",
+                userPrompt: nil,
+                acousticDistanceMM: nil,
+                signedErrorMM: nil,
+                predictedEchoMS: nil,
+                observedEchoMS: nil,
+                residualMS: nil,
+                estimatedAirTemperatureC: nil,
+                directCorrelation: nil,
+                echoCorrelation: nil,
+                competingEchoCount: 0,
+                competingEchoCorrelations: [],
+                ringingDetected: false,
+                ringingTailDB: nil,
+                usedDirectSubtraction: false,
+                rawWavFilename: wavFilename,
+                calibrationIDUsed: activeCalibration?.id
+            )
+            entries.insert(entry, at: 0)
+            statusMessage = "Capture #\(seq) rejected (INSUFFICIENT_CAPTURE_SAMPLES: \(sampleCount)/\(sig.samples.count)) — preserved in log."
+            return entry
+        }
+
+        // Fail closed immediately on any clipped or non-finite sample (zero clipped samples allowed by protocol).
         if clipped > 0 {
             let entry = CalibrationCaptureEntry(
                 id: UUID(),
@@ -294,6 +377,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
                 reflectorNote: reflectorNote,
                 routeID: capture.routeID,
                 sampleRate: capture.sampleRate,
+                recordedSamples: sampleCount,
                 clippedSamples: clipped,
                 phoneThermalState: currentThermalState,
                 status: .insufficientEvidence,
@@ -320,6 +404,11 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
             return entry
         }
 
+        // Only non-empty, full-length, unclipped recordings may be stored as an open-air reference.
+        if storeAsOpenAirReference || role == .openAirControl {
+            openAirReferencesByWaveformID[sig.id] = capture
+        }
+
         let openAirRef: ProbeCapture? = wf.requiresOpenAirReference
             ? openAirReferencesByWaveformID[sig.id]
             : nil
@@ -337,6 +426,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
                 reflectorNote: reflectorNote,
                 routeID: capture.routeID,
                 sampleRate: capture.sampleRate,
+                recordedSamples: sampleCount,
                 clippedSamples: 0,
                 phoneThermalState: currentThermalState,
                 status: .insufficientEvidence,
@@ -417,6 +507,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
             reflectorNote: reflectorNote,
             routeID: capture.routeID,
             sampleRate: capture.sampleRate,
+            recordedSamples: sampleCount,
             clippedSamples: 0,
             phoneThermalState: measurement.phoneThermalState,
             status: measurement.status,
@@ -565,7 +656,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
         let csvURL = exportDirectoryURL.appendingPathComponent("LA_SelfMeasure_Cal_\(stamp).csv")
         let iso = ISO8601DateFormatter()
         var lines: [String] = [
-            "seq,timestamp_iso,role,waveform,operator_distance_mm,ambient_temp_c,thermometer_source,reflector_note,route_id,sample_rate,clipped_samples,thermal_state,status,reason,acoustic_distance_mm,signed_error_mm,predicted_echo_ms,observed_echo_ms,residual_ms,est_air_temp_c,direct_corr,echo_corr,competing_echo_count,competing_echo_corrs,ringing_detected,ringing_tail_db,used_direct_sub,calibration_id,raw_wav_file"
+            "seq,timestamp_iso,role,waveform,operator_distance_mm,ambient_temp_c,thermometer_source,reflector_note,route_id,sample_rate,recorded_samples,clipped_samples,thermal_state,status,reason,acoustic_distance_mm,signed_error_mm,predicted_echo_ms,observed_echo_ms,residual_ms,est_air_temp_c,direct_corr,echo_corr,competing_echo_count,competing_echo_corrs,ringing_detected,ringing_tail_db,used_direct_sub,calibration_id,raw_wav_file"
         ]
         for e in entries.reversed() {
             func opt(_ v: Double?, _ spec: String = "%.3f") -> String {
@@ -587,6 +678,7 @@ public final class SelfMeasureCalibrationLabController: ObservableObject {
                 esc(e.reflectorNote),
                 esc(e.routeID),
                 String(format: "%.0f", e.sampleRate),
+                "\(e.recordedSamples)",
                 "\(e.clippedSamples)",
                 e.phoneThermalState,
                 e.status.rawValue,

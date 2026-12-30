@@ -143,6 +143,7 @@ public struct SelfMeasureCalibrationLabView: View {
                         LabeledContent("Speaker Ringing Flag", value: latest.ringingDetected ? "DETECTED (\(formatOpt(latest.ringingTailDB, "%.1f dB")))" : "None (\(formatOpt(latest.ringingTailDB, "%.1f dB")))")
                         LabeledContent("Direct Subtraction", value: latest.usedDirectSubtraction ? "Applied" : "Off")
                         LabeledContent("Audio Route", value: "\(latest.routeID) @ \(Int(latest.sampleRate)) Hz")
+                        LabeledContent("Recorded Samples", value: "\(latest.recordedSamples)")
                         LabeledContent("Clipped Samples", value: "\(latest.clippedSamples)")
                     }
                 }
@@ -247,7 +248,20 @@ public struct SelfMeasureCalibrationLabView: View {
                             storeAsOpenAirReference: asOpenAirReference
                         )
                     case .failure(let err):
-                        self.controller.recordCaptureFailure(errorDescription: "\(err)")
+                        if let hwErr = err as? ActiveProbeHardwareError {
+                            let sampleCount: Int
+                            if case .insufficientCaptureSamples(let recorded, _) = hwErr {
+                                sampleCount = recorded
+                            } else {
+                                sampleCount = 0
+                            }
+                            self.controller.recordCaptureFailure(
+                                errorDescription: hwErr.description,
+                                recordedSamples: sampleCount
+                            )
+                        } else {
+                            self.controller.recordCaptureFailure(errorDescription: "\(err)")
+                        }
                     }
                 }
             }
