@@ -1,0 +1,399 @@
+import Foundation
+
+// LA-SELF-MEASURE-001 | Experimental, fail-closed active acoustic measuring stick.
+// NOT a liquid thermometer. Does not alter Build 53/54, the classifier, or frozen gates.
+// Calibration requires a known reflection path; 5 mm fixture gap is NOT that path.
+
+public struct ProbeSignal: Equatable, Sendable {
+    public let samples: [Float]
+    public let sampleRate: Double
+
+    public init(samples: [Float], sampleRate: Double) {
+        self.samples = samples
+        self.sampleRate = sampleRate
+    }
+
+    public static func chirp(
+        sampleRate: Double = 48_000,
+        duration: Double = 0.018,
+        startHz: Double = 2_000,
+        endHz: Double = 8_000
+    ) -> ProbeSignal {
+        precondition(sampleRate > 2 * endHz && duration > 0 && endHz > startHz)
+        let count = Int((sampleRate * duration).rounded())
+        let data: [Float] = (0..<count).map { i in
+            let t = Double(i) / sampleRate
+            let phase = 2 * Double.pi * (startHz * t + (endHz - startHz) * t * t / (2 * duration))
+            let taper = pow(sin(Double.pi * Double(i) / Double(max(1, count - 1))), 2)
+            return Float(0.20 * taper * sin(phase))
+        }
+        return ProbeSignal(samples: data, sampleRate: sampleRate)
+    }
+}
+
+public struct ProbeCapture: Equatable, Sendable {
+    public let samples: [Float]
+    public let sampleRate: Double
+    public let routeID: String
+    public let timestamp: Date
+
+    public init(samples: [Float], sampleRate: Double, routeID: String, timestamp: Date = Date()) {
+        self.samples = samples
+        self.sampleRate = sampleRate
+        self.routeID = routeID
+        self.timestamp = timestamp
+    }
+}
+
+public struct EchoCandidate: Equatable, Sendable {
+    public let sampleIndex: Int
+    public let correlation: Double
+
+    public init(sampleIndex: Int, correlation: Double) {
+        self.sampleIndex = sampleIndex
+        self.correlation = correlation
+    }
+}
+
+public enum ProbeError: Error, Equatable, Sendable {
+    case invalidSignal
+    case invalidCapture
+    case directPathNotFound
+    case echoNotFound
+    case ambiguousEcho
+    case invalidCalibration
+    case incompatibleRoute
+    case thermallyConstrained
+}
+
+public enum ProbeMath {
+    public static func airSpeed(_ temperatureC: Double) -> Double? {
+        guard temperatureC.isFinite, (-20...50).contains(temperatureC) else { return nil }
+        return 331.3 + 0.606 * temperatureC
+    }
+
+    /// Pearson-like normalized template correlation. Computed offline, never in the audio callback.
+    public static func correlations(capture: [Float], template: [Float]) -> [Double] {
+        let m = template.count
+        guard m >= 32, capture.count >= m, template.allSatisfy({ $0.isFinite }),
+              capture.allSatisfy({ $0.isFinite }) else { return [] }
+        let tMean = template.reduce(0.0) { $0 + Double($1) } / Double(m)
+        let t = template.map { Double($0) - tMean }
+        let tEnergy = t.reduce(0.0) { $0 + $1 * $1 }
+        guard tEnergy > 1e-12 else { return [] }
+        var output = [Double](repeating: 0, count: capture.count - m + 1)
+        for offset in output.indices {
+            var mean = 0.0
+            for j in 0..<m { mean += Double(capture[offset + j]) }
+            mean /= Double(m)
+            var dot = 0.0, energy = 0.0
+            for j in 0..<m {
+                let v = Double(capture[offset + j]) - mean
+                dot += v * t[j]
+                energy += v * v
+            }
+            output[offset] = energy > 1e-12 ? dot / sqrt(energy * tEnergy) : 0
+        }
+        return output
+    }
+
+    public static func candidates(
+        _ values: [Double],
+        in window: ClosedRange<Int>,
+        minCorrelation: Double = 0.55,
+        exclusionSamples: Int = 8
+    ) -> [EchoCandidate] {
+        guard !values.isEmpty else { return [] }
+        let lo = max(1, window.lowerBound), hi = min(values.count - 2, window.upperBound)
+        guard lo <= hi else { return [] }
+        var found: [EchoCandidate] = []
+        for i in lo...hi where values[i] >= minCorrelation && values[i] >= values[i - 1] && values[i] >= values[i + 1] {
+            found.append(EchoCandidate(sampleIndex: i, correlation: values[i]))
+        }
+        found.sort { $0.correlation > $1.correlation }
+        var selected: [EchoCandidate] = []
+        for c in found where !selected.contains(where: { abs($0.sampleIndex - c.sampleIndex) <= exclusionSamples }) {
+            selected.append(c)
+        }
+        return selected
+    }
+}
+
+public struct ProbeCalibration: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let routeID: String
+    public let sampleRate: Double
+    public let knownDistance1MM: Double
+    public let knownDistance2MM: Double
+    public let calibratedLatencyMS: Double
+    public let referenceRoomTempC: Double
+    public let maximumPathResidualMS: Double
+    public let createdAt: Date
+
+    public init(
+        id: UUID,
+        routeID: String,
+        sampleRate: Double,
+        knownDistance1MM: Double,
+        knownDistance2MM: Double,
+        calibratedLatencyMS: Double,
+        referenceRoomTempC: Double,
+        maximumPathResidualMS: Double,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.routeID = routeID
+        self.sampleRate = sampleRate
+        self.knownDistance1MM = knownDistance1MM
+        self.knownDistance2MM = knownDistance2MM
+        self.calibratedLatencyMS = calibratedLatencyMS
+        self.referenceRoomTempC = referenceRoomTempC
+        self.maximumPathResidualMS = maximumPathResidualMS
+        self.createdAt = createdAt
+    }
+}
+
+public struct CalibrationAnchor: Equatable, Sendable {
+    public let knownDistanceMM: Double
+    public let roomTemperatureC: Double
+    public let measuredDirectToEchoMS: Double
+
+    public init(knownDistanceMM: Double, roomTemperatureC: Double, measuredDirectToEchoMS: Double) {
+        self.knownDistanceMM = knownDistanceMM
+        self.roomTemperatureC = roomTemperatureC
+        self.measuredDirectToEchoMS = measuredDirectToEchoMS
+    }
+}
+
+public enum CalibrationBuilder {
+    /// Two distances identify latency and check the expected sound-speed slope.
+    /// This uses an independently measured physical path, not acoustic distance as its own truth.
+    public static func create(
+        _ a: CalibrationAnchor,
+        _ b: CalibrationAnchor,
+        routeID: String,
+        sampleRate: Double,
+        allowedSlopeRelativeError: Double = 0.08,
+        residualToleranceMS: Double = 0.12
+    ) throws -> ProbeCalibration {
+        guard a.knownDistanceMM.isFinite, b.knownDistanceMM.isFinite,
+              a.knownDistanceMM > 0, b.knownDistanceMM > 0,
+              abs(a.knownDistanceMM - b.knownDistanceMM) >= 100,
+              abs(a.roomTemperatureC - b.roomTemperatureC) <= 0.5,
+              let ca = ProbeMath.airSpeed(a.roomTemperatureC),
+              let cb = ProbeMath.airSpeed(b.roomTemperatureC),
+              a.measuredDirectToEchoMS.isFinite, b.measuredDirectToEchoMS.isFinite,
+              a.measuredDirectToEchoMS > 0, b.measuredDirectToEchoMS > 0,
+              sampleRate.isFinite, sampleRate >= 16_000, !routeID.isEmpty else {
+            throw ProbeError.invalidCalibration
+        }
+        let predictedA = 2 * a.knownDistanceMM / ca // mm / (m/s) = ms
+        let predictedB = 2 * b.knownDistanceMM / cb
+        let observedDelta = b.measuredDirectToEchoMS - a.measuredDirectToEchoMS
+        let expectedDelta = predictedB - predictedA
+        guard abs(expectedDelta) > 0.1,
+              abs(observedDelta - expectedDelta) / abs(expectedDelta) <= allowedSlopeRelativeError else {
+            throw ProbeError.invalidCalibration
+        }
+        let latencyA = a.measuredDirectToEchoMS - predictedA
+        let latencyB = b.measuredDirectToEchoMS - predictedB
+        let latency = (latencyA + latencyB) / 2
+        guard latency >= 0, abs(latencyA - latencyB) / 2 <= residualToleranceMS else {
+            throw ProbeError.invalidCalibration
+        }
+        return ProbeCalibration(
+            id: UUID(),
+            routeID: routeID,
+            sampleRate: sampleRate,
+            knownDistance1MM: a.knownDistanceMM,
+            knownDistance2MM: b.knownDistanceMM,
+            calibratedLatencyMS: latency,
+            referenceRoomTempC: (a.roomTemperatureC + b.roomTemperatureC) / 2,
+            maximumPathResidualMS: residualToleranceMS,
+            createdAt: Date()
+        )
+    }
+}
+
+public enum ProbeStatus: String, Codable, Equatable, Sendable {
+    case consistent
+    case disagreement
+    case insufficientEvidence
+    case requestVision
+}
+
+public struct SelfMeasurement: Equatable, Sendable {
+    public let status: ProbeStatus
+    public let acousticDistanceMM: Double?
+    public let operatorDistanceMM: Double?
+    public let estimatedAirTemperatureC: Double?
+    public let predictedEchoMS: Double?
+    public let observedEchoMS: Double?
+    public let residualMS: Double?
+    public let directCorrelation: Double?
+    public let echoCorrelation: Double?
+    public let phoneThermalState: String
+    public let reason: String
+    public var userPrompt: String? { status == .requestVision ? "Can I see it?" : nil }
+
+    public init(
+        status: ProbeStatus,
+        acousticDistanceMM: Double?,
+        operatorDistanceMM: Double?,
+        estimatedAirTemperatureC: Double?,
+        predictedEchoMS: Double?,
+        observedEchoMS: Double?,
+        residualMS: Double?,
+        directCorrelation: Double?,
+        echoCorrelation: Double?,
+        phoneThermalState: String,
+        reason: String
+    ) {
+        self.status = status
+        self.acousticDistanceMM = acousticDistanceMM
+        self.operatorDistanceMM = operatorDistanceMM
+        self.estimatedAirTemperatureC = estimatedAirTemperatureC
+        self.predictedEchoMS = predictedEchoMS
+        self.observedEchoMS = observedEchoMS
+        self.residualMS = residualMS
+        self.directCorrelation = directCorrelation
+        self.echoCorrelation = echoCorrelation
+        self.phoneThermalState = phoneThermalState
+        self.reason = reason
+    }
+}
+
+public enum ActiveMeasuringStick {
+    public static func evaluate(
+        capture: ProbeCapture,
+        signal: ProbeSignal,
+        calibration: ProbeCalibration,
+        roomTempC: Double?,
+        operatorDistanceMM: Double?,
+        phoneThermalState: String,
+        distanceToleranceMM: Double = 30
+    ) -> SelfMeasurement {
+        func fail(_ reason: String, vision: Bool = false) -> SelfMeasurement {
+            SelfMeasurement(
+                status: vision ? .requestVision : .insufficientEvidence,
+                acousticDistanceMM: nil,
+                operatorDistanceMM: operatorDistanceMM,
+                estimatedAirTemperatureC: nil,
+                predictedEchoMS: nil,
+                observedEchoMS: nil,
+                residualMS: nil,
+                directCorrelation: nil,
+                echoCorrelation: nil,
+                phoneThermalState: phoneThermalState,
+                reason: reason
+            )
+        }
+        guard phoneThermalState != "serious", phoneThermalState != "critical" else {
+            return fail("DEVICE_THERMAL_CONSTRAINT")
+        }
+        guard capture.routeID == calibration.routeID,
+              abs(capture.sampleRate - calibration.sampleRate) < 1,
+              abs(signal.sampleRate - capture.sampleRate) < 1 else {
+            return fail("ROUTE_OR_SAMPLE_RATE_CHANGED")
+        }
+        guard let temp = roomTempC, let speed = ProbeMath.airSpeed(temp),
+              let d = operatorDistanceMM, d.isFinite, d > 0, d < 5000,
+              distanceToleranceMM.isFinite, distanceToleranceMM > 0 else {
+            return fail("TEMPERATURE_OR_DISTANCE_REFERENCE_MISSING")
+        }
+        let correlations = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
+        guard !correlations.isEmpty else { return fail("INVALID_CAPTURE") }
+        let sr = capture.sampleRate
+        // Direct coupling search is restricted to the beginning of the capture after preroll.
+        // Production integration should align AVAudioTime host timestamps and verify this window.
+        let directWindow = 0...min(correlations.count - 1, Int(sr * 0.25))
+        let directs = ProbeMath.candidates(correlations, in: directWindow, minCorrelation: 0.60)
+        guard let direct = directs.first else { return fail("DIRECT_REFERENCE_MISSING", vision: true) }
+        let predictedDelayMS = 2 * d / speed + calibration.calibratedLatencyMS
+        let center = direct.sampleIndex + Int((predictedDelayMS / 1000 * sr).rounded())
+        let timingToleranceMS = max(calibration.maximumPathResidualMS, 2 * distanceToleranceMM / speed)
+        let radius = max(3, Int(ceil(timingToleranceMS / 1000 * sr)))
+        let lower = max(direct.sampleIndex + 2, center - radius)
+        let upper = min(correlations.count - 1, center + radius)
+        guard lower <= upper else { return fail("ECHO_OUTSIDE_CAPTURE", vision: true) }
+        let echoes = ProbeMath.candidates(
+            correlations,
+            in: lower...upper,
+            minCorrelation: 0.55,
+            exclusionSamples: max(4, signal.samples.count / 10)
+        ).filter { $0.sampleIndex > direct.sampleIndex }
+        guard let echo = echoes.first else { return fail("NO_TIMING_CONSISTENT_ECHO", vision: true) }
+        if echoes.count > 1 && echoes[1].correlation >= 0.85 * echo.correlation {
+            return fail("AMBIGUOUS_MULTIPATH_ECHO", vision: true)
+        }
+        let observedMS = Double(echo.sampleIndex - direct.sampleIndex) / sr * 1000
+        let propagationMS = observedMS - calibration.calibratedLatencyMS
+        guard propagationMS > 0 else { return fail("INVALID_PROPAGATION_TIME", vision: true) }
+        let acousticDistance = propagationMS * speed / 2
+        let residual = observedMS - predictedDelayMS
+        // Temperature inversion uses an independent geometric distance and calibrated latency.
+        let inferredSpeed = 2 * d / propagationMS
+        let inferredTemperature = (inferredSpeed - 331.3) / 0.606
+        let plausibleTemp = inferredTemperature.isFinite && (-20...50).contains(inferredTemperature)
+        let withinDistance = abs(acousticDistance - d) <= distanceToleranceMM
+        return SelfMeasurement(
+            status: withinDistance ? .consistent : .disagreement,
+            acousticDistanceMM: acousticDistance,
+            operatorDistanceMM: d,
+            estimatedAirTemperatureC: plausibleTemp ? inferredTemperature : nil,
+            predictedEchoMS: predictedDelayMS,
+            observedEchoMS: observedMS,
+            residualMS: residual,
+            directCorrelation: direct.correlation,
+            echoCorrelation: echo.correlation,
+            phoneThermalState: phoneThermalState,
+            reason: withinDistance ? "CALIBRATED_AIR_PATH_CONSISTENT" : "GEOMETRY_TEMPERATURE_DISAGREEMENT"
+        )
+    }
+}
+
+public struct SelfMeasureBaselineRecord: Codable, Equatable, Sendable {
+    public let calibration: ProbeCalibration
+    public let operatorDistanceMM: Double
+    public let ambientTempC: Double
+    public let acousticDistanceMM: Double
+    public let echoDelayMS: Double
+    public let residualMS: Double
+    public let phoneThermalState: String
+    public let capturedAt: Date
+
+    public init(
+        calibration: ProbeCalibration,
+        operatorDistanceMM: Double,
+        ambientTempC: Double,
+        acousticDistanceMM: Double,
+        echoDelayMS: Double,
+        residualMS: Double,
+        phoneThermalState: String,
+        capturedAt: Date = Date()
+    ) {
+        self.calibration = calibration
+        self.operatorDistanceMM = operatorDistanceMM
+        self.ambientTempC = ambientTempC
+        self.acousticDistanceMM = acousticDistanceMM
+        self.echoDelayMS = echoDelayMS
+        self.residualMS = residualMS
+        self.phoneThermalState = phoneThermalState
+        self.capturedAt = capturedAt
+    }
+}
+
+public enum SelfMeasureBaselineStore {
+    public static func save(_ records: [SelfMeasureBaselineRecord], to url: URL) throws {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try e.encode(records).write(to: url, options: .atomic)
+    }
+
+    public static func load(from url: URL) throws -> [SelfMeasureBaselineRecord] {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return try d.decode([SelfMeasureBaselineRecord].self, from: Data(contentsOf: url))
+    }
+}
