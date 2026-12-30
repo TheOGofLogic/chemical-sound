@@ -977,7 +977,7 @@ public enum CompilerEnrollmentError: Error, Equatable, LocalizedError, Sendable 
         case .multimodalWarningRequiresAcknowledgment(let report):
             let sdTxt = report.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
             let gapTxt = report.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
-            return "Competing acoustic resonances detected (multimodal training distribution: Peak SD \(sdTxt), max peak gap \(gapTxt)). Explicit review and acknowledgment are required before compiling."
+            return "Multiple competing resonance groups were detected (Peak SD \(sdTxt), max peak gap \(gapTxt)), and the current single-dominant-peak representation may be inadequate. Explicit review and acknowledgment are required before compiling."
         }
     }
 }

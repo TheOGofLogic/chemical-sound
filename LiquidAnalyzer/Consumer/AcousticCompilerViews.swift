@@ -958,7 +958,7 @@ private struct CompilerTrainSubstanceSheet: View {
                                 if preview.outcome == .multimodalWarning {
                                     let sdTxt = preview.dominantPeakSDHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
                                     let gapTxt = preview.largestSortedPeakGapHz.map { String(format: "%.1f Hz", $0) } ?? "N/A"
-                                    Text("Competing acoustic resonances detected (dominant-peak switching: Peak SD \(sdTxt), max peak gap \(gapTxt)). Your apparatus may be completely stationary while peak selection alternates between resonances.")
+                                    Text("Multiple competing resonance groups were detected (Peak SD \(sdTxt), max peak gap \(gapTxt)), and the current single-dominant-peak representation may be inadequate. Your apparatus can remain completely stationary while peak selection alternates between legitimate resonances.")
                                         .font(.caption2)
                                         .foregroundStyle(LiquidAnalyzerPalette.compositionOrange)
                                     Toggle(isOn: $acknowledgeMultimodalWarning) {
@@ -1372,7 +1372,7 @@ private struct MultimodalCoherenceReviewSheet: View {
                 Section("Competing Acoustic Resonances Detected") {
                     Text("\(pending.substanceName) • \(pending.acceptedCount) accepted scans")
                         .font(.headline)
-                    Text("Peak-selection ambiguity was detected during this training batch (multimodal training distribution). Your fixture can remain completely stationary while dominant-peak selection alternates between competing resonances, which can widen training variance.")
+                    Text("Multiple competing resonance groups were detected (multimodal training distribution), and the current single-dominant-peak representation may be inadequate. Your fixture can remain completely stationary while dominant-peak selection alternates between legitimate resonances.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("No signature has been compiled or saved yet. All \(pending.items.count) raw scans are preserved in History.")
