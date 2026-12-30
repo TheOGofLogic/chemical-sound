@@ -5,14 +5,29 @@ import Foundation
 // Calibration requires a known reflection path; 5 mm fixture gap is NOT that path.
 
 public struct ProbeSignal: Equatable, Sendable {
+    public let id: String
     public let samples: [Float]
     public let sampleRate: Double
+    public let startHz: Double
+    public let endHz: Double
 
-    public init(samples: [Float], sampleRate: Double) {
+    public var bandwidthHz: Double { max(1.0, endHz - startHz) }
+
+    public init(
+        samples: [Float],
+        sampleRate: Double,
+        id: String = "CUSTOM_PROBE",
+        startHz: Double = 2_000,
+        endHz: Double = 8_000
+    ) {
+        self.id = id
         self.samples = samples
         self.sampleRate = sampleRate
+        self.startHz = startHz
+        self.endHz = endHz
     }
 
+    /// Diagnostic 18 ms chirp (preserved for hardware comparison against short probe).
     public static func chirp(
         sampleRate: Double = 48_000,
         duration: Double = 0.018,
@@ -27,7 +42,25 @@ public struct ProbeSignal: Equatable, Sendable {
             let taper = pow(sin(Double.pi * Double(i) / Double(max(1, count - 1))), 2)
             return Float(0.20 * taper * sin(phase))
         }
-        return ProbeSignal(samples: data, sampleRate: sampleRate)
+        return ProbeSignal(
+            samples: data,
+            sampleRate: sampleRate,
+            id: "CHIRP_\(Int((duration * 1000.0).rounded()))MS_\(Int(startHz))_\(Int(endHz))HZ",
+            startHz: startHz,
+            endHz: endHz
+        )
+    }
+
+    /// Leading experimental short-pulse candidate (LA-SELF-MEASURE-WAVEFORM-001):
+    /// 1.0 ms (48 samples @ 48 kHz, 2–10 kHz) finishes before 300 mm (~1.75 ms) echo arrival.
+    /// Candidate waveform only — requires physical iPhone hardware verification before freeze.
+    public static func shortChirp(
+        sampleRate: Double = 48_000,
+        duration: Double = 0.001,
+        startHz: Double = 2_000,
+        endHz: Double = 10_000
+    ) -> ProbeSignal {
+        chirp(sampleRate: sampleRate, duration: duration, startHz: startHz, endHz: endHz)
     }
 }
 
@@ -70,6 +103,13 @@ public enum ProbeMath {
     public static func airSpeed(_ temperatureC: Double) -> Double? {
         guard temperatureC.isFinite, (-20...50).contains(temperatureC) else { return nil }
         return 331.3 + 0.606 * temperatureC
+    }
+
+    /// Compressed-pulse main-lobe width in samples (~sampleRate / bandwidthHz).
+    /// Prevents long chirps (e.g., 18 ms) from inflating multipath suppression windows.
+    public static func compressedPulseWidthSamples(sampleRate: Double, bandwidthHz: Double) -> Int {
+        guard sampleRate.isFinite, sampleRate > 0, bandwidthHz.isFinite, bandwidthHz > 0 else { return 8 }
+        return max(4, Int(ceil(sampleRate / bandwidthHz)))
     }
 
     /// Pearson-like normalized template correlation. Computed offline, never in the audio callback.
@@ -222,6 +262,102 @@ public enum ProbeStatus: String, Codable, Equatable, Sendable {
     case requestVision
 }
 
+public struct RingingDiagnostic: Codable, Equatable, Sendable {
+    public let ringingDetected: Bool
+    public let ringingTailDB: Double?
+
+    public init(ringingDetected: Bool, ringingTailDB: Double?) {
+        self.ringingDetected = ringingDetected
+        self.ringingTailDB = ringingTailDB
+    }
+}
+
+public struct DirectSubtractionResult: Equatable, Sendable {
+    public let cleanedCapture: ProbeCapture
+    public let directPeakShiftSamples: Int
+    public let residualEnergyRatioDB: Double
+    public let subtractionQualityAcceptable: Bool
+}
+
+/// Known-signal direct-path filtering & transducer ringing diagnostics (LA-SELF-MEASURE-WAVEFORM-001).
+/// Never overwrites original raw captures; always returns derived outputs with explicit diagnostics.
+public enum DirectPathFilter {
+    /// Inspects post-pulse tail energy (0.2–1.2 ms after direct pulse end) relative to the direct pulse RMS.
+    /// Flags speaker/mic ringing when tail energy exceeds `thresholdDB` (provisional -22 dB).
+    public static func detectSpeakerRinging(
+        capture: ProbeCapture,
+        signal: ProbeSignal,
+        directIndex: Int,
+        thresholdDB: Double = -22.0
+    ) -> RingingDiagnostic {
+        let m = signal.samples.count
+        let directEnd = directIndex + m
+        let tailStart = directEnd + max(2, Int((0.0002 * capture.sampleRate).rounded()))
+        let tailEnd = directEnd + max(16, Int((0.0012 * capture.sampleRate).rounded()))
+        guard directIndex >= 0, tailEnd <= capture.samples.count, tailStart < tailEnd, m > 0 else {
+            return RingingDiagnostic(ringingDetected: false, ringingTailDB: nil)
+        }
+        let dirEnergy = capture.samples[directIndex..<directEnd].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(m)
+        let tailCount = tailEnd - tailStart
+        let tailEnergy = capture.samples[tailStart..<tailEnd].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(tailCount)
+        guard dirEnergy > 1e-12 else {
+            return RingingDiagnostic(ringingDetected: false, ringingTailDB: nil)
+        }
+        let ratioDB = 10.0 * log10(max(tailEnergy / dirEnergy, 1e-12))
+        return RingingDiagnostic(
+            ringingDetected: ratioDB > thresholdDB,
+            ringingTailDB: ratioDB.isFinite ? ratioDB : nil
+        )
+    }
+
+    /// Subtracts an aligned open-air (no-reflector) reference capture from `capture` to suppress direct bleed
+    /// and speaker ringing. Checks residual energy in the direct window so timing jitter or gain drift is flagged.
+    public static func subtractOpenAirReference(
+        capture: ProbeCapture,
+        openAirReference: ProbeCapture,
+        signal: ProbeSignal,
+        maxResidualDB: Double = -14.0
+    ) -> DirectSubtractionResult? {
+        guard capture.routeID == openAirReference.routeID,
+              abs(capture.sampleRate - openAirReference.sampleRate) < 1,
+              abs(capture.sampleRate - signal.sampleRate) < 1 else {
+            return nil
+        }
+        let capCorr = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
+        let refCorr = ProbeMath.correlations(capture: openAirReference.samples, template: signal.samples)
+        guard !capCorr.isEmpty, !refCorr.isEmpty else { return nil }
+        let searchLimitCap = min(capCorr.count - 1, Int(capture.sampleRate * 0.25))
+        let searchLimitRef = min(refCorr.count - 1, Int(openAirReference.sampleRate * 0.25))
+        guard let dCap = ProbeMath.candidates(capCorr, in: 0...searchLimitCap, minCorrelation: 0.60).first,
+              let dRef = ProbeMath.candidates(refCorr, in: 0...searchLimitRef, minCorrelation: 0.60).first else {
+            return nil
+        }
+        let shift = dCap.sampleIndex - dRef.sampleIndex
+        var cleaned = [Float](repeating: 0, count: capture.samples.count)
+        for i in capture.samples.indices {
+            let ri = i - shift
+            let refVal: Float = (ri >= 0 && ri < openAirReference.samples.count) ? openAirReference.samples[ri] : 0
+            cleaned[i] = capture.samples[i] - refVal
+        }
+        let m = signal.samples.count
+        let dirEnd = min(capture.samples.count, dCap.sampleIndex + m)
+        let origE = capture.samples[dCap.sampleIndex..<dirEnd].reduce(0.0) { $0 + Double($1) * Double($1) }
+        let resE = cleaned[dCap.sampleIndex..<dirEnd].reduce(0.0) { $0 + Double($1) * Double($1) }
+        let resDB = origE > 1e-12 ? 10.0 * log10(max(resE / origE, 1e-12)) : 0.0
+        return DirectSubtractionResult(
+            cleanedCapture: ProbeCapture(
+                samples: cleaned,
+                sampleRate: capture.sampleRate,
+                routeID: capture.routeID,
+                timestamp: capture.timestamp
+            ),
+            directPeakShiftSamples: shift,
+            residualEnergyRatioDB: resDB,
+            subtractionQualityAcceptable: resDB <= maxResidualDB
+        )
+    }
+}
+
 public struct SelfMeasurement: Equatable, Sendable {
     public let status: ProbeStatus
     public let acousticDistanceMM: Double?
@@ -234,6 +370,11 @@ public struct SelfMeasurement: Equatable, Sendable {
     public let echoCorrelation: Double?
     public let phoneThermalState: String
     public let reason: String
+    public let waveformID: String
+    public let echoCandidates: [EchoCandidate]
+    public let ringingDetected: Bool
+    public let ringingTailDB: Double?
+    public let usedDirectSubtraction: Bool
     public var userPrompt: String? { status == .requestVision ? "Can I see it?" : nil }
 
     public init(
@@ -247,7 +388,12 @@ public struct SelfMeasurement: Equatable, Sendable {
         directCorrelation: Double?,
         echoCorrelation: Double?,
         phoneThermalState: String,
-        reason: String
+        reason: String,
+        waveformID: String = "CUSTOM_PROBE",
+        echoCandidates: [EchoCandidate] = [],
+        ringingDetected: Bool = false,
+        ringingTailDB: Double? = nil,
+        usedDirectSubtraction: Bool = false
     ) {
         self.status = status
         self.acousticDistanceMM = acousticDistanceMM
@@ -260,6 +406,11 @@ public struct SelfMeasurement: Equatable, Sendable {
         self.echoCorrelation = echoCorrelation
         self.phoneThermalState = phoneThermalState
         self.reason = reason
+        self.waveformID = waveformID
+        self.echoCandidates = echoCandidates
+        self.ringingDetected = ringingDetected
+        self.ringingTailDB = ringingTailDB
+        self.usedDirectSubtraction = usedDirectSubtraction
     }
 }
 
@@ -271,9 +422,17 @@ public enum ActiveMeasuringStick {
         roomTempC: Double?,
         operatorDistanceMM: Double?,
         phoneThermalState: String,
-        distanceToleranceMM: Double = 30
+        distanceToleranceMM: Double = 30,
+        openAirReference: ProbeCapture? = nil
     ) -> SelfMeasurement {
-        func fail(_ reason: String, vision: Bool = false) -> SelfMeasurement {
+        func fail(
+            _ reason: String,
+            vision: Bool = false,
+            directCorr: Double? = nil,
+            candidates: [EchoCandidate] = [],
+            ringing: RingingDiagnostic = RingingDiagnostic(ringingDetected: false, ringingTailDB: nil),
+            usedSub: Bool = false
+        ) -> SelfMeasurement {
             SelfMeasurement(
                 status: vision ? .requestVision : .insufficientEvidence,
                 acousticDistanceMM: nil,
@@ -282,10 +441,15 @@ public enum ActiveMeasuringStick {
                 predictedEchoMS: nil,
                 observedEchoMS: nil,
                 residualMS: nil,
-                directCorrelation: nil,
-                echoCorrelation: nil,
+                directCorrelation: directCorr,
+                echoCorrelation: candidates.first?.correlation,
                 phoneThermalState: phoneThermalState,
-                reason: reason
+                reason: reason,
+                waveformID: signal.id,
+                echoCandidates: candidates,
+                ringingDetected: ringing.ringingDetected,
+                ringingTailDB: ringing.ringingTailDB,
+                usedDirectSubtraction: usedSub
             )
         }
         guard phoneThermalState != "serious", phoneThermalState != "critical" else {
@@ -301,34 +465,71 @@ public enum ActiveMeasuringStick {
               distanceToleranceMM.isFinite, distanceToleranceMM > 0 else {
             return fail("TEMPERATURE_OR_DISTANCE_REFERENCE_MISSING")
         }
-        let correlations = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
-        guard !correlations.isEmpty else { return fail("INVALID_CAPTURE") }
+        let rawCorrelations = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
+        guard !rawCorrelations.isEmpty else { return fail("INVALID_CAPTURE") }
         let sr = capture.sampleRate
         // Direct coupling search is restricted to the beginning of the capture after preroll.
         // Production integration should align AVAudioTime host timestamps and verify this window.
-        let directWindow = 0...min(correlations.count - 1, Int(sr * 0.25))
-        let directs = ProbeMath.candidates(correlations, in: directWindow, minCorrelation: 0.60)
+        let directWindow = 0...min(rawCorrelations.count - 1, Int(sr * 0.25))
+        let directs = ProbeMath.candidates(rawCorrelations, in: directWindow, minCorrelation: 0.60)
         guard let direct = directs.first else { return fail("DIRECT_REFERENCE_MISSING", vision: true) }
+
+        let ringing = DirectPathFilter.detectSpeakerRinging(
+            capture: capture,
+            signal: signal,
+            directIndex: direct.sampleIndex
+        )
+
+        var echoCorrelations = rawCorrelations
+        var usedSub = false
+        if let ref = openAirReference {
+            guard let sub = DirectPathFilter.subtractOpenAirReference(
+                capture: capture,
+                openAirReference: ref,
+                signal: signal
+            ) else {
+                return fail("DIRECT_SUBTRACTION_FAILED", directCorr: direct.correlation, ringing: ringing)
+            }
+            echoCorrelations = ProbeMath.correlations(capture: sub.cleanedCapture.samples, template: signal.samples)
+            usedSub = true
+        }
+
         let predictedDelayMS = 2 * d / speed + calibration.calibratedLatencyMS
         let center = direct.sampleIndex + Int((predictedDelayMS / 1000 * sr).rounded())
         let timingToleranceMS = max(calibration.maximumPathResidualMS, 2 * distanceToleranceMM / speed)
         let radius = max(3, Int(ceil(timingToleranceMS / 1000 * sr)))
         let lower = max(direct.sampleIndex + 2, center - radius)
-        let upper = min(correlations.count - 1, center + radius)
-        guard lower <= upper else { return fail("ECHO_OUTSIDE_CAPTURE", vision: true) }
+        let upper = min(echoCorrelations.count - 1, center + radius)
+        guard lower <= upper else {
+            return fail("ECHO_OUTSIDE_CAPTURE", vision: true, directCorr: direct.correlation, ringing: ringing, usedSub: usedSub)
+        }
+        // LA-SELF-MEASURE-WAVEFORM-001 fix: suppress local sidelobes using compressed-pulse width (~sr / bandwidth)
+        // rather than 10% of chirp duration, preserving close multipath candidate detection for both 1 ms and 18 ms chirps.
+        let pulseExclusion = ProbeMath.compressedPulseWidthSamples(sampleRate: sr, bandwidthHz: signal.bandwidthHz)
         let echoes = ProbeMath.candidates(
-            correlations,
+            echoCorrelations,
             in: lower...upper,
             minCorrelation: 0.55,
-            exclusionSamples: max(4, signal.samples.count / 10)
+            exclusionSamples: pulseExclusion
         ).filter { $0.sampleIndex > direct.sampleIndex }
-        guard let echo = echoes.first else { return fail("NO_TIMING_CONSISTENT_ECHO", vision: true) }
+        guard let echo = echoes.first else {
+            return fail("NO_TIMING_CONSISTENT_ECHO", vision: true, directCorr: direct.correlation, ringing: ringing, usedSub: usedSub)
+        }
         if echoes.count > 1 && echoes[1].correlation >= 0.85 * echo.correlation {
-            return fail("AMBIGUOUS_MULTIPATH_ECHO", vision: true)
+            return fail(
+                "AMBIGUOUS_MULTIPATH_ECHO",
+                vision: true,
+                directCorr: direct.correlation,
+                candidates: echoes,
+                ringing: ringing,
+                usedSub: usedSub
+            )
         }
         let observedMS = Double(echo.sampleIndex - direct.sampleIndex) / sr * 1000
         let propagationMS = observedMS - calibration.calibratedLatencyMS
-        guard propagationMS > 0 else { return fail("INVALID_PROPAGATION_TIME", vision: true) }
+        guard propagationMS > 0 else {
+            return fail("INVALID_PROPAGATION_TIME", vision: true, directCorr: direct.correlation, candidates: echoes, ringing: ringing, usedSub: usedSub)
+        }
         let acousticDistance = propagationMS * speed / 2
         let residual = observedMS - predictedDelayMS
         // Temperature inversion uses an independent geometric distance and calibrated latency.
@@ -347,7 +548,12 @@ public enum ActiveMeasuringStick {
             directCorrelation: direct.correlation,
             echoCorrelation: echo.correlation,
             phoneThermalState: phoneThermalState,
-            reason: withinDistance ? "CALIBRATED_AIR_PATH_CONSISTENT" : "GEOMETRY_TEMPERATURE_DISAGREEMENT"
+            reason: withinDistance ? "CALIBRATED_AIR_PATH_CONSISTENT" : "GEOMETRY_TEMPERATURE_DISAGREEMENT",
+            waveformID: signal.id,
+            echoCandidates: echoes,
+            ringingDetected: ringing.ringingDetected,
+            ringingTailDB: ringing.ringingTailDB,
+            usedDirectSubtraction: usedSub
         )
     }
 }

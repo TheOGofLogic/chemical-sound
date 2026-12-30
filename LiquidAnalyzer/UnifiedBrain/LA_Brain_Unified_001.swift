@@ -49,6 +49,8 @@ public struct UnifiedBrainContext: Codable, Equatable, Sendable {
     public let pathCalibrationLatencyMS: Double?
     public let echoDelayMS: Double?
     public let elapsedSinceFillS: Double?
+    /// Immutable link to the pre-scan environmental measuring baseline established prior to 20x capture.
+    public let baselineID: UUID?
     public let timestamp: Date
 
     public init(
@@ -62,6 +64,7 @@ public struct UnifiedBrainContext: Codable, Equatable, Sendable {
         pathCalibrationLatencyMS: Double?,
         echoDelayMS: Double?,
         elapsedSinceFillS: Double?,
+        baselineID: UUID? = nil,
         timestamp: Date = Date()
     ) {
         self.vesselID = vesselID
@@ -74,6 +77,7 @@ public struct UnifiedBrainContext: Codable, Equatable, Sendable {
         self.pathCalibrationLatencyMS = pathCalibrationLatencyMS
         self.echoDelayMS = echoDelayMS
         self.elapsedSinceFillS = elapsedSinceFillS
+        self.baselineID = baselineID
         self.timestamp = timestamp
     }
 }

@@ -75,6 +75,7 @@ public enum LiquidAnalyzerUnifiedBrainAdapter {
         pathDistanceMM: Double? = nil,
         pathCalibrationLatencyMS: Double? = nil,
         elapsedSinceFillS: Double? = nil,
+        baselineID: UUID? = nil,
         rawRecordingID: String? = nil,
         phoneThermalState: String = IOSThermalContext.currentState(),
         timestamp: Date = Date()
@@ -137,6 +138,7 @@ public enum LiquidAnalyzerUnifiedBrainAdapter {
             pathCalibrationLatencyMS: pathCalibrationLatencyMS,
             echoDelayMS: features.echoArrivalDelayMs,
             elapsedSinceFillS: elapsedSinceFillS,
+            baselineID: baselineID,
             timestamp: timestamp
         )
 
@@ -148,6 +150,137 @@ public enum LiquidAnalyzerUnifiedBrainAdapter {
             subbandsDB: subbands,
             context: ctx,
             rawRecordingID: rawRecordingID
+        )
+    }
+}
+
+// MARK: - Pre-Scan Environmental Baseline Workflow (PRE-SCAN -> 20x -> MULTIBAND -> SIGNIA / "Can I see it?")
+
+/// Immutable pre-scan baseline snapshot established prior to 20x liquid capture.
+/// Preserves raw measurement diagnostics without altering liquid resonance features or frozen thresholds.
+public struct PreScanBaselineReport: Equatable, Sendable {
+    public let baselineID: UUID
+    public let calibrationID: UUID
+    public let measurement: SelfMeasurement
+    public let roomTempC: Double?
+    public let operatorDistanceMM: Double?
+    public let establishedAt: Date
+
+    public var isQualified: Bool {
+        measurement.status == .consistent
+    }
+
+    public init(
+        baselineID: UUID = UUID(),
+        calibrationID: UUID,
+        measurement: SelfMeasurement,
+        roomTempC: Double?,
+        operatorDistanceMM: Double?,
+        establishedAt: Date = Date()
+    ) {
+        self.baselineID = baselineID
+        self.calibrationID = calibrationID
+        self.measurement = measurement
+        self.roomTempC = roomTempC
+        self.operatorDistanceMM = operatorDistanceMM
+        self.establishedAt = establishedAt
+    }
+}
+
+public enum PreScanBaselineStage: String, Codable, Equatable, Sendable {
+    case baselineQualifiedForCapture = "BASELINE_QUALIFIED_FOR_CAPTURE"
+    case baselineFailedAbstain = "BASELINE_FAILED_ABSTAIN"
+    case baselineFailedRequestVision = "BASELINE_FAILED_REQUEST_VISION"
+}
+
+public struct PreScanWorkflowOutcome: Equatable, Sendable {
+    public let stage: PreScanBaselineStage
+    public let baseline: PreScanBaselineReport
+    public let linkedScans: [AcousticScan]
+    public let askToSee: Bool
+    public let prompt: String?
+}
+
+public enum PreScanBaselineWorkflow {
+    /// Stage 1: Establish calibrated environmental baseline before 20x liquid acquisition.
+    public static func establishBaseline(
+        capture: ProbeCapture,
+        signal: ProbeSignal = .shortChirp(),
+        calibration: ProbeCalibration,
+        roomTempC: Double?,
+        operatorDistanceMM: Double?,
+        phoneThermalState: String = IOSThermalContext.currentState(),
+        distanceToleranceMM: Double = 30.0,
+        openAirReference: ProbeCapture? = nil,
+        establishedAt: Date = Date()
+    ) -> PreScanBaselineReport {
+        let m = ActiveMeasuringStick.evaluate(
+            capture: capture,
+            signal: signal,
+            calibration: calibration,
+            roomTempC: roomTempC,
+            operatorDistanceMM: operatorDistanceMM,
+            phoneThermalState: phoneThermalState,
+            distanceToleranceMM: distanceToleranceMM,
+            openAirReference: openAirReference
+        )
+        return PreScanBaselineReport(
+            calibrationID: calibration.id,
+            measurement: m,
+            roomTempC: roomTempC,
+            operatorDistanceMM: operatorDistanceMM,
+            establishedAt: establishedAt
+        )
+    }
+
+    /// Stage 2: Link every captured liquid scan to its pre-scan baseline ID without modifying raw features.
+    /// Fails closed if the pre-scan baseline is not `.consistent` (never pretends to have a calibrated reference).
+    public static func attachBaseline(
+        _ baseline: PreScanBaselineReport,
+        to scans: [AcousticScan]
+    ) -> PreScanWorkflowOutcome {
+        guard baseline.isQualified else {
+            let askVision = baseline.measurement.status == .requestVision || baseline.measurement.status == .disagreement
+            return PreScanWorkflowOutcome(
+                stage: askVision ? .baselineFailedRequestVision : .baselineFailedAbstain,
+                baseline: baseline,
+                linkedScans: [],
+                askToSee: askVision,
+                prompt: askVision ? "Can I see it?" : nil
+            )
+        }
+        let linked = scans.map { sc in
+            let c = sc.context
+            let newCtx = UnifiedBrainContext(
+                vesselID: c.vesselID,
+                nominalFillML: c.nominalFillML,
+                roomTempC: c.roomTempC ?? baseline.roomTempC,
+                liquidTempC: c.liquidTempC,
+                phoneThermalState: c.phoneThermalState ?? baseline.measurement.phoneThermalState,
+                operatorDistanceMM: c.operatorDistanceMM ?? baseline.operatorDistanceMM,
+                pathDistanceMM: c.pathDistanceMM,
+                pathCalibrationLatencyMS: c.pathCalibrationLatencyMS,
+                echoDelayMS: c.echoDelayMS,
+                elapsedSinceFillS: c.elapsedSinceFillS,
+                baselineID: baseline.baselineID,
+                timestamp: c.timestamp
+            )
+            return AcousticScan(
+                scanID: sc.scanID,
+                peaks: sc.peaks,
+                centroidHz: sc.centroidHz,
+                hfScatterDB: sc.hfScatterDB,
+                subbandsDB: sc.subbandsDB,
+                context: newCtx,
+                rawRecordingID: sc.rawRecordingID
+            )
+        }
+        return PreScanWorkflowOutcome(
+            stage: .baselineQualifiedForCapture,
+            baseline: baseline,
+            linkedScans: linked,
+            askToSee: false,
+            prompt: nil
         )
     }
 }

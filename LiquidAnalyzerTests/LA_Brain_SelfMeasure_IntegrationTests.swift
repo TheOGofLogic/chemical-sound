@@ -174,4 +174,81 @@ final class LABrainSelfMeasureIntegrationTests: XCTestCase {
         XCTAssertEqual(p.minimumSeparationRatio, 1.50, accuracy: 1e-12)
         XCTAssertEqual(AcousticFeatureVector.defaultFeatureWeights, [1,1,1,1,1,1,1,1,1,1,1,0,0,0,0])
     }
+
+    func testI05PreScanBaselineWorkflowLinksBaselineIDAndPreservesRawMultibandFeatures() throws {
+        let rate = 48_000.0
+        let route = "BuiltInMic|BuiltInSpeaker"
+        let speed = ProbeMath.airSpeed(20)!
+        let sig = ProbeSignal.shortChirp()
+        let cal = try CalibrationBuilder.create(
+            CalibrationAnchor(knownDistanceMM: 300, roomTemperatureC: 20, measuredDirectToEchoMS: 2 * 300 / speed + 0.15),
+            CalibrationAnchor(knownDistanceMM: 600, roomTemperatureC: 20, measuredDirectToEchoMS: 2 * 600 / speed + 0.15),
+            routeID: route,
+            sampleRate: rate
+        )
+
+        // Stage 1: Qualified pre-scan baseline at 450 mm.
+        let direct = 2000
+        let off = Int(((2 * 450 / speed + 0.15) / 1000 * rate).rounded())
+        var data = [Float](repeating: 0, count: 6000)
+        for i in sig.samples.indices {
+            data[direct + i] += sig.samples[i] * 0.8
+            data[direct + off + i] += sig.samples[i] * 0.08
+        }
+        let baseline = PreScanBaselineWorkflow.establishBaseline(
+            capture: ProbeCapture(samples: data, sampleRate: rate, routeID: route),
+            signal: sig,
+            calibration: cal,
+            roomTempC: 20,
+            operatorDistanceMM: 450,
+            phoneThermalState: "nominal"
+        )
+        XCTAssertTrue(baseline.isQualified)
+
+        // Stage 2: Link 20 scans to the baseline without mutating Fr Low / Fr High or subband features.
+        let rawBatch = (0..<20).map { makeScan("s\($0)") }
+        let outcome = PreScanBaselineWorkflow.attachBaseline(baseline, to: rawBatch)
+        XCTAssertEqual(outcome.stage, .baselineQualifiedForCapture)
+        XCTAssertFalse(outcome.askToSee)
+        XCTAssertNil(outcome.prompt)
+        XCTAssertEqual(outcome.linkedScans.count, 20)
+        for (orig, linked) in zip(rawBatch, outcome.linkedScans) {
+            XCTAssertEqual(linked.context.baselineID, baseline.baselineID)
+            XCTAssertEqual(linked.peaks, orig.peaks)
+            XCTAssertEqual(linked.subbandsDB, orig.subbandsDB)
+            XCTAssertEqual(linked.centroidHz, orig.centroidHz)
+        }
+    }
+
+    func testI06FailedPreScanBaselineFailsClosedAndRequestsVisionWithoutLinkingScans() throws {
+        let rate = 48_000.0
+        let route = "BuiltInMic|BuiltInSpeaker"
+        let speed = ProbeMath.airSpeed(20)!
+        let sig = ProbeSignal.shortChirp()
+        let cal = try CalibrationBuilder.create(
+            CalibrationAnchor(knownDistanceMM: 300, roomTemperatureC: 20, measuredDirectToEchoMS: 2 * 300 / speed + 0.15),
+            CalibrationAnchor(knownDistanceMM: 600, roomTemperatureC: 20, measuredDirectToEchoMS: 2 * 600 / speed + 0.15),
+            routeID: route,
+            sampleRate: rate
+        )
+
+        // Direct bleed only (no echo) -> pre-scan baseline fails closed to requestVision ("Can I see it?").
+        var noEcho = [Float](repeating: 0, count: 6000)
+        for i in sig.samples.indices { noEcho[2000 + i] = sig.samples[i] * 0.8 }
+        let failedBaseline = PreScanBaselineWorkflow.establishBaseline(
+            capture: ProbeCapture(samples: noEcho, sampleRate: rate, routeID: route),
+            signal: sig,
+            calibration: cal,
+            roomTempC: 20,
+            operatorDistanceMM: 450,
+            phoneThermalState: "nominal"
+        )
+        XCTAssertFalse(failedBaseline.isQualified)
+
+        let outcome = PreScanBaselineWorkflow.attachBaseline(failedBaseline, to: [makeScan("s1")])
+        XCTAssertEqual(outcome.stage, .baselineFailedRequestVision)
+        XCTAssertTrue(outcome.linkedScans.isEmpty)
+        XCTAssertTrue(outcome.askToSee)
+        XCTAssertEqual(outcome.prompt, "Can I see it?")
+    }
 }
