@@ -1102,12 +1102,16 @@ final class AcousticCompilerTests: XCTestCase {
 
     func testU29_LegacySignaturesDecodeAsNotEvaluatedLegacyAndPreserveFrozenInvariants() throws {
         // Build a legacy Build 53/54 JSON payload intentionally omitting `trainingCoherenceReport`.
-        let trainVecs = (0..<12).map { i in
-            makeFeatureVector(
-                peakHz: 2_628.8 + Double(i - 6) * 0.5,
-                decay: 673.7 + Double(i - 6) * 1.5,
-                centroid: 4_173.7 + Double(i - 6) * 2.0,
-                subBand: 0.0
+        var trainVecs: [AcousticFeatureVector] = []
+        for i in 0..<12 {
+            let offset = Double(i - 6)
+            trainVecs.append(
+                makeFeatureVector(
+                    peakHz: 2_628.8 + offset * 0.5,
+                    decay: 673.7 + offset * 1.5,
+                    centroid: 4_173.7 + offset * 2.0,
+                    subBand: 0.0
+                )
             )
         }
         let stats = SignatureCompiler.calculateStatistics(vectors: trainVecs)

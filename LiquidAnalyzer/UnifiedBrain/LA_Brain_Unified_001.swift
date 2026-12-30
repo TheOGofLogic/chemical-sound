@@ -38,7 +38,7 @@ public struct Resonance: Codable, Equatable, Sendable {
     }
 }
 
-public struct Context: Codable, Equatable, Sendable {
+public struct UnifiedBrainContext: Codable, Equatable, Sendable {
     public let vesselID: String
     public let nominalFillML: Double?
     public let roomTempC: Double?
@@ -94,7 +94,7 @@ public struct BaselineReport: Codable, Equatable, Sendable {
 
 public enum AcousticBaseline {
     /// A known calibrated ONE-WAY reflection path is required. A fixture gap is NOT a path.
-    public static func assess(_ c: Context) -> BaselineReport {
+    public static func assess(_ c: UnifiedBrainContext) -> BaselineReport {
         guard let temp = c.roomTempC, temp.isFinite, (-20...60).contains(temp),
               let mm = c.pathDistanceMM, mm.isFinite, mm > 0,
               let latency = c.pathCalibrationLatencyMS, latency.isFinite, latency >= 0 else {
@@ -123,7 +123,7 @@ public struct AcousticScan: Codable, Equatable, Sendable {
     public let centroidHz: Double
     public let hfScatterDB: Double
     public let subbandsDB: [Double] // six measured bands, unmodified
-    public let context: Context
+    public let context: UnifiedBrainContext
     public let rawRecordingID: String? // immutable recording reference, not embedded audio
 
     public init(
@@ -132,7 +132,7 @@ public struct AcousticScan: Codable, Equatable, Sendable {
         centroidHz: Double,
         hfScatterDB: Double,
         subbandsDB: [Double],
-        context: Context,
+        context: UnifiedBrainContext,
         rawRecordingID: String?
     ) {
         self.scanID = scanID
@@ -234,7 +234,7 @@ public struct Fingerprint: Codable, Equatable, Sendable {
     public let lowWindowHz: Double
     public let highWindowHz: Double
     public let trainingScanIDs: [String]
-    public let contexts: [Context]
+    public let contexts: [UnifiedBrainContext]
     public let recordingIDs: [String]
     public let coherence: CoherenceState
     public let schemaVersion: Int
@@ -244,7 +244,7 @@ public struct Fingerprint: Codable, Equatable, Sendable {
         lowWindowHz: Double,
         highWindowHz: Double,
         trainingScanIDs: [String],
-        contexts: [Context],
+        contexts: [UnifiedBrainContext],
         recordingIDs: [String],
         coherence: CoherenceState,
         schemaVersion: Int

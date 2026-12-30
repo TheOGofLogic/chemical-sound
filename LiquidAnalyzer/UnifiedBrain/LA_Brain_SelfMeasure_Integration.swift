@@ -126,7 +126,7 @@ public enum LiquidAnalyzerUnifiedBrainAdapter {
             idx < features.subBandShapeDB.count ? features.subBandShapeDB[idx] : Double.nan
         }
 
-        let ctx = Context(
+        let ctx = UnifiedBrainContext(
             vesselID: vesselID,
             nominalFillML: nominalFillML,
             roomTempC: roomTempC,

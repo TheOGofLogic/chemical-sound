@@ -11,8 +11,8 @@ final class UnifiedBrainBaselineTests: XCTestCase {
         latency: Double? = 0,
         echo: Double? = nil,
         vessel: String = "CUP_01"
-    ) -> Context {
-        Context(
+    ) -> UnifiedBrainContext {
+        UnifiedBrainContext(
             vesselID: vessel,
             nominalFillML: 450,
             roomTempC: room,
@@ -35,7 +35,7 @@ final class UnifiedBrainBaselineTests: XCTestCase {
         highDB: Double = -96,
         lowDecay: Double? = 760,
         highDecay: Double? = 1000,
-        context: Context? = nil
+        context: UnifiedBrainContext? = nil
     ) -> AcousticScan {
         AcousticScan(
             scanID: id,

@@ -31,7 +31,7 @@ final class LABrainSelfMeasureIntegrationTests: XCTestCase {
             centroidHz: 4200,
             hfScatterDB: -2.5,
             subbandsDB: [1.5, 5.0, 1.5, -0.9, -0.9, -6.2],
-            context: Context(
+            context: UnifiedBrainContext(
                 vesselID: "CUP_01",
                 nominalFillML: 450,
                 roomTempC: 21.4,
