@@ -157,6 +157,30 @@ public enum ProbeMath {
         }
         return selected
     }
+
+    /// Selects the physical direct speaker-to-microphone coupling pulse from high-correlation candidates.
+    /// Because Pearson correlation is amplitude-invariant, a weak non-overlapping echo can have correlation
+    /// equal to or higher than the direct pulse; the direct path is therefore the earliest-arriving candidate
+    /// whose local RMS energy is at least 25% of the strongest candidate's RMS energy.
+    public static func selectDirectCandidate(
+        from candidates: [EchoCandidate],
+        capture: [Float],
+        templateLength: Int
+    ) -> EchoCandidate? {
+        guard !candidates.isEmpty, templateLength > 0 else { return nil }
+        func rms(at start: Int) -> Double {
+            let end = min(capture.count, start + templateLength)
+            guard start >= 0, end > start else { return 0.0 }
+            let sumSq = capture[start..<end].reduce(0.0) { $0 + Double($1) * Double($1) }
+            return sqrt(sumSq / Double(end - start))
+        }
+        let scored = candidates.map { (cand: $0, rms: rms(at: $0.sampleIndex)) }
+        guard let maxRMS = scored.map(\.rms).max(), maxRMS > 1e-12 else {
+            return candidates.min(by: { $0.sampleIndex < $1.sampleIndex })
+        }
+        let strong = scored.filter { $0.rms >= 0.25 * maxRMS }
+        return strong.min(by: { $0.cand.sampleIndex < $1.cand.sampleIndex })?.cand ?? candidates.first
+    }
 }
 
 public struct ProbeCalibration: Codable, Equatable, Sendable {
@@ -328,8 +352,10 @@ public enum DirectPathFilter {
         guard !capCorr.isEmpty, !refCorr.isEmpty else { return nil }
         let searchLimitCap = min(capCorr.count - 1, Int(capture.sampleRate * 0.25))
         let searchLimitRef = min(refCorr.count - 1, Int(openAirReference.sampleRate * 0.25))
-        guard let dCap = ProbeMath.candidates(capCorr, in: 0...searchLimitCap, minCorrelation: 0.60).first,
-              let dRef = ProbeMath.candidates(refCorr, in: 0...searchLimitRef, minCorrelation: 0.60).first else {
+        let capCands = ProbeMath.candidates(capCorr, in: 0...searchLimitCap, minCorrelation: 0.60)
+        let refCands = ProbeMath.candidates(refCorr, in: 0...searchLimitRef, minCorrelation: 0.60)
+        guard let dCap = ProbeMath.selectDirectCandidate(from: capCands, capture: capture.samples, templateLength: signal.samples.count),
+              let dRef = ProbeMath.selectDirectCandidate(from: refCands, capture: openAirReference.samples, templateLength: signal.samples.count) else {
             return nil
         }
         let shift = dCap.sampleIndex - dRef.sampleIndex
@@ -472,7 +498,11 @@ public enum ActiveMeasuringStick {
         // Production integration should align AVAudioTime host timestamps and verify this window.
         let directWindow = 0...min(rawCorrelations.count - 1, Int(sr * 0.25))
         let directs = ProbeMath.candidates(rawCorrelations, in: directWindow, minCorrelation: 0.60)
-        guard let direct = directs.first else { return fail("DIRECT_REFERENCE_MISSING", vision: true) }
+        guard let direct = ProbeMath.selectDirectCandidate(
+            from: directs,
+            capture: capture.samples,
+            templateLength: signal.samples.count
+        ) else { return fail("DIRECT_REFERENCE_MISSING", vision: true) }
 
         let ringing = DirectPathFilter.detectSpeakerRinging(
             capture: capture,
