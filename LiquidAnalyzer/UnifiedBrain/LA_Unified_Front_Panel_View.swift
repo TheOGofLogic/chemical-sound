@@ -71,32 +71,66 @@ public enum LAFrontPanelAudioChoice: String, Equatable, Sendable {
     case molecularMusicalNote
 }
 
-/// Acoustic range & acoustic-derived temperature readout (strictly distinct from ambient room air temperature).
+/// Explicit status for liquid temperature readout — preserves air-vs-liquid separation (Copilot audit).
+/// An air-path acoustic distance measurement NEVER automatically establishes liquid temperature.
+public enum LALiquidTemperatureStatus: String, Codable, Equatable, Sendable {
+    case measured = "Measured"
+    case estimated = "Estimated"
+    case unavailable = "Unavailable"
+}
+
+/// Acoustic distance & strictly gated liquid-temperature readout.
+/// Enforces fail-closed scientific invariants:
+///   - Air-path distance measurement (`isAirPathOnly == true`) forces `estimatedLiquidTempC = nil` and `.unavailable`.
+///   - `.estimated` requires `isValidatedLiquidTempEstimator == true`; unvalidated estimators fail closed to `.unavailable`.
 public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
     public let distanceMM: Double
     public let distanceUncertaintyMM: Double
-    public let acousticTempC: Double?
-    public let acousticTempUncertaintyC: Double?
-    public let isAmbientAirTemperature: Bool
+    public let estimatedLiquidTempC: Double?
+    public let estimatedLiquidTempUncertaintyC: Double?
+    public let temperatureStatus: LALiquidTemperatureStatus
+    public let isValidatedLiquidTempEstimator: Bool
+    public let isAirPathOnly: Bool
     public let provenanceLabel: String
     public let measuredAt: Date
 
     public init(
         distanceMM: Double,
         distanceUncertaintyMM: Double,
-        acousticTempC: Double?,
-        acousticTempUncertaintyC: Double?,
-        provenanceLabel: String = "Acoustic Echo / Liquid Thermal Channel (Not Ambient Air)",
+        estimatedLiquidTempC: Double? = nil,
+        estimatedLiquidTempUncertaintyC: Double? = nil,
+        temperatureStatus: LALiquidTemperatureStatus = .unavailable,
+        isValidatedLiquidTempEstimator: Bool = false,
+        isAirPathOnly: Bool = true,
+        provenanceLabel: String = "Air-Path Acoustic Distance (Liquid Temperature Unavailable)",
         measuredAt: Date = Date()
     ) {
         self.distanceMM = distanceMM
         self.distanceUncertaintyMM = distanceUncertaintyMM
-        self.acousticTempC = acousticTempC
-        self.acousticTempUncertaintyC = acousticTempUncertaintyC
-        // Hard invariant: this readout NEVER displays ambient air temperature as acoustic temperature.
-        self.isAmbientAirTemperature = false
+        self.isValidatedLiquidTempEstimator = isValidatedLiquidTempEstimator
+        self.isAirPathOnly = isAirPathOnly
         self.provenanceLabel = provenanceLabel
         self.measuredAt = measuredAt
+
+        // Fail-closed invariant: air-path travel alone NEVER establishes liquid temperature,
+        // and unvalidated estimators NEVER display an estimated liquid temperature.
+        if isAirPathOnly {
+            self.estimatedLiquidTempC = nil
+            self.estimatedLiquidTempUncertaintyC = nil
+            self.temperatureStatus = .unavailable
+        } else if temperatureStatus == .measured, let t = estimatedLiquidTempC, t.isFinite {
+            self.estimatedLiquidTempC = t
+            self.estimatedLiquidTempUncertaintyC = estimatedLiquidTempUncertaintyC
+            self.temperatureStatus = .measured
+        } else if temperatureStatus == .estimated, isValidatedLiquidTempEstimator, let t = estimatedLiquidTempC, t.isFinite {
+            self.estimatedLiquidTempC = t
+            self.estimatedLiquidTempUncertaintyC = estimatedLiquidTempUncertaintyC
+            self.temperatureStatus = .estimated
+        } else {
+            self.estimatedLiquidTempC = nil
+            self.estimatedLiquidTempUncertaintyC = nil
+            self.temperatureStatus = .unavailable
+        }
     }
 }
 
@@ -104,9 +138,10 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
     public let outcome: LASecureDecisionOutcome
     public let displayTitle: String
     public let formulaDisplay: String?
-    public let acousticTempC: Double?
-    public let acousticTempUncertaintyC: Double?
-    public let acousticTempSourceLabel: String
+    public let estimatedLiquidTempC: Double?
+    public let estimatedLiquidTempUncertaintyC: Double?
+    public let temperatureStatus: LALiquidTemperatureStatus
+    public let liquidTempSourceLabel: String
     public let acousticDistanceMM: Double?
     public let acousticStatusSummary: String
     public let measuredWAVURL: URL?
@@ -118,9 +153,10 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
         outcome: LASecureDecisionOutcome,
         displayTitle: String,
         formulaDisplay: String? = nil,
-        acousticTempC: Double? = nil,
-        acousticTempUncertaintyC: Double? = nil,
-        acousticTempSourceLabel: String = "Acoustic Temp Unavailable (Ambient Air Excluded)",
+        estimatedLiquidTempC: Double? = nil,
+        estimatedLiquidTempUncertaintyC: Double? = nil,
+        temperatureStatus: LALiquidTemperatureStatus = .unavailable,
+        liquidTempSourceLabel: String = "Temperature Status: Unavailable",
         acousticDistanceMM: Double? = nil,
         acousticStatusSummary: String,
         measuredWAVURL: URL? = nil,
@@ -131,9 +167,10 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
         self.outcome = outcome
         self.displayTitle = displayTitle
         self.formulaDisplay = formulaDisplay
-        self.acousticTempC = acousticTempC
-        self.acousticTempUncertaintyC = acousticTempUncertaintyC
-        self.acousticTempSourceLabel = acousticTempSourceLabel
+        self.estimatedLiquidTempC = temperatureStatus == .unavailable ? nil : estimatedLiquidTempC
+        self.estimatedLiquidTempUncertaintyC = temperatureStatus == .unavailable ? nil : estimatedLiquidTempUncertaintyC
+        self.temperatureStatus = (estimatedLiquidTempC == nil) ? .unavailable : temperatureStatus
+        self.liquidTempSourceLabel = liquidTempSourceLabel
         self.acousticDistanceMM = acousticDistanceMM
         self.acousticStatusSummary = acousticStatusSummary
         self.measuredWAVURL = measuredWAVURL
@@ -243,11 +280,11 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
             let reading = try await measurementClosure()
             acousticDistanceAndTemp = reading
             let tempSummary: String
-            if let t = reading.acousticTempC {
-                let unc = reading.acousticTempUncertaintyC.map { String(format: " ± %.1f °C", $0) } ?? ""
-                tempSummary = String(format: "Acoustic Temp %.1f °C%@", t, unc)
+            if let t = reading.estimatedLiquidTempC, reading.temperatureStatus != .unavailable {
+                let unc = reading.estimatedLiquidTempUncertaintyC.map { String(format: " ± %.1f °C", $0) } ?? ""
+                tempSummary = String(format: "Estimated Liquid Temp: %.1f °C%@ (%@)", t, unc, reading.temperatureStatus.rawValue)
             } else {
-                tempSummary = "Acoustic Temp Uncalibrated (Ambient Air Excluded)"
+                tempSummary = "Temperature Status: Unavailable"
             }
             statusBanner = String(
                 format: "Acoustic Distance: %.1f mm (±%.1f mm) • %@",
@@ -323,17 +360,33 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         activeAudioPlayback = .none
     }
 
-    /// Applies a typed `LASecureDecisionOutcome` using ONLY acoustic/liquid temperature (never ambient air).
+    /// Applies a typed `LASecureDecisionOutcome` using ONLY a validated liquid-temperature estimator
+    /// or qualified liquid thermometer (never inferring liquid temperature from air-path distance alone).
     public func applySecureOutcome(
         _ outcome: LASecureDecisionOutcome,
         measuredWAVURL: URL?,
-        acousticTempC: Double?,
-        acousticTempUncertaintyC: Double?,
-        acousticTempSourceLabel: String = "Acoustic Temp (Liquid Echo Channel)"
+        estimatedLiquidTempC: Double?,
+        estimatedLiquidTempUncertaintyC: Double?,
+        temperatureStatus: LALiquidTemperatureStatus = .unavailable,
+        liquidTempSourceLabel: String = "Temperature Status: Unavailable"
     ) {
         let distMM = acousticDistanceAndTemp?.distanceMM
-        let resolvedTemp = acousticTempC ?? acousticDistanceAndTemp?.acousticTempC
-        let resolvedUnc = acousticTempUncertaintyC ?? acousticDistanceAndTemp?.acousticTempUncertaintyC
+        let resolvedStatus: LALiquidTemperatureStatus
+        let resolvedTemp: Double?
+        let resolvedUnc: Double?
+        if let t = estimatedLiquidTempC, temperatureStatus != .unavailable {
+            resolvedStatus = temperatureStatus
+            resolvedTemp = t
+            resolvedUnc = estimatedLiquidTempUncertaintyC
+        } else if let r = acousticDistanceAndTemp, let t = r.estimatedLiquidTempC, r.temperatureStatus != .unavailable {
+            resolvedStatus = r.temperatureStatus
+            resolvedTemp = t
+            resolvedUnc = r.estimatedLiquidTempUncertaintyC
+        } else {
+            resolvedStatus = .unavailable
+            resolvedTemp = nil
+            resolvedUnc = nil
+        }
 
         switch outcome {
         case .liquidIdentified(let subID, let compKey, _, _, _, let noteLink, _):
@@ -341,9 +394,10 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 outcome: outcome,
                 displayTitle: subID,
                 formulaDisplay: compKey,
-                acousticTempC: resolvedTemp,
-                acousticTempUncertaintyC: resolvedUnc,
-                acousticTempSourceLabel: resolvedTemp != nil ? acousticTempSourceLabel : "Acoustic Temp Unavailable (Ambient Air Excluded)",
+                estimatedLiquidTempC: resolvedTemp,
+                estimatedLiquidTempUncertaintyC: resolvedUnc,
+                temperatureStatus: resolvedStatus,
+                liquidTempSourceLabel: resolvedStatus == .unavailable ? "Temperature Status: Unavailable" : liquidTempSourceLabel,
                 acousticDistanceMM: distMM,
                 acousticStatusSummary: "Verified Live Probe • Predictive Brain Accepted",
                 measuredWAVURL: measuredWAVURL,
@@ -369,9 +423,10 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 outcome: outcome,
                 displayTitle: subID ?? refID,
                 formulaDisplay: nil,
-                acousticTempC: resolvedTemp,
-                acousticTempUncertaintyC: resolvedUnc,
-                acousticTempSourceLabel: "Acoustic Temp N/A (Audio Replay)",
+                estimatedLiquidTempC: nil,
+                estimatedLiquidTempUncertaintyC: nil,
+                temperatureStatus: .unavailable,
+                liquidTempSourceLabel: "Temperature Status: Unavailable (Audio Replay)",
                 acousticDistanceMM: distMM,
                 acousticStatusSummary: "Audio Signature Match (\(mode.rawValue)) • Physical Presence Unverified",
                 measuredWAVURL: measuredWAVURL,
@@ -397,9 +452,10 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 outcome: outcome,
                 displayTitle: isAmb ? "Ambiguous Note Collision (\(colliding.joined(separator: ", ")))" : (subID ?? noteID),
                 formulaDisplay: nil,
-                acousticTempC: nil,
-                acousticTempUncertaintyC: nil,
-                acousticTempSourceLabel: "Acoustic Temp N/A (Musical Note Replay)",
+                estimatedLiquidTempC: nil,
+                estimatedLiquidTempUncertaintyC: nil,
+                temperatureStatus: .unavailable,
+                liquidTempSourceLabel: "Temperature Status: Unavailable (Musical Note Replay)",
                 acousticDistanceMM: distMM,
                 acousticStatusSummary: isAmb
                     ? "Ambiguous Musical Note Match • Physical Presence Unverified"
@@ -414,9 +470,10 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 outcome: outcome,
                 displayTitle: candidate ?? activeSuggestedHint ?? "Unknown Liquid",
                 formulaDisplay: nil,
-                acousticTempC: resolvedTemp,
-                acousticTempUncertaintyC: resolvedUnc,
-                acousticTempSourceLabel: resolvedTemp != nil ? acousticTempSourceLabel : "Acoustic Temp Unavailable (Ambient Air Excluded)",
+                estimatedLiquidTempC: resolvedTemp,
+                estimatedLiquidTempUncertaintyC: resolvedUnc,
+                temperatureStatus: resolvedStatus,
+                liquidTempSourceLabel: resolvedStatus == .unavailable ? "Temperature Status: Unavailable" : liquidTempSourceLabel,
                 acousticDistanceMM: distMM,
                 acousticStatusSummary: "Provisional / Unknown (\(reason)) • Not Enrolled",
                 measuredWAVURL: measuredWAVURL,
@@ -682,26 +739,32 @@ public struct LAUnifiedFrontPanelView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("Acoustic Temp", systemImage: "thermometer.waves.and.arrow.up.and.down")
+                    Label("Estimated Liquid Temp", systemImage: "thermometer.medium")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.68))
-                    if let reading = viewModel.acousticDistanceAndTemp, let tempC = reading.acousticTempC {
-                        let unc = reading.acousticTempUncertaintyC.map { String(format: " ±%.1f", $0) } ?? ""
+                    if let reading = viewModel.acousticDistanceAndTemp,
+                       let tempC = reading.estimatedLiquidTempC,
+                       reading.temperatureStatus != .unavailable {
+                        let unc = reading.estimatedLiquidTempUncertaintyC.map { String(format: " ±%.1f", $0) } ?? ""
                         Text(String(format: "%.1f °C%@", tempC, unc))
                             .font(.subheadline.weight(.heavy).monospacedDigit())
                             .foregroundStyle(accentAmber)
                     } else {
-                        Text("Not Ambient")
+                        Text("Unavailable")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white.opacity(0.50))
                     }
+                    let statusText = viewModel.acousticDistanceAndTemp?.temperatureStatus.rawValue ?? LALiquidTemperatureStatus.unavailable.rawValue
+                    Text("Temperature Status: \(statusText)")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(statusText == "Unavailable" ? .white.opacity(0.52) : accentAmber)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
             }
 
-            Text("Reports acoustic propagation distance & liquid acoustic temperature — never substitutes ambient room air temperature.")
+            Text("Air-path acoustic distance does not automatically establish liquid temperature. Estimated Liquid Temperature displays only when supported by a validated liquid-temperature estimator or qualified measurement.")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.56))
         }
@@ -822,13 +885,13 @@ public struct LAUnifiedFrontPanelView: View {
                     .foregroundStyle(.white.opacity(0.75))
 
                 HStack(spacing: 12) {
-                    if let tempC = result.acousticTempC {
-                        let unc = result.acousticTempUncertaintyC.map { String(format: " (±%.1f °C)", $0) } ?? ""
-                        Label(String(format: "Acoustic: %.1f °C%@", tempC, unc), systemImage: "thermometer.medium")
+                    if let tempC = result.estimatedLiquidTempC, result.temperatureStatus != .unavailable {
+                        let unc = result.estimatedLiquidTempUncertaintyC.map { String(format: " (±%.1f °C)", $0) } ?? ""
+                        Label(String(format: "Liquid Temp: %.1f °C%@ • %@", tempC, unc, result.temperatureStatus.rawValue), systemImage: "thermometer.medium")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(accentAmber)
                     } else {
-                        Label(result.acousticTempSourceLabel, systemImage: "thermometer.medium")
+                        Label("Temperature Status: \(result.temperatureStatus.rawValue)", systemImage: "thermometer.medium")
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.60))
                     }

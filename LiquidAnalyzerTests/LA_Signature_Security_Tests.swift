@@ -835,7 +835,10 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
                 proposedCandidate: "Unknown", acquisitionMode: .liveActiveProbe,
                 physicalIdentityStatus: .unverified, reason: "INSUFFICIENT_EVIDENCE", enrolledInClassifier: false
             ),
-            measuredWAVURL: tmpWAV, acousticTempC: 21.4, acousticTempUncertaintyC: 0.2
+            measuredWAVURL: tmpWAV,
+            estimatedLiquidTempC: 21.4,
+            estimatedLiquidTempUncertaintyC: 0.2,
+            temperatureStatus: .measured
         )
         XCTAssertTrue(vm.latestResult?.canPlayMeasuredAcousticSound ?? false)
         XCTAssertFalse(vm.latestResult?.canPlayMusicalNote ?? true)
@@ -855,10 +858,14 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
                 challengeTokenDigest: "abc", modelVersion: "PWB-v1",
                 downstreamNoteLink: link, traceDigestSHA256: "def"
             ),
-            measuredWAVURL: tmpWAV, acousticTempC: 21.4, acousticTempUncertaintyC: 0.2
+            measuredWAVURL: tmpWAV,
+            estimatedLiquidTempC: 21.4,
+            estimatedLiquidTempUncertaintyC: 0.2,
+            temperatureStatus: .estimated
         )
         XCTAssertTrue(vm.latestResult?.canPlayMeasuredAcousticSound ?? false)
         XCTAssertTrue(vm.latestResult?.canPlayMusicalNote ?? false)
+        XCTAssertEqual(vm.latestResult?.temperatureStatus, .estimated)
     }
 
     @MainActor
@@ -870,32 +877,90 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
                 collidingSubstanceIDs: [], isAmbiguousCollision: false,
                 uncalibratedSimilarityScore: 0.96, physicalIdentityStatus: .unverified, reason: "NOTE_ONLY"
             ),
-            measuredWAVURL: nil, acousticTempC: nil, acousticTempUncertaintyC: nil
+            measuredWAVURL: nil,
+            estimatedLiquidTempC: nil,
+            estimatedLiquidTempUncertaintyC: nil,
+            temperatureStatus: .unavailable
         )
         XCTAssertEqual(vm.latestResult?.outcome.outcomeTypeName, "NOTE_MATCH")
+        XCTAssertEqual(vm.latestResult?.temperatureStatus, .unavailable)
         XCTAssertTrue(vm.latestResult?.acousticStatusSummary.contains("Physical Presence Unverified") ?? false)
     }
 
     @MainActor
-    func testFP05_AcousticDistanceButtonReportsDistanceAndAcousticTempNotAmbientAir() async {
+    func testFP05_AirPathDistanceMeasurementNeverInventsLiquidTemperature() async {
         let lease = LAAudioLease()
         let vm = LAUnifiedFrontPanelViewModel(audioLease: lease)
 
+        // Air-path measurement alone MUST NOT establish liquid temperature (fails closed to Unavailable).
         await vm.measureAcousticDistanceAndTemperature {
             LAAcousticDistanceAndTempReading(
                 distanceMM: 148.2,
                 distanceUncertaintyMM: 0.4,
-                acousticTempC: 21.4,
-                acousticTempUncertaintyC: 0.2
+                estimatedLiquidTempC: 21.4, // Attempted value must be suppressed for air-path-only capture!
+                estimatedLiquidTempUncertaintyC: 0.2,
+                temperatureStatus: .estimated,
+                isValidatedLiquidTempEstimator: true,
+                isAirPathOnly: true
             )
         }
 
         XCTAssertEqual(vm.acousticDistanceAndTemp?.distanceMM ?? 0, 148.2, accuracy: 1e-6)
-        XCTAssertEqual(vm.acousticDistanceAndTemp?.acousticTempC ?? 0, 21.4, accuracy: 1e-6)
-        XCTAssertFalse(vm.acousticDistanceAndTemp?.isAmbientAirTemperature ?? true, "Front Panel must report acoustic temperature, NOT ambient air temperature")
-        XCTAssertTrue(vm.statusBanner?.contains("148.2 mm") ?? false)
-        XCTAssertTrue(vm.statusBanner?.contains("Acoustic Temp 21.4") ?? false)
+        XCTAssertNil(vm.acousticDistanceAndTemp?.estimatedLiquidTempC, "Air-path travel must NOT display a liquid temperature")
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .unavailable)
+        XCTAssertTrue(vm.statusBanner?.contains("Temperature Status: Unavailable") ?? false)
         let leaseAfter = await lease.current()
         XCTAssertEqual(leaseAfter, .idle)
+    }
+
+    @MainActor
+    func testFP06_EstimatedLiquidTemperatureRequiresValidatedEstimatorAndDistinguishesMeasuredEstimatedUnavailable() async {
+        let lease = LAAudioLease()
+        let vm = LAUnifiedFrontPanelViewModel(audioLease: lease)
+
+        // 1. Unvalidated estimator fails closed to Unavailable.
+        await vm.measureAcousticDistanceAndTemperature {
+            LAAcousticDistanceAndTempReading(
+                distanceMM: 148.2,
+                distanceUncertaintyMM: 0.4,
+                estimatedLiquidTempC: 21.4,
+                estimatedLiquidTempUncertaintyC: 0.3,
+                temperatureStatus: .estimated,
+                isValidatedLiquidTempEstimator: false,
+                isAirPathOnly: false
+            )
+        }
+        XCTAssertNil(vm.acousticDistanceAndTemp?.estimatedLiquidTempC)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .unavailable)
+
+        // 2. Validated liquid-temperature estimator displays Estimated status.
+        await vm.measureAcousticDistanceAndTemperature {
+            LAAcousticDistanceAndTempReading(
+                distanceMM: 148.2,
+                distanceUncertaintyMM: 0.4,
+                estimatedLiquidTempC: 21.4,
+                estimatedLiquidTempUncertaintyC: 0.3,
+                temperatureStatus: .estimated,
+                isValidatedLiquidTempEstimator: true,
+                isAirPathOnly: false
+            )
+        }
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.4, accuracy: 1e-6)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .estimated)
+
+        // 3. Qualified direct measurement displays Measured status.
+        await vm.measureAcousticDistanceAndTemperature {
+            LAAcousticDistanceAndTempReading(
+                distanceMM: 148.2,
+                distanceUncertaintyMM: 0.4,
+                estimatedLiquidTempC: 21.1,
+                estimatedLiquidTempUncertaintyC: 0.1,
+                temperatureStatus: .measured,
+                isValidatedLiquidTempEstimator: false,
+                isAirPathOnly: false
+            )
+        }
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.1, accuracy: 1e-6)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .measured)
     }
 }
