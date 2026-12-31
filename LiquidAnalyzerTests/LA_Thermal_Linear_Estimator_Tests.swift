@@ -56,8 +56,12 @@ final class LAThermalLinearEstimatorTests: XCTestCase {
             baselineCenterC: nil,
             baselineToleranceC: nil
         )
-        let widthClose = try XCTUnwrap(estClose.intervalHighC) - try XCTUnwrap(estClose.intervalLowC)
-        let widthFar = try XCTUnwrap(estFar.intervalHighC) - try XCTUnwrap(estFar.intervalLowC)
+        let closeHi = try XCTUnwrap(estClose.intervalHighC)
+        let closeLo = try XCTUnwrap(estClose.intervalLowC)
+        let farHi = try XCTUnwrap(estFar.intervalHighC)
+        let farLo = try XCTUnwrap(estFar.intervalLowC)
+        let widthClose = closeHi - closeLo
+        let widthFar = farHi - farLo
         XCTAssertGreaterThan(widthFar, widthClose, "Disagreeing readings must widen uncertainty")
 
         // Zero, negative, and non-finite uncertainties must be rejected.
