@@ -128,12 +128,13 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
                 observation: obs
             ))
         }
-        return try XCTUnwrap(
-            WaveThermalRegression.fitLiquidProfile(
-                liquidID: liquidID,
-                setupID: setupID,
-                observations: recs.map(\.observation)
-            )
+        return try WaveLinearModelTrainer.fitProfile(
+            liquidID: liquidID,
+            setupID: setupID,
+            records: recs,
+            ridgeLambda: 0.0,
+            modelVersion: modelVer,
+            validated: true
         )
     }
 
@@ -169,11 +170,11 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
 
     private func makeTempInput(_ tempC: Double) -> ThermalContextInput {
         ThermalContextInput(
-            directLiquidTempC: tempC,
-            directLiquidUncertaintyC: 0.2,
-            ambientTempC: 21.0,
-            ambientUncertaintyC: 0.3,
-            deviceThermalState: "nominal"
+            taylorAirTemp: TemperatureObservation(valueC: 21.0, standardUncertaintyC: 0.3, source: "taylor_digital_air"),
+            wallAirTemp: nil,
+            liquidTempC: tempC,
+            liquidTempVarianceC2: 0.04,
+            liquidThermalProvenance: "qualifiedLiquidTemperature"
         )
     }
 
@@ -667,8 +668,8 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
         let afterHash = PredictiveWaveBrain.frozenPolicySHA256()
         XCTAssertEqual(beforeHash, afterHash)
         XCTAssertEqual(policy.acceptanceDistanceThreshold, 2.50, accuracy: 1e-12)
-        XCTAssertEqual(policy.minimumPositiveRecall, 0.85, accuracy: 1e-12)
-        XCTAssertEqual(policy.maximumNegativeFalseAcceptRate, 0.05, accuracy: 1e-12)
+        XCTAssertEqual(policy.minimumPositiveRecall, 0.80, accuracy: 1e-12)
+        XCTAssertEqual(policy.maxNegativeFalseAccepts, 0)
         XCTAssertEqual(policy.minimumSeparationRatio, 1.50, accuracy: 1e-12)
         XCTAssertEqual(AcousticFeatureVector.defaultFeatureWeights.count, 15)
         XCTAssertEqual(AcousticFeatureVector.defaultFeatureWeights.filter { $0 > 0 }.count, 11)
