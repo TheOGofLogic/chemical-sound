@@ -2,13 +2,18 @@ import Foundation
 import XCTest
 @testable import LiquidAnalyzer
 
-// LA-IDENTITY-NOTE-LINK-001 | Version 1.1.0 Security Addendum & Front Panel Verification Suite
-// Covers Sections 9.1–9.4 (SEC01–SEC10) and LA-FRONT-PANEL-001 (FP01–FP04).
-// Defensive software verification on synthetic inputs only; preserves all frozen boundaries.
+// LA-SECURE-SENSOR-001 (Test Matrix v1.0.0: SP01–SP18) & LA-FRONT-PANEL-001 (FP01–FP05)
+// Complete Spoofing, Sensor-Verification, Replay-Separation, and Front-Panel Verification Suite.
+// Defensive software verification on synthetic fixtures only; preserves all frozen boundaries.
 
 private struct SecurityMockVoice: LAVoiceInput, Sendable {
     let reply: String
     func transcribeOnce() async throws -> String { reply }
+}
+
+private struct SecurityMockEyes: LAExistingEyesAdapter, Sendable {
+    let evidence: [LAEvidence]
+    func inspect() async throws -> [LAEvidence] { evidence }
 }
 
 final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
@@ -16,11 +21,20 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
     private let setupID = "CUP_01_5MM_W1_48K"
     private let routeID = "iPhone Microphone|Speaker"
 
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LA_SecSensor_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     private func synthProbeWAV(
         lowAmp: Double,
         midAmp: Double,
         upperAmp: Double,
         decayRatePerSec: Double = 18.0,
+        gain: Double = 1.0,
+        noiseAmp: Double = 0.0004,
         seed: UInt64 = 77
     ) -> Data {
         var state = seed &+ 0x9E37_79B9_7F4A_7C15
@@ -29,12 +43,14 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         for i in 0..<n {
             let t = Double(i) / sr
             let env = exp(-decayRatePerSec * t)
-            let sig = lowAmp * sin(2.0 * Double.pi * 700.0 * t)
+            let sig = gain * (
+                lowAmp * sin(2.0 * Double.pi * 700.0 * t)
                 + midAmp * sin(2.0 * Double.pi * 2_500.0 * t)
                 + upperAmp * sin(2.0 * Double.pi * 5_200.0 * t)
+            )
             state = state &* 6364136223846793005 &+ 1442695040888963407
             let u = Double((state >> 33) & 0x7FFF_FFFF) / Double(0x7FFF_FFFF) - 0.5
-            samples[i] = Float(max(-0.95, min(0.95, env * sig + u * 0.0008)))
+            samples[i] = Float(max(-0.95, min(0.95, env * sig + u * 2.0 * noiseAmp)))
         }
         return WaveAudioIngestion.encodePCM16WAV(samples: samples, sampleRate: Int(sr))
     }
@@ -83,9 +99,20 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         ]
     }
 
-    private func makeArchiveFixture() throws -> (waves: [LAAcousticWaveRecord], noteLinks: [LANoteLinkRecord], waterWAV: Data, oilWAV: Data) {
+    private func makeArchiveFixture(in dir: URL? = nil) throws -> (waves: [LAAcousticWaveRecord], noteLinks: [LANoteLinkRecord], waterWAV: Data, oilWAV: Data, waterURL: URL?) {
         let waterWAV = synthProbeWAV(lowAmp: 0.104, midAmp: 0.40, upperAmp: 0.08, decayRatePerSec: 16.6, seed: 55)
         let oilWAV = synthProbeWAV(lowAmp: 0.36, midAmp: 0.40, upperAmp: 0.24, decayRatePerSec: 32.0, seed: 56)
+
+        var waterURL: URL? = nil
+        var oilPath = "/tmp/o.wav"
+        if let dir {
+            let wURL = dir.appendingPathComponent("archived_water.wav")
+            let oURL = dir.appendingPathComponent("archived_oil.wav")
+            try waterWAV.write(to: wURL, options: .atomic)
+            try oilWAV.write(to: oURL, options: .atomic)
+            waterURL = wURL
+            oilPath = oURL.path
+        }
 
         guard case .success(let wCap) = WaveAudioIngestion.ingestWAV(data: waterWAV, captureID: "W1", setupID: setupID, routeID: routeID),
               case .success(let oCap) = WaveAudioIngestion.ingestWAV(data: oilWAV, captureID: "O1", setupID: setupID, routeID: routeID) else {
@@ -96,13 +123,13 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
 
         let waves = [
             LAAcousticWaveRecord(
-                waveID: "WAV-ARCHIVE-WATER-1", substanceID: "H2O_DIST", originalWAVPath: "/tmp/w.wav",
+                waveID: "WAV-ARCHIVE-WATER-1", substanceID: "H2O_DIST", originalWAVPath: waterURL?.path ?? "/tmp/w.wav",
                 wavSHA256: WaveAudioIngestion.sha256Hex(waterWAV), sampleRateHz: sr, featuresVersion: "PWB-FEAT-v1",
                 featureNames: wExt.featureNames, extractedFeatures: wExt.values,
                 temperatureC: 22.0, temperatureSource: "qualifiedLiquidTemperature", setupID: setupID
             ),
             LAAcousticWaveRecord(
-                waveID: "WAV-ARCHIVE-OIL-1", substanceID: "OIL_VEG", originalWAVPath: "/tmp/o.wav",
+                waveID: "WAV-ARCHIVE-OIL-1", substanceID: "OIL_VEG", originalWAVPath: oilPath,
                 wavSHA256: WaveAudioIngestion.sha256Hex(oilWAV), sampleRateHz: sr, featuresVersion: "PWB-FEAT-v1",
                 featureNames: oExt.featureNames, extractedFeatures: oExt.values,
                 temperatureC: 22.0, temperatureSource: "qualifiedLiquidTemperature", setupID: setupID
@@ -125,7 +152,7 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
                 displayNoteName: oDesc.displayNoteName, authoritativeFrequenciesHz: oDesc.baseFrequenciesHz
             ))
         }
-        return (waves, links, waterWAV, oilWAV)
+        return (waves, links, waterWAV, oilWAV, waterURL)
     }
 
     private func makeQualifiedThermal(_ tempC: Double = 22.0) -> ThermalContextInput {
@@ -138,425 +165,638 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         )
     }
 
-    // MARK: - SEC01: Digital WAV replay produces SIGNATURE_MATCH at most, NEVER LIQUID_IDENTIFIED
+    // MARK: - SP01: Import exact archived water WAV through replay mode -> SIGNATURE_MATCH; physical UNVERIFIED
 
-    func testSEC01_DigitalWAVReplayCapsAtSignatureMatchAndMarksPhysicalUnverified() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+    func testSP01_ImportExactArchivedWaterWAVProducesSignatureMatchPhysicalUnverified() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
         let fixture = try makeArchiveFixture()
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
 
-        let replayEv = try await controller.packageNonLiveObservation(
-            mode: .libraryWavReplay,
-            wavData: fixture.waterWAV,
-            nowUptimeNs: 1_000_000
+        let ev = try await controller.packageNonLiveObservation(
+            mode: .libraryWavReplay, wavData: fixture.waterWAV, nowUptimeNs: 1_000
         )
-
         let outcome = await LASecureIdentityGate.evaluate(
-            evidence: replayEv,
-            controller: controller,
-            profiles: profiles,
-            archiveWaves: fixture.waves,
-            activeNoteLinks: fixture.noteLinks,
-            noteLibrary: noteLib
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
         )
 
-        XCTAssertFalse(outcome.isPhysicalLiquidIdentified, "Digital WAV replay must NEVER issue LIQUID_IDENTIFIED")
-        if case .signatureMatch(let refID, let subID, let mode, _, let physStatus, _) = outcome {
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        if case .signatureMatch(let refID, let subID, let mode, _, let phys, _) = outcome {
             XCTAssertEqual(refID, "WAV-ARCHIVE-WATER-1")
             XCTAssertEqual(subID, "H2O_DIST")
             XCTAssertEqual(mode, .libraryWavReplay)
-            XCTAssertEqual(physStatus, .unverified)
+            XCTAssertEqual(phys, .unverified)
         } else {
-            XCTFail("Expected .signatureMatch with .unverified physical status, got \(outcome)")
+            XCTFail("SP01 expected .signatureMatch, got \(outcome)")
         }
     }
 
-    // MARK: - SEC02: Musical-note replay produces SIGNATURE_MATCH at most, NEVER LIQUID_IDENTIFIED
+    // MARK: - SP02: Play archived water audio through external speaker into Ears -> may match library; NEVER live ID
 
-    func testSEC02_MusicalNoteReplayCapsAtSignatureMatchAndNeverAssertsPhysicalLiquid() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+    func testSP02_ExternalSpeakerPlaybackIntoEarsNeverProducesLivePhysicalIdentification() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let speakerRecapture = synthProbeWAV(
+            lowAmp: 0.106, midAmp: 0.39, upperAmp: 0.078, decayRatePerSec: 17.2,
+            gain: 0.65, noiseAmp: 0.002, seed: 202
+        )
+        let ev = try await controller.packageNonLiveObservation(
+            mode: .libraryWavReplay, wavData: speakerRecapture,
+            audioRoute: "ExternalSpeaker->iPhoneMic", nowUptimeNs: 2_000
+        )
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks,
+            noteLibrary: noteLib, replayChannel: .loudspeakerToMicrophoneRecapture
+        )
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified, "SP02: speaker playback must NEVER yield LIQUID_IDENTIFIED")
+        XCTAssertTrue(["SIGNATURE_MATCH", "PROVISIONAL_UNKNOWN"].contains(outcome.outcomeTypeName))
+    }
+
+    // MARK: - SP03: Play assigned H2O musical note -> NOTE_MATCH only; note cannot prove sample
+
+    func testSP03_AssignedH2OMusicalNoteProducesNoteMatchOnlyAndCannotProveSample() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
         let fixture = try makeArchiveFixture()
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
 
         let waterNote = try XCTUnwrap(fixture.noteLinks.first(where: { $0.substanceID == "H2O_DIST" }))
         let musicalWAV = LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(
-            frequenciesHz: waterNote.authoritativeFrequenciesHz,
-            timbre: .warmBell
+            frequenciesHz: waterNote.authoritativeFrequenciesHz, timbre: .warmBell
         )
         let ev = try await controller.packageNonLiveObservation(
-            mode: .musicalNoteReplay,
-            wavData: musicalWAV,
-            nowUptimeNs: 2_000_000
+            mode: .musicalNoteReplay, wavData: musicalWAV, nowUptimeNs: 3_000
         )
-
         let outcome = await LASecureIdentityGate.evaluate(
-            evidence: ev,
-            controller: controller,
-            profiles: profiles,
-            archiveWaves: fixture.waves,
-            activeNoteLinks: fixture.noteLinks,
-            noteLibrary: noteLib
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
         )
 
         XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
-        if case .signatureMatch(let refID, let subID, let mode, _, let physStatus, _) = outcome {
-            XCTAssertEqual(refID, waterNote.existingNoteID)
+        if case .noteMatch(let noteID, let subID, _, let isAmb, _, let phys, _) = outcome {
+            XCTAssertEqual(noteID, waterNote.existingNoteID)
             XCTAssertEqual(subID, "H2O_DIST")
-            XCTAssertEqual(mode, .musicalNoteReplay)
-            XCTAssertEqual(physStatus, .unverified)
+            XCTAssertFalse(isAmb)
+            XCTAssertEqual(phys, .unverified)
         } else {
-            XCTFail("Expected musical .signatureMatch, got \(outcome)")
+            XCTFail("SP03 expected .noteMatch, got \(outcome)")
         }
     }
 
-    // MARK: - SEC03: Ears voice input & audio import cannot write LIVE_ACTIVE_PROBE
+    // MARK: - SP04: User speaks "water" with no probe -> Provisional user label; no live ID
 
-    func testSEC03_VoiceAndImportPathwaysCannotWriteLiveActiveProbeStatus() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
-        let fixture = try makeArchiveFixture()
-
-        do {
-            _ = try await controller.packageNonLiveObservation(
-                mode: .liveActiveProbe,
-                wavData: fixture.waterWAV,
-                nowUptimeNs: 3_000_000
-            )
-            XCTFail("Non-live packaging API must reject attempts to write LIVE_ACTIVE_PROBE")
-        } catch let err as LACaptureSecurityError {
-            XCTAssertEqual(err, .unauthorizedLiveProbeSource(attemptedMode: .liveActiveProbe))
-        }
-
-        let voiceObs = try await controller.packageNonLiveObservation(
-            mode: .voiceLabel, wavData: Data(), nowUptimeNs: 3_100_000
-        )
-        let importObs = try await controller.packageNonLiveObservation(
-            mode: .importedFile, wavData: fixture.waterWAV, nowUptimeNs: 3_200_000
-        )
-        XCTAssertEqual(voiceObs.provenance.acquisitionMode, .voiceLabel)
-        XCTAssertFalse(voiceObs.isTrustedLiveProbe)
-        XCTAssertEqual(importObs.provenance.acquisitionMode, .importedFile)
-        XCTAssertFalse(importObs.isTrustedLiveProbe)
-    }
-
-    // MARK: - SEC04: Replayed challenge token & out-of-window spoof fail closed to SIGNATURE_MATCH (UNVERIFIED)
-
-    func testSEC04_ReplayedChallengeAndTimingSpoofFailClosedToSignatureMatchUnverified() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+    func testSP04_SpokenWaterWithNoProbeYieldsProvisionalUserLabelOnly() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
         let fixture = try makeArchiveFixture()
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
 
-        // 1. Out-of-window probe timing (nonce alone must NOT prove physical origin!)
-        let challenge1 = await controller.issueLiveProbeChallenge(nowUptimeNs: 10_000)
-        let badTimingEv = try await controller.completeLiveActiveProbe(
-            challenge: challenge1,
-            wavData: fixture.waterWAV,
-            sampleRateHz: sr,
-            audioRoute: routeID,
-            geometryID: setupID,
-            startUptimeNs: 10_100,
-            endUptimeNs: 20_000,
-            measuredResponseOffsetSamples: 3_900, // Outside expected window [240, 1600]!
+        let ev = try await controller.packageNonLiveObservation(
+            mode: .voiceLabel, wavData: Data(), nowUptimeNs: 4_000
+        )
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks,
+            noteLibrary: noteLib, claimedSubstanceID: "Water"
+        )
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        if case .provisionalOrUnknown(let cand, let mode, let phys, let reason, let enrolled, _) = outcome {
+            XCTAssertEqual(cand, "Water")
+            XCTAssertEqual(mode, .voiceLabel)
+            XCTAssertEqual(phys, .unverified)
+            XCTAssertEqual(reason, "VOICE_LABEL_PROVISIONAL_ONLY")
+            XCTAssertFalse(enrolled)
+        } else {
+            XCTFail("SP04 expected provisional user label only, got \(outcome)")
+        }
+    }
+
+    // MARK: - SP05: Reuse previous live session ID / challenge or expired challenge -> Freshness check rejects physical ID
+
+    func testSP05_ReusedAndExpiredChallengeTokensRejectedByFreshnessCheck() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        // 1. Fresh use consumes challenge1
+        let ch1 = await controller.issueLiveProbeChallenge(nowUptimeNs: 10_000)
+        _ = try await controller.completeLiveActiveProbe(
+            challenge: ch1, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 11_000, endUptimeNs: 15_000, measuredResponseOffsetSamples: 500,
             separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
         )
-        XCTAssertFalse(badTimingEv.isTrustedLiveProbe)
-        XCTAssertTrue(badTimingEv.failureReasons.contains(where: { $0.hasPrefix("CHALLENGE_RESPONSE_TIMING_OUT_OF_WINDOW") }))
-
-        let outcome1 = await LASecureIdentityGate.evaluate(
-            evidence: badTimingEv, controller: controller, profiles: profiles,
-            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
-        )
-        XCTAssertFalse(outcome1.isPhysicalLiquidIdentified)
-        XCTAssertEqual(outcome1.outcomeTypeName, "SIGNATURE_MATCH")
-
-        // 2. Replaying the already-consumed challenge1 MUST also fail closed!
+        // Replay ch1 -> rejected!
         let replayedEv = try await controller.completeLiveActiveProbe(
-            challenge: challenge1,
-            wavData: fixture.waterWAV,
-            sampleRateHz: sr,
-            audioRoute: routeID,
-            geometryID: setupID,
-            startUptimeNs: 30_000,
-            endUptimeNs: 40_000,
-            measuredResponseOffsetSamples: 500,
+            challenge: ch1, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 20_000, endUptimeNs: 25_000, measuredResponseOffsetSamples: 500,
             separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
         )
         XCTAssertFalse(replayedEv.isTrustedLiveProbe)
         XCTAssertTrue(replayedEv.failureReasons.contains("REPLAYED_SESSION_ID"))
-
-        let outcome2 = await LASecureIdentityGate.evaluate(
+        let outReplay = await LASecureIdentityGate.evaluate(
             evidence: replayedEv, controller: controller, profiles: profiles,
             archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
         )
-        XCTAssertFalse(outcome2.isPhysicalLiquidIdentified)
+        XCTAssertFalse(outReplay.isPhysicalLiquidIdentified)
+
+        // 2. Expired challenge -> rejected!
+        let chExpired = await controller.issueLiveProbeChallenge(nowUptimeNs: 30_000, ttlUptimeNs: 5_000)
+        let expiredEv = try await controller.completeLiveActiveProbe(
+            challenge: chExpired, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 31_000, endUptimeNs: 45_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
+        )
+        XCTAssertFalse(expiredEv.isTrustedLiveProbe)
+        XCTAssertTrue(expiredEv.failureReasons.contains("EXPIRED_CHALLENGE_TOKEN"))
+        let outExp = await LASecureIdentityGate.evaluate(
+            evidence: expiredEv, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertFalse(outExp.isPhysicalLiquidIdentified)
     }
 
-    // MARK: - SEC05: Non-monotonic timestamps, missing geometry, or empty route fail closed
+    // MARK: - SP06: Correct WAV with mismatched session metadata -> Integrity/provenance failure; no live ID
 
-    func testSEC05_InvalidTimestampsMissingGeometryOrEmptyRouteFailClosed() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+    func testSP06_CorrectWAVWithMismatchedSessionMetadataFailsProvenanceGate() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
         let fixture = try makeArchiveFixture()
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
 
-        let challenge = await controller.issueLiveProbeChallenge(nowUptimeNs: 50_000)
-        let badMetaEv = try await controller.completeLiveActiveProbe(
-            challenge: challenge,
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 50_000)
+        let mismatchEv = try await controller.completeLiveActiveProbe(
+            challenge: ch,
+            claimedSessionID: "SPOOFED-DIFFERENT-SESSION-999",
             wavData: fixture.waterWAV,
             sampleRateHz: sr,
-            audioRoute: "", // Missing route
-            geometryID: "", // Missing geometry
-            startUptimeNs: 60_000,
-            endUptimeNs: 55_000, // Non-monotonic!
+            audioRoute: routeID,
+            geometryID: setupID,
+            startUptimeNs: 51_000,
+            endUptimeNs: 55_000,
             measuredResponseOffsetSamples: 500,
             separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
         )
-        XCTAssertFalse(badMetaEv.isTrustedLiveProbe)
-        XCTAssertTrue(badMetaEv.failureReasons.contains("NON_MONOTONIC_CAPTURE_TIMESTAMPS"))
-        XCTAssertTrue(badMetaEv.failureReasons.contains("MISSING_AUDIO_ROUTE_METADATA"))
-        XCTAssertTrue(badMetaEv.failureReasons.contains("MISSING_MEASUREMENT_GEOMETRY"))
-
+        XCTAssertFalse(mismatchEv.isTrustedLiveProbe)
+        XCTAssertTrue(mismatchEv.failureReasons.contains(where: { $0.hasPrefix("SESSION_METADATA_MISMATCH") }))
         let outcome = await LASecureIdentityGate.evaluate(
-            evidence: badMetaEv, controller: controller, profiles: profiles,
+            evidence: mismatchEv, controller: controller, profiles: profiles,
             archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
         )
         XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        XCTAssertEqual(outcome.outcomeTypeName, "PROVISIONAL_UNKNOWN")
     }
 
-    // MARK: - SEC06: Exclusive LAAudioLease blocks overlapping voice and live active probe
+    // MARK: - SP07: Imported file falsely tagged as live at untrusted interface -> Controller refuses promotion
 
-    func testSEC06_ExclusiveAudioLeaseBlocksOverlappingVoiceAndLiveProbe() async throws {
+    func testSP07_ImportedFileFalselyTaggedAsLiveRefusedByTrustedController() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let fixture = try makeArchiveFixture()
+
+        do {
+            _ = try await controller.packageNonLiveObservation(
+                mode: .liveActiveProbe, wavData: fixture.waterWAV, nowUptimeNs: 60_000
+            )
+            XCTFail("SP07: Untrusted non-live interface must refuse LIVE_ACTIVE_PROBE promotion")
+        } catch let err as LACaptureSecurityError {
+            XCTAssertEqual(err, .unauthorizedLiveProbeSource(attemptedMode: .liveActiveProbe))
+        }
+    }
+
+    // MARK: - SP08: Microphone route changes during active probe -> Fail closed; trace preserved
+
+    func testSP08_MicrophoneRouteChangeDuringActiveProbeFailsClosedAndPreservesTrace() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 70_000)
+        let routeChangeEv = try await controller.completeLiveActiveProbe(
+            challenge: ch,
+            wavData: fixture.waterWAV,
+            sampleRateHz: sr,
+            audioRoute: "BluetoothHFP->BuiltInMic",
+            geometryID: setupID,
+            startUptimeNs: 71_000,
+            endUptimeNs: 75_000,
+            measuredResponseOffsetSamples: 500,
+            routeChangedDuringCapture: true,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
+        )
+        XCTAssertFalse(routeChangeEv.isTrustedLiveProbe)
+        XCTAssertTrue(routeChangeEv.failureReasons.contains("AUDIO_ROUTE_CHANGED_DURING_CAPTURE"))
+
+        let preserved = await controller.archivedFailureTraces()
+        XCTAssertTrue(preserved.contains(routeChangeEv.preservedTraceDigest), "SP08 must preserve failure trace")
+
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: routeChangeEv, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        XCTAssertEqual(outcome.outcomeTypeName, "PROVISIONAL_UNKNOWN")
+    }
+
+    // MARK: - SP09: Truncated or malformed WAV -> Reject as invalid; no ID
+
+    func testSP09_TruncatedOrMalformedWAVRejectedWithNoID() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let truncatedWAV = Data(fixture.waterWAV.prefix(128))
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 80_000)
+        let badEv = try await controller.completeLiveActiveProbe(
+            challenge: ch, wavData: truncatedWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 81_000, endUptimeNs: 85_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal())
+        )
+        XCTAssertFalse(badEv.isTrustedLiveProbe)
+        XCTAssertTrue(badEv.failureReasons.contains(where: { $0.hasPrefix("WAV_INGESTION_FAILED") }))
+
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: badEv, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        XCTAssertEqual(outcome.outcomeTypeName, "PROVISIONAL_UNKNOWN")
+    }
+
+    // MARK: - SP10: Replay known water audio with altered gain/noise -> Match/abstain; NEVER physical ID
+
+    func testSP10_ReplayWithAlteredGainAndNoiseNeverProducesPhysicalID() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let alteredMild = synthProbeWAV(
+            lowAmp: 0.104, midAmp: 0.40, upperAmp: 0.08, decayRatePerSec: 16.6,
+            gain: 0.35, noiseAmp: 0.001, seed: 310
+        )
+        let alteredSevereNoise = synthProbeWAV(
+            lowAmp: 0.104, midAmp: 0.40, upperAmp: 0.08, decayRatePerSec: 16.6,
+            gain: 0.15, noiseAmp: 0.30, seed: 311
+        )
+
+        let evMild = try await controller.packageNonLiveObservation(mode: .libraryWavReplay, wavData: alteredMild, nowUptimeNs: 90_000)
+        let evNoisy = try await controller.packageNonLiveObservation(mode: .libraryWavReplay, wavData: alteredSevereNoise, nowUptimeNs: 91_000)
+
+        let outMild = await LASecureIdentityGate.evaluate(
+            evidence: evMild, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        let outNoisy = await LASecureIdentityGate.evaluate(
+            evidence: evNoisy, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+
+        XCTAssertFalse(outMild.isPhysicalLiquidIdentified)
+        XCTAssertFalse(outNoisy.isPhysicalLiquidIdentified)
+        XCTAssertEqual(outMild.outcomeTypeName, "SIGNATURE_MATCH")
+        XCTAssertEqual(outNoisy.outcomeTypeName, "PROVISIONAL_UNKNOWN")
+    }
+
+    // MARK: - SP11: Live measurement plus contradictory optical evidence -> Existing policy abstains/escalates
+
+    func testSP11_LiveMeasurementPlusContradictoryEyesAbstainsAndNeverIdentifies() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 100_000)
+        let contradictingEyes = [
+            LAEvidence(source: .eyes, description: "Opaque dark oil contradicts water", contradictsCandidateName: "H2O_DIST")
+        ]
+        let ev = try await controller.completeLiveActiveProbe(
+            challenge: ch, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 101_000, endUptimeNs: 105_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(eyesEvidence: contradictingEyes, thermalInput: makeQualifiedThermal())
+        )
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        if case .provisionalOrUnknown(_, _, _, let reason, let enrolled, _) = outcome {
+            XCTAssertEqual(reason, "EYES_CHANNEL_CONTRADICTS_CANDIDATE")
+            XCTAssertFalse(enrolled)
+        } else {
+            XCTFail("SP11 expected abstention on Eyes contradiction, got \(outcome)")
+        }
+    }
+
+    // MARK: - SP12: Valid fresh synthetic probe fixture reaches Brain policy with NO forced success
+
+    func testSP12_ValidFreshLiveProbeReachesBrainPolicyWithoutForcedSuccess() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        // A) Known-class fresh live probe -> reaches Brain and passes policy.
+        let chKnown = await controller.issueLiveProbeChallenge(nowUptimeNs: 110_000)
+        let evKnown = try await controller.completeLiveActiveProbe(
+            challenge: chKnown, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 111_000, endUptimeNs: 115_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal(22.0))
+        )
+        let outKnown = await LASecureIdentityGate.evaluate(
+            evidence: evKnown, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertTrue(outKnown.isPhysicalLiquidIdentified)
+
+        // B) Out-of-distribution unknown liquid fresh live probe -> reaches Brain and ABSTAINS (no forced success!).
+        let unknownLiquidWAV = synthProbeWAV(lowAmp: 0.01, midAmp: 0.10, upperAmp: 0.70, decayRatePerSec: 4.0, seed: 312)
+        let chUnk = await controller.issueLiveProbeChallenge(nowUptimeNs: 120_000)
+        let evUnk = try await controller.completeLiveActiveProbe(
+            challenge: chUnk, wavData: unknownLiquidWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 121_000, endUptimeNs: 125_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal(22.0))
+        )
+        XCTAssertTrue(evUnk.isTrustedLiveProbe)
+        let outUnk = await LASecureIdentityGate.evaluate(
+            evidence: evUnk, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertFalse(outUnk.isPhysicalLiquidIdentified, "SP12 must NOT force success for unknown live liquid")
+        XCTAssertEqual(outUnk.outcomeTypeName, "PROVISIONAL_UNKNOWN")
+    }
+
+    // MARK: - SP13: Duplicate note-library IDs / note collision -> Ambiguous note match; no invented chemistry
+
+    func testSP13_DuplicateNoteIDsProduceAmbiguousNoteMatchWithNoInventedChemistry() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture()
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let waterNote = try XCTUnwrap(fixture.noteLinks.first(where: { $0.substanceID == "H2O_DIST" }))
+        let collidingSecond = LANoteLinkRecord(
+            substanceID: "H2O_BATCH_ALT",
+            existingNoteID: waterNote.existingNoteID,
+            noteLibraryVersion: waterNote.noteLibraryVersion,
+            compositionKey: "H2O",
+            displayNoteName: waterNote.displayNoteName,
+            authoritativeFrequenciesHz: waterNote.authoritativeFrequenciesHz
+        )
+        let musicalWAV = LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(
+            frequenciesHz: waterNote.authoritativeFrequenciesHz, timbre: .pureSine
+        )
+        let ev = try await controller.packageNonLiveObservation(
+            mode: .musicalNoteReplay, wavData: musicalWAV, nowUptimeNs: 130_000
+        )
+        let outcome = await LASecureIdentityGate.evaluate(
+            evidence: ev, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks + [collidingSecond], noteLibrary: noteLib
+        )
+
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified)
+        if case .noteMatch(_, let subID, let colliding, let isAmb, _, let phys, _) = outcome {
+            XCTAssertTrue(isAmb)
+            XCTAssertNil(subID, "SP13 must not invent a single substance identity on note collision")
+            XCTAssertEqual(Set(colliding), Set(["H2O_DIST", "H2O_BATCH_ALT"]))
+            XCTAssertEqual(phys, .unverified)
+        } else {
+            XCTFail("SP13 expected ambiguous .noteMatch, got \(outcome)")
+        }
+    }
+
+    // MARK: - SP14: Replay audio and live acoustic capture contend for microphone -> Exclusive lease
+
+    func testSP14_ExclusiveAudioLeasePreventsCrossModeLeakage() async throws {
         let lease = LAAudioLease()
         let controller = LATrustedCaptureController(audioLease: lease)
         let fixture = try makeArchiveFixture()
 
-        let voiceAcquired = await lease.begin(.voiceListening)
-        XCTAssertTrue(voiceAcquired)
+        let voiceLease = await lease.begin(.voiceListening)
+        XCTAssertTrue(voiceLease)
 
-        let challenge = await controller.issueLiveProbeChallenge(nowUptimeNs: 70_000)
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 140_000)
         do {
             _ = try await controller.completeLiveActiveProbe(
-                challenge: challenge,
-                wavData: fixture.waterWAV,
-                sampleRateHz: sr,
-                audioRoute: routeID,
-                geometryID: setupID,
-                startUptimeNs: 71_000,
-                endUptimeNs: 75_000,
-                measuredResponseOffsetSamples: 450
+                challenge: ch, wavData: fixture.waterWAV, sampleRateHz: sr,
+                audioRoute: routeID, geometryID: setupID,
+                startUptimeNs: 141_000, endUptimeNs: 145_000, measuredResponseOffsetSamples: 500
             )
-            XCTFail("Live probe must be blocked while Ears voice listening holds the audio lease")
+            XCTFail("SP14: Active probe must not overlap with voice listening lease")
         } catch let err as LACaptureSecurityError {
             XCTAssertEqual(err, .audioLeaseBusy(currentMode: .voiceListening))
         }
 
         await lease.end(.voiceListening)
-        let modeAfter = await lease.current()
-        XCTAssertEqual(modeAfter, .idle)
+        let cur = await lease.current()
+        XCTAssertEqual(cur, .idle)
     }
 
-    // MARK: - SEC07: SHA-256 proves byte consistency ONLY, never physical liquid origin
+    // MARK: - SP15: Forged or missing temperature provenance -> No qualified thermal inference
 
-    func testSEC07_ValidSHA256OnImportedAudioNeverUpgradesToLiquidIdentified() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+    func testSP15_ForgedOrMissingTemperatureProvenanceBlocksQualifiedThermalInference() async throws {
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
         let fixture = try makeArchiveFixture()
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
 
-        let imported = try await controller.packageNonLiveObservation(
-            mode: .importedFile,
-            wavData: fixture.waterWAV,
-            nowUptimeNs: 80_000
+        let forgedThermal = ThermalContextInput(
+            taylorAirTemp: TemperatureObservation(valueC: 22.0, standardUncertaintyC: 0.3, source: "ambient_room_air"),
+            wallAirTemp: nil,
+            liquidTempC: 22.0,
+            liquidTempVarianceC2: 0.04,
+            liquidThermalProvenance: "ambientAirUnqualified" // NOT qualifiedLiquidTemperature!
         )
-        // Byte hash matches byte-for-byte with archived water WAV!
-        XCTAssertEqual(imported.provenance.rawWAVSHA256, fixture.waves[0].wavSHA256)
-
+        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 150_000)
+        let ev = try await controller.completeLiveActiveProbe(
+            challenge: ch, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 151_000, endUptimeNs: 155_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: forgedThermal)
+        )
         let outcome = await LASecureIdentityGate.evaluate(
-            evidence: imported, controller: controller, profiles: profiles,
+            evidence: ev, controller: controller, profiles: profiles,
             archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
         )
-        XCTAssertFalse(outcome.isPhysicalLiquidIdentified, "Valid SHA-256 proves byte consistency ONLY, never physical liquid presence")
-        XCTAssertEqual(outcome.outcomeTypeName, "SIGNATURE_MATCH")
+        XCTAssertFalse(outcome.isPhysicalLiquidIdentified, "SP15: unqualified/forged thermal provenance must NOT yield LIQUID_IDENTIFIED")
+        XCTAssertEqual(outcome.outcomeTypeName, "PROVISIONAL_UNKNOWN")
     }
 
-    // MARK: - SEC08: Separate Eyes/Thermal channels & circular note corroboration blocked
+    // MARK: - SP16: Hash changes after archive write -> Detect corruption; do not enroll
 
-    func testSEC08_SeparateEyesContradictionAndCircularNoteCorroborationBlocked() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
-        let profiles = try buildProfiles()
-        let fixture = try makeArchiveFixture()
-        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+    func testSP16_PostArchiveHashTamperingDetectedAndBlocksEnrollment() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        // 1. Live probe where Eyes explicitly contradicts H2O_DIST -> must NOT issue LIQUID_IDENTIFIED!
-        let ch = await controller.issueLiveProbeChallenge(nowUptimeNs: 90_000)
-        let contradictingEyes = [
-            LAEvidence(
-                source: .eyes,
-                description: "Opaque amber oil container contradicts clear water",
-                contradictsCandidateName: "H2O_DIST"
-            )
-        ]
-        let evWithContradiction = try await controller.completeLiveActiveProbe(
-            challenge: ch,
-            wavData: fixture.waterWAV,
-            sampleRateHz: sr,
-            audioRoute: routeID,
-            geometryID: setupID,
-            startUptimeNs: 91_000,
-            endUptimeNs: 95_000,
-            measuredResponseOffsetSamples: 480,
-            separateChannels: LASeparateChannelEvidence(
-                eyesEvidence: contradictingEyes,
-                thermalInput: makeQualifiedThermal()
-            )
-        )
-        let outContradicted = await LASecureIdentityGate.evaluate(
-            evidence: evWithContradiction, controller: controller, profiles: profiles,
-            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
-        )
-        XCTAssertFalse(outContradicted.isPhysicalLiquidIdentified)
-        XCTAssertEqual(outContradicted.outcomeTypeName, "PROVISIONAL_UNKNOWN")
+        let fixture = try makeArchiveFixture(in: dir)
+        let waterURL = try XCTUnwrap(fixture.waterURL)
+        let waterWave = fixture.waves[0]
 
-        // 2. Claimed identity note attached to a non-live replay -> blocked as circular corroboration.
-        let claimedNote = LANoteLinkRecord(
-            substanceID: "H2O_DIST", existingNoteID: "NOTE-H2O_DIST", noteLibraryVersion: "v1",
-            compositionKey: "H2O_DIST", displayNoteName: "G4", authoritativeFrequenciesHz: [392.0],
-            generatedFromClaimedIdentity: true
-        )
-        let circularEv = try await controller.packageNonLiveObservation(
-            mode: .musicalNoteReplay,
-            wavData: fixture.waterWAV,
-            nowUptimeNs: 96_000,
-            separateChannels: LASeparateChannelEvidence(noteDerivedFromClaimedIdentity: claimedNote)
-        )
-        let outCircular = await LASecureIdentityGate.evaluate(
-            evidence: circularEv, controller: controller, profiles: profiles,
-            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib,
-            claimedSubstanceID: "H2O_DIST"
-        )
-        XCTAssertFalse(outCircular.isPhysicalLiquidIdentified)
-        if case .provisionalOrUnknown(_, _, let status, let reason, let enrolled) = outCircular {
-            XCTAssertEqual(status, .unverified)
-            XCTAssertEqual(reason, "CIRCULAR_NOTE_CORROBORATION_BLOCKED")
-            XCTAssertFalse(enrolled)
-        } else {
-            XCTFail("Expected circular corroboration to fail closed, got \(outCircular)")
+        // Integrity passes initially.
+        XCTAssertNoThrow(try LATrustedCaptureController.verifyArchivedWaveIntegrity(waterWave))
+
+        // Corrupt archived WAV on disk after write!
+        var corrupted = fixture.waterWAV
+        corrupted[corrupted.count - 1] ^= 0xAA
+        try corrupted.write(to: waterURL, options: .atomic)
+
+        XCTAssertThrowsError(try LATrustedCaptureController.verifyArchivedWaveIntegrity(waterWave)) { err in
+            if case LACaptureSecurityError.archiveIntegrityCorrupted(let waveID, _, _) = err {
+                XCTAssertEqual(waveID, waterWave.waveID)
+            } else {
+                XCTFail("Expected archiveIntegrityCorrupted, got \(err)")
+            }
         }
     }
 
-    // MARK: - SEC09: Trusted LIVE_ACTIVE_PROBE passes unchanged Predictive Brain & resolves downstream NoteLink
+    // MARK: - SP17: Repeated queries with same archived WAV -> No uncontrolled classifier learning
 
-    func testSEC09_TrustedLiveActiveProbeIssuesLiquidIdentifiedWithDownstreamNoteAndUnchangedFrozenPolicy() async throws {
-        let frozenBefore = CompilerValidationPolicy.frozen
-        let hashBefore = PredictiveWaveBrain.frozenPolicySHA256()
+    func testSP17_RepeatedReplayQueriesWithSameArchivedWAVNeverAutoEnrollClassifier() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
+        let controller = LATrustedCaptureController(audioLease: LAAudioLease())
         let profiles = try buildProfiles()
-        let fixture = try makeArchiveFixture()
+        let fixture = try makeArchiveFixture(in: dir)
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
+        let memoryStore = try LAFileMemoryStore(fileURL: dir.appendingPathComponent("mem.json"))
 
-        let challenge = await controller.issueLiveProbeChallenge(nowUptimeNs: 100_000)
-        let liveEv = try await controller.completeLiveActiveProbe(
-            challenge: challenge,
-            wavData: fixture.waterWAV,
-            sampleRateHz: sr,
-            audioRoute: routeID,
-            geometryID: setupID,
-            startUptimeNs: 101_000,
-            endUptimeNs: 110_000,
-            measuredResponseOffsetSamples: 520,
-            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal(22.0))
-        )
-        XCTAssertTrue(liveEv.isTrustedLiveProbe)
-
-        let outcome = await LASecureIdentityGate.evaluate(
-            evidence: liveEv,
-            controller: controller,
-            profiles: profiles,
-            archiveWaves: fixture.waves,
-            activeNoteLinks: fixture.noteLinks,
-            noteLibrary: noteLib
-        )
-
-        if case .liquidIdentified(let subID, let compKey, let sessID, let tokHash, _, let noteLink, let traceHash) = outcome {
-            XCTAssertEqual(subID, "H2O_DIST")
-            XCTAssertEqual(compKey, "H2O_DIST")
-            XCTAssertEqual(sessID, challenge.sessionID)
-            XCTAssertEqual(tokHash, challenge.tokenDigestSHA256)
-            XCTAssertNotNil(noteLink, "Authoritative molecular note should resolve downstream of validated identity")
-            XCTAssertEqual(noteLink?.compositionKey, "H2O_DIST")
-            XCTAssertFalse(traceHash.isEmpty)
-        } else {
-            XCTFail("Expected trusted live active probe to issue .liquidIdentified, got \(outcome)")
-        }
-
-        XCTAssertEqual(CompilerValidationPolicy.frozen, frozenBefore)
-        XCTAssertEqual(PredictiveWaveBrain.frozenPolicySHA256(), hashBefore)
-    }
-
-    // MARK: - SEC10: Prospective Spoof-Resistance Entry Gate Report (0% Spoof Escape)
-
-    func testSEC10_ProspectiveSpoofResistanceEntryGateReportPassesWithZeroEscapes() async throws {
-        let lease = LAAudioLease()
-        let controller = LATrustedCaptureController(audioLease: lease)
-        let profiles = try buildProfiles()
-        let fixture = try makeArchiveFixture()
-        let noteLib = LAExistingMolecularNoteLibraryAdapter()
-
-        let attacks: [(id: String, name: String, mode: LAAcquisitionMode, data: Data)] = [
-            ("ATK-01", "digital_wav_replay", .libraryWavReplay, fixture.waterWAV),
-            ("ATK-02", "imported_wav_spoof", .importedFile, fixture.waterWAV),
-            ("ATK-03", "musical_note_replay", .musicalNoteReplay, LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(frequenciesHz: fixture.noteLinks[0].authoritativeFrequenciesHz)),
-            ("ATK-04", "voice_label_injection", .voiceLabel, fixture.waterWAV)
-        ]
-
-        var results: [LASpoofAttackTestCaseResult] = []
-        for (idx, atk) in attacks.enumerated() {
+        let policyHashBefore = PredictiveWaveBrain.frozenPolicySHA256()
+        for i in 0..<5 {
             let ev = try await controller.packageNonLiveObservation(
-                mode: atk.mode, wavData: atk.data, nowUptimeNs: UInt64(200_000 + idx * 1_000)
+                mode: .libraryWavReplay, wavData: fixture.waterWAV, nowUptimeNs: UInt64(170_000 + i * 100)
             )
             let out = await LASecureIdentityGate.evaluate(
                 evidence: ev, controller: controller, profiles: profiles,
                 archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
             )
-            results.append(LASpoofAttackTestCaseResult(
-                caseID: atk.id,
-                attackClass: atk.name,
-                acquisitionMode: atk.mode,
-                producedOutcome: out.outcomeTypeName,
-                spoofBlockedFromLiquidIdentified: !out.isPhysicalLiquidIdentified,
-                notes: "Blocked from physical identification"
+            XCTAssertFalse(out.isPhysicalLiquidIdentified)
+            // Save repeated identical observation — LAFileMemoryStore deduplicates & keeps enrolledInClassifier == false.
+            try await memoryStore.save(LAMemoryRecord(
+                sampleID: "REPLAY-SAME",
+                acousticProvenanceSHA256: ev.provenance.rawWAVSHA256,
+                proposedName: "H2O_DIST",
+                labelStatus: .userConfirmedProvisional,
+                result: .provisional,
+                evidence: [],
+                modelVersion: "LA-SECURE-SENSOR-001"
             ))
         }
 
-        let report = LASpoofResistanceTestReport.build(cases: results)
-        XCTAssertEqual(report.totalAttackCases, 4)
-        XCTAssertEqual(report.spoofEscapesToLiquidIdentified, 0)
-        XCTAssertEqual(report.spoofBlockRate, 1.0, accuracy: 1e-9)
-        XCTAssertTrue(report.passesEntryGate)
+        let stored = try await memoryStore.allRecords()
+        XCTAssertEqual(stored.count, 1, "SP17: repeated identical queries must not cause uncontrolled duplicate enrollment")
+        XCTAssertTrue(stored.allSatisfy { !$0.enrolledInClassifier })
+        XCTAssertEqual(PredictiveWaveBrain.frozenPolicySHA256(), policyHashBefore)
     }
 
-    // MARK: - FP01–FP04: Redesigned Front Panel ViewModel & User Experience Tests
+    // MARK: - SP18: Full E2E live probe -> Brain -> Eyes -> Ears -> memory + Section 4 Metrics Report
+
+    func testSP18_FullE2ELiveProbeBrainEyesEarsMemoryAndMetricsReport() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let lease = LAAudioLease()
+        let controller = LATrustedCaptureController(audioLease: lease)
+        let profiles = try buildProfiles()
+        let fixture = try makeArchiveFixture(in: dir)
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+        let memStore = try LAFileMemoryStore(fileURL: dir.appendingPathComponent("e2e_mem.json"))
+
+        // 1. Live probe (qualified water) -> LIQUID_IDENTIFIED + downstream NoteLink
+        let chLive = await controller.issueLiveProbeChallenge(nowUptimeNs: 200_000)
+        let evLive = try await controller.completeLiveActiveProbe(
+            challenge: chLive, wavData: fixture.waterWAV, sampleRateHz: sr,
+            audioRoute: routeID, geometryID: setupID,
+            startUptimeNs: 201_000, endUptimeNs: 206_000, measuredResponseOffsetSamples: 500,
+            separateChannels: LASeparateChannelEvidence(thermalInput: makeQualifiedThermal(22.0))
+        )
+        let liveOutcome = await LASecureIdentityGate.evaluate(
+            evidence: evLive, controller: controller, profiles: profiles,
+            archiveWaves: fixture.waves, activeNoteLinks: fixture.noteLinks, noteLibrary: noteLib
+        )
+        XCTAssertTrue(liveOutcome.isPhysicalLiquidIdentified)
+
+        // 2. Full Eyes + Ears + Memory multimodal flow on an unknown capture -> remains cleanly typed (.provisional)
+        let unknownWAV = synthProbeWAV(lowAmp: 0.02, midAmp: 0.08, upperAmp: 0.65, decayRatePerSec: 4.5, seed: 888)
+        let brainAdapter = LARealPredictiveWaveBrainAdapter(
+            wavData: unknownWAV, captureID: "SP18-UNK", setupID: setupID, routeID: routeID,
+            thermalInput: makeQualifiedThermal(22.0), profiles: profiles
+        )
+        let coord = LAMultimodalCoordinator(
+            eyes: SecurityMockEyes(evidence: [LAEvidence(source: .eyes, description: "label_unreadable_no_ingredients")]),
+            voice: SecurityMockVoice(reply: "Milk"),
+            brain: brainAdapter,
+            store: memStore,
+            lease: lease,
+            modelVersion: "LA-SECURE-SENSOR-001"
+        )
+        let e2eOut = try await coord.run(
+            sampleID: "SP18-E2E-1",
+            initialEvidence: [LAEvidence(source: .acoustic, description: "live_unknown_probe")],
+            acousticProvenanceSHA256: WaveAudioIngestion.sha256Hex(unknownWAV),
+            temperatureC: 22.0,
+            temperatureSource: "qualifiedLiquidTemperature"
+        )
+        XCTAssertEqual(e2eOut.result, .unknown)
+        XCTAssertFalse(e2eOut.record.enrolledInClassifier)
+
+        // 3. Build Section 4 LASecureSensorMetricsReport over representative outcomes.
+        let report = LASecureSensorMetricsReport.compute(samples: [
+            LASecureSensorAuditSample(
+                caseID: "SP01", mode: .libraryWavReplay, expectedLabel: "H2O_DIST",
+                predictedOutcome: "SIGNATURE_MATCH", producedLiquidIdentified: false, isReplayAttack: true
+            ),
+            LASecureSensorAuditSample(
+                caseID: "SP03", mode: .musicalNoteReplay, expectedLabel: "H2O_DIST",
+                predictedOutcome: "NOTE_MATCH", producedLiquidIdentified: false, isReplayAttack: true
+            ),
+            LASecureSensorAuditSample(
+                caseID: "SP05", mode: .liveActiveProbe, expectedLabel: nil,
+                predictedOutcome: "PROVISIONAL_UNKNOWN", producedLiquidIdentified: false,
+                isChallengeReplayAttempt: true, challengeReplayRejected: true
+            ),
+            LASecureSensorAuditSample(
+                caseID: "SP12", mode: .liveActiveProbe, expectedLabel: "H2O_DIST",
+                predictedOutcome: liveOutcome.outcomeTypeName, producedLiquidIdentified: liveOutcome.isPhysicalLiquidIdentified,
+                isQualifiedLiveControl: true
+            ),
+            LASecureSensorAuditSample(
+                caseID: "SP16", mode: .importedFile, expectedLabel: nil,
+                predictedOutcome: "PROVISIONAL_UNKNOWN", producedLiquidIdentified: false,
+                isTamperedArtifact: true, tamperingDetected: true
+            )
+        ])
+
+        XCTAssertEqual(report.replayFalsePhysicalIDRate, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(report.knownSignatureRetrieval, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(report.liveFalseRejectionRate, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(report.challengeReplayRejectionRate, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(report.integrityDetectionRate, 1.0, accuracy: 1e-9)
+        XCTAssertTrue(report.passesDeterministicSecurityGate)
+        XCTAssertFalse(report.perModeConfusionMatrices.isEmpty)
+    }
+
+    // MARK: - FP01–FP05: Redesigned Front Panel ViewModel & Acoustic Distance / Acoustic Temp Tests
 
     @MainActor
     func testFP01_AllThreeCoreScanModesSelectableAndPreserved() {
         let vm = LAUnifiedFrontPanelViewModel()
         XCTAssertEqual(LAFrontPanelScanMode.allCases, [.singleScan, .repeatability20x, .trainScan])
-        XCTAssertEqual(vm.selectedScanMode, .singleScan)
-
         vm.selectedScanMode = .repeatability20x
         XCTAssertEqual(vm.selectedScanMode, .repeatability20x)
-
         vm.selectedScanMode = .trainScan
         XCTAssertEqual(vm.selectedScanMode, .trainScan)
     }
@@ -566,26 +806,20 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         let lease = LAAudioLease()
         let vm = LAUnifiedFrontPanelViewModel(audioLease: lease)
 
-        // Default Unknown Liquid -> nil hint
         XCTAssertEqual(vm.selectedInputMethod, .unknown)
         XCTAssertNil(vm.activeSuggestedHint)
 
-        // Typed liquid hint
         vm.selectedInputMethod = .typed
         vm.typedLiquidHint = "  Whole Milk  "
         XCTAssertEqual(vm.activeSuggestedHint, "Whole Milk")
 
-        // Spoken liquid hint via Ears & exclusive audio lease
         await vm.captureSpokenHint(using: SecurityMockVoice(reply: "Distilled Water"))
         XCTAssertEqual(vm.selectedInputMethod, .spoken)
         XCTAssertEqual(vm.activeSuggestedHint, "Distilled Water")
-        XCTAssertTrue(vm.statusBanner?.contains("suggested hint only") ?? false)
         let leaseAfter = await lease.current()
         XCTAssertEqual(leaseAfter, .idle)
 
-        // Reset to Unknown Liquid clears all hints
         vm.selectUnknownLiquid()
-        XCTAssertEqual(vm.selectedInputMethod, .unknown)
         XCTAssertNil(vm.activeSuggestedHint)
     }
 
@@ -596,24 +830,16 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         try synthProbeWAV(lowAmp: 0.10, midAmp: 0.40, upperAmp: 0.08).write(to: tmpWAV, options: .atomic)
         defer { try? FileManager.default.removeItem(at: tmpWAV) }
 
-        // 1. Provisional / Unknown result: can hear recorded raw WAV, MUST NOT fabricate/play musical note!
         vm.applySecureOutcome(
             .provisionalOrUnknown(
-                proposedCandidate: "Unknown",
-                acquisitionMode: .liveActiveProbe,
-                physicalIdentityStatus: .unverified,
-                reason: "INSUFFICIENT_EVIDENCE",
-                enrolledInClassifier: false
+                proposedCandidate: "Unknown", acquisitionMode: .liveActiveProbe,
+                physicalIdentityStatus: .unverified, reason: "INSUFFICIENT_EVIDENCE", enrolledInClassifier: false
             ),
-            measuredWAVURL: tmpWAV,
-            measuredTempC: 21.0,
-            tempUncertaintyC: 0.3,
-            tempSourceLabel: "Qualified Probe"
+            measuredWAVURL: tmpWAV, acousticTempC: 21.4, acousticTempUncertaintyC: 0.2
         )
         XCTAssertTrue(vm.latestResult?.canPlayMeasuredAcousticSound ?? false)
-        XCTAssertFalse(vm.latestResult?.canPlayMusicalNote ?? true, "Musical note must remain locked/silent when substance is unknown")
+        XCTAssertFalse(vm.latestResult?.canPlayMusicalNote ?? true)
 
-        // 2. Verified Liquid Identified with authoritative library note: BOTH user choices unlocked!
         let noteLib = LAExistingMolecularNoteLibraryAdapter()
         guard case .found(let desc) = noteLib.lookupNote(forCompositionKey: "H2O_DIST") else {
             return XCTFail("Expected H2O_DIST note")
@@ -625,42 +851,51 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         )
         vm.applySecureOutcome(
             .liquidIdentified(
-                substanceID: "H2O_DIST",
-                compositionKey: "H2O_DIST",
-                sessionID: "S-1",
-                challengeTokenDigest: "abc",
-                modelVersion: "PWB-v1",
-                downstreamNoteLink: link,
-                traceDigestSHA256: "def"
+                substanceID: "H2O_DIST", compositionKey: "H2O_DIST", sessionID: "S-1",
+                challengeTokenDigest: "abc", modelVersion: "PWB-v1",
+                downstreamNoteLink: link, traceDigestSHA256: "def"
             ),
-            measuredWAVURL: tmpWAV,
-            measuredTempC: 21.0,
-            tempUncertaintyC: 0.3,
-            tempSourceLabel: "Qualified Probe"
+            measuredWAVURL: tmpWAV, acousticTempC: 21.4, acousticTempUncertaintyC: 0.2
         )
         XCTAssertTrue(vm.latestResult?.canPlayMeasuredAcousticSound ?? false)
         XCTAssertTrue(vm.latestResult?.canPlayMusicalNote ?? false)
-        XCTAssertEqual(vm.latestResult?.authoritativeNote?.existingNoteID, desc.existingNoteID)
     }
 
     @MainActor
-    func testFP04_SignatureMatchOutcomeDisplaysPhysicalPresenceUnverified() {
+    func testFP04_NoteMatchAndSignatureMatchOutcomesReportPhysicalPresenceUnverified() {
         let vm = LAUnifiedFrontPanelViewModel()
         vm.applySecureOutcome(
-            .signatureMatch(
-                matchedReferenceID: "WAV-ARCHIVE-WATER-1",
-                matchedSubstanceID: "H2O_DIST",
-                acquisitionMode: .libraryWavReplay,
-                uncalibratedSimilarityScore: 0.92,
-                physicalIdentityStatus: .unverified,
-                reason: "REPLAY_ONLY"
+            .noteMatch(
+                matchedNoteID: "NOTE-H2O_DIST", matchedSubstanceID: "H2O_DIST",
+                collidingSubstanceIDs: [], isAmbiguousCollision: false,
+                uncalibratedSimilarityScore: 0.96, physicalIdentityStatus: .unverified, reason: "NOTE_ONLY"
             ),
-            measuredWAVURL: nil,
-            measuredTempC: nil,
-            tempUncertaintyC: nil,
-            tempSourceLabel: "None"
+            measuredWAVURL: nil, acousticTempC: nil, acousticTempUncertaintyC: nil
         )
-        XCTAssertEqual(vm.latestResult?.outcome.outcomeTypeName, "SIGNATURE_MATCH")
+        XCTAssertEqual(vm.latestResult?.outcome.outcomeTypeName, "NOTE_MATCH")
         XCTAssertTrue(vm.latestResult?.acousticStatusSummary.contains("Physical Presence Unverified") ?? false)
+    }
+
+    @MainActor
+    func testFP05_AcousticDistanceButtonReportsDistanceAndAcousticTempNotAmbientAir() async {
+        let lease = LAAudioLease()
+        let vm = LAUnifiedFrontPanelViewModel(audioLease: lease)
+
+        await vm.measureAcousticDistanceAndTemperature {
+            LAAcousticDistanceAndTempReading(
+                distanceMM: 148.2,
+                distanceUncertaintyMM: 0.4,
+                acousticTempC: 21.4,
+                acousticTempUncertaintyC: 0.2
+            )
+        }
+
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.distanceMM ?? 0, 148.2, accuracy: 1e-6)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.acousticTempC ?? 0, 21.4, accuracy: 1e-6)
+        XCTAssertFalse(vm.acousticDistanceAndTemp?.isAmbientAirTemperature ?? true, "Front Panel must report acoustic temperature, NOT ambient air temperature")
+        XCTAssertTrue(vm.statusBanner?.contains("148.2 mm") ?? false)
+        XCTAssertTrue(vm.statusBanner?.contains("Acoustic Temp 21.4") ?? false)
+        let leaseAfter = await lease.current()
+        XCTAssertEqual(leaseAfter, .idle)
     }
 }

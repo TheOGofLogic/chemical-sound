@@ -2,18 +2,23 @@ import AVFAudio
 import Foundation
 import SwiftUI
 
-// LA-FRONT-PANEL-001 | Redesigned Liquid Analyzer Main Panel (Antigravity Concept C — refined Concept B)
+// LA-FRONT-PANEL-001 | Redesigned Liquid Analyzer Main Panel (Antigravity Concept C v2)
 //
-// Preserves all 3 core scan modes (1 Scan, 20 Scans Repeatability, Train Scan) while integrating:
+// Preserves all 3 core scan modes (1 Scan, 20 Scans Repeatability, Train Scan) while adding:
 //   1. "Tell the Brain (Optional Hint)": Type liquid name, Speak name (Ears via LAAudioLease),
 //      Scan Label/Barcode (Eyes), or Unknown Liquid — strictly advisory, never overrides physics.
-//   2. Honest v1.1.0 Typed Outcomes: LIQUID IDENTIFIED (verified live probe), SIGNATURE MATCH
-//      (audio replay / physical presence unverified), or PROVISIONAL / UNKNOWN (never auto-enrolled).
-//   3. Dual Audio Exploration: User explicitly chooses between:
+//   2. Dedicated "Measure Acoustic Distance & Temp" button + instrument readout displaying:
+//      - Acoustic Distance (mm ± uncertainty, direct-path echo measurement)
+//      - Acoustic Temperature (°C ± °C derived from acoustic propagation/liquid response —
+//        explicitly NOT ambient room air temperature, preserving LA-THERM-STAT-001 separation).
+//   3. Honest v1.1.0 / LA-SECURE-SENSOR-001 Typed Outcomes:
+//      LIQUID_IDENTIFIED (verified live probe), SIGNATURE_MATCH (WAV replay),
+//      NOTE_MATCH (musical-note replay), or PROVISIONAL / UNKNOWN (never auto-enrolled).
+//   4. Dual Audio Exploration ("Choose What to Hear"):
 //      - Hear Liquid Acoustic Sound (stored raw measured acoustic WAV)
 //      - Hear Musical Note (authoritative note from read-only Existing Molecular Note Library)
 //      - View 3D Molecular Reference (strictly separated from future 3D acoustic reconstruction).
-//   4. Isolated additive view in UnifiedBrain/ — zero edits to frozen Builds 53–56, Info.plist,
+//   5. Isolated additive view in UnifiedBrain/ — zero edits to frozen Builds 53–56, Info.plist,
 //      Compiler/, or Consumer/ until PI explicitly authorizes Build 57 wiring.
 
 // MARK: - Front Panel Modes & Models
@@ -66,13 +71,43 @@ public enum LAFrontPanelAudioChoice: String, Equatable, Sendable {
     case molecularMusicalNote
 }
 
+/// Acoustic range & acoustic-derived temperature readout (strictly distinct from ambient room air temperature).
+public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
+    public let distanceMM: Double
+    public let distanceUncertaintyMM: Double
+    public let acousticTempC: Double?
+    public let acousticTempUncertaintyC: Double?
+    public let isAmbientAirTemperature: Bool
+    public let provenanceLabel: String
+    public let measuredAt: Date
+
+    public init(
+        distanceMM: Double,
+        distanceUncertaintyMM: Double,
+        acousticTempC: Double?,
+        acousticTempUncertaintyC: Double?,
+        provenanceLabel: String = "Acoustic Echo / Liquid Thermal Channel (Not Ambient Air)",
+        measuredAt: Date = Date()
+    ) {
+        self.distanceMM = distanceMM
+        self.distanceUncertaintyMM = distanceUncertaintyMM
+        self.acousticTempC = acousticTempC
+        self.acousticTempUncertaintyC = acousticTempUncertaintyC
+        // Hard invariant: this readout NEVER displays ambient air temperature as acoustic temperature.
+        self.isAmbientAirTemperature = false
+        self.provenanceLabel = provenanceLabel
+        self.measuredAt = measuredAt
+    }
+}
+
 public struct LAFrontPanelResultState: Equatable, Sendable {
     public let outcome: LASecureDecisionOutcome
     public let displayTitle: String
     public let formulaDisplay: String?
-    public let measuredTempC: Double?
-    public let tempUncertaintyC: Double?
-    public let tempSourceLabel: String
+    public let acousticTempC: Double?
+    public let acousticTempUncertaintyC: Double?
+    public let acousticTempSourceLabel: String
+    public let acousticDistanceMM: Double?
     public let acousticStatusSummary: String
     public let measuredWAVURL: URL?
     public let authoritativeNote: LANoteLinkRecord?
@@ -83,9 +118,10 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
         outcome: LASecureDecisionOutcome,
         displayTitle: String,
         formulaDisplay: String? = nil,
-        measuredTempC: Double? = nil,
-        tempUncertaintyC: Double? = nil,
-        tempSourceLabel: String = "No Qualified Liquid Thermometer",
+        acousticTempC: Double? = nil,
+        acousticTempUncertaintyC: Double? = nil,
+        acousticTempSourceLabel: String = "Acoustic Temp Unavailable (Ambient Air Excluded)",
+        acousticDistanceMM: Double? = nil,
         acousticStatusSummary: String,
         measuredWAVURL: URL? = nil,
         authoritativeNote: LANoteLinkRecord? = nil,
@@ -95,9 +131,10 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
         self.outcome = outcome
         self.displayTitle = displayTitle
         self.formulaDisplay = formulaDisplay
-        self.measuredTempC = measuredTempC
-        self.tempUncertaintyC = tempUncertaintyC
-        self.tempSourceLabel = tempSourceLabel
+        self.acousticTempC = acousticTempC
+        self.acousticTempUncertaintyC = acousticTempUncertaintyC
+        self.acousticTempSourceLabel = acousticTempSourceLabel
+        self.acousticDistanceMM = acousticDistanceMM
         self.acousticStatusSummary = acousticStatusSummary
         self.measuredWAVURL = measuredWAVURL
         self.authoritativeNote = authoritativeNote
@@ -114,7 +151,7 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
     }
 }
 
-// MARK: - ViewModel (Test-Verifiable State & Dual Audio Choice Logic)
+// MARK: - ViewModel (Test-Verifiable State, Acoustic Distance/Temp, & Dual Audio Choice)
 
 @MainActor
 public final class LAUnifiedFrontPanelViewModel: ObservableObject {
@@ -124,13 +161,14 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
     @Published public var scannedLabelHint: String = ""
     @Published public var selectedScanMode: LAFrontPanelScanMode = .singleScan
     @Published public var isListeningForVoiceHint: Bool = false
+    @Published public var isMeasuringDistance: Bool = false
     @Published public var isScanning: Bool = false
     @Published public var activeAudioPlayback: LAFrontPanelAudioChoice = .none
     @Published public var statusBanner: String?
+    @Published public var acousticDistanceAndTemp: LAAcousticDistanceAndTempReading?
     @Published public var latestResult: LAFrontPanelResultState?
     @Published public var validatedLibraryCount: Int = 0
     @Published public var show3DReferenceSheet: Bool = false
-    @Published public var showScanDataSheet: Bool = false
 
     private let audioLease: LAAudioLease
     private let noteLibrary: LAExistingNoteLibraryLookup
@@ -144,7 +182,6 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         self.noteLibrary = noteLibrary
     }
 
-    /// Returns the optional pre-scan hint supplied by the user — strictly advisory, NEVER a verified result.
     public var activeSuggestedHint: String? {
         let raw: String
         switch selectedInputMethod {
@@ -169,12 +206,11 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         statusBanner = "Set to Unknown Liquid (no pre-scan hint)."
     }
 
-    /// Captures a spoken liquid hint using Ears via the shared exclusive `LAAudioLease`.
-    /// Strictly records as `.voiceLabel` advisory hint — never writes `LIVE_ACTIVE_PROBE`.
+    /// Captures a spoken liquid hint via Ears under the exclusive `LAAudioLease`.
     public func captureSpokenHint(using voiceInput: LAVoiceInput) async {
         selectedInputMethod = .spoken
         guard await audioLease.begin(.voiceListening) else {
-            statusBanner = "Audio session busy — finish active acoustic scan before speaking."
+            statusBanner = "Audio session busy — finish active acoustic measurement before speaking."
             return
         }
         isListeningForVoiceHint = true
@@ -191,6 +227,39 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         }
         isListeningForVoiceHint = false
         await audioLease.end(.voiceListening)
+    }
+
+    /// Measures acoustic distance and acoustic temperature (strictly excluding ambient air temperature)
+    /// under the exclusive `LAAudioLease`.
+    public func measureAcousticDistanceAndTemperature(
+        using measurementClosure: @Sendable () async throws -> LAAcousticDistanceAndTempReading
+    ) async {
+        guard await audioLease.begin(.acousticCapture) else {
+            statusBanner = "Audio session busy — wait for voice or scan to finish."
+            return
+        }
+        isMeasuringDistance = true
+        do {
+            let reading = try await measurementClosure()
+            acousticDistanceAndTemp = reading
+            let tempSummary: String
+            if let t = reading.acousticTempC {
+                let unc = reading.acousticTempUncertaintyC.map { String(format: " ± %.1f °C", $0) } ?? ""
+                tempSummary = String(format: "Acoustic Temp %.1f °C%@", t, unc)
+            } else {
+                tempSummary = "Acoustic Temp Uncalibrated (Ambient Air Excluded)"
+            }
+            statusBanner = String(
+                format: "Acoustic Distance: %.1f mm (±%.1f mm) • %@",
+                reading.distanceMM,
+                reading.distanceUncertaintyMM,
+                tempSummary
+            )
+        } catch {
+            statusBanner = "Acoustic distance probe failed — preserve observation and check reflector alignment."
+        }
+        isMeasuringDistance = false
+        await audioLease.end(.acousticCapture)
     }
 
     /// Plays the stored raw measured acoustic WAV recording (User Choice #1).
@@ -217,7 +286,6 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
     }
 
     /// Plays the authoritative note from the read-only Existing Molecular Note Library (User Choice #2).
-    /// Strictly silent when no authoritative note is linked (never fabricates a note for unknown liquids).
     public func togglePlayMolecularMusicalNote() {
         if activeAudioPlayback == .molecularMusicalNote {
             stopAudioPlayback()
@@ -255,23 +323,28 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         activeAudioPlayback = .none
     }
 
-    /// Evaluates a result through `LASecureIdentityGate` and updates the front panel with honest typed status.
+    /// Applies a typed `LASecureDecisionOutcome` using ONLY acoustic/liquid temperature (never ambient air).
     public func applySecureOutcome(
         _ outcome: LASecureDecisionOutcome,
         measuredWAVURL: URL?,
-        measuredTempC: Double?,
-        tempUncertaintyC: Double?,
-        tempSourceLabel: String
+        acousticTempC: Double?,
+        acousticTempUncertaintyC: Double?,
+        acousticTempSourceLabel: String = "Acoustic Temp (Liquid Echo Channel)"
     ) {
+        let distMM = acousticDistanceAndTemp?.distanceMM
+        let resolvedTemp = acousticTempC ?? acousticDistanceAndTemp?.acousticTempC
+        let resolvedUnc = acousticTempUncertaintyC ?? acousticDistanceAndTemp?.acousticTempUncertaintyC
+
         switch outcome {
         case .liquidIdentified(let subID, let compKey, _, _, _, let noteLink, _):
             latestResult = LAFrontPanelResultState(
                 outcome: outcome,
                 displayTitle: subID,
                 formulaDisplay: compKey,
-                measuredTempC: measuredTempC,
-                tempUncertaintyC: tempUncertaintyC,
-                tempSourceLabel: tempSourceLabel,
+                acousticTempC: resolvedTemp,
+                acousticTempUncertaintyC: resolvedUnc,
+                acousticTempSourceLabel: resolvedTemp != nil ? acousticTempSourceLabel : "Acoustic Temp Unavailable (Ambient Air Excluded)",
+                acousticDistanceMM: distMM,
                 acousticStatusSummary: "Verified Live Probe • Predictive Brain Accepted",
                 measuredWAVURL: measuredWAVURL,
                 authoritativeNote: noteLink,
@@ -296,23 +369,55 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 outcome: outcome,
                 displayTitle: subID ?? refID,
                 formulaDisplay: nil,
-                measuredTempC: measuredTempC,
-                tempUncertaintyC: tempUncertaintyC,
-                tempSourceLabel: tempSourceLabel,
+                acousticTempC: resolvedTemp,
+                acousticTempUncertaintyC: resolvedUnc,
+                acousticTempSourceLabel: "Acoustic Temp N/A (Audio Replay)",
+                acousticDistanceMM: distMM,
                 acousticStatusSummary: "Audio Signature Match (\(mode.rawValue)) • Physical Presence Unverified",
                 measuredWAVURL: measuredWAVURL,
                 authoritativeNote: noteLink,
                 suggestedUserHint: activeSuggestedHint,
                 scanMode: selectedScanMode
             )
-        case .provisionalOrUnknown(let candidate, _, _, let reason, _):
+        case .noteMatch(let noteID, let subID, let colliding, let isAmb, _, _, _):
+            let noteLink: LANoteLinkRecord? = (!isAmb ? subID : nil).flatMap { id in
+                if case .found(let d) = noteLibrary.lookupNote(forCompositionKey: id) {
+                    return LANoteLinkRecord(
+                        substanceID: id,
+                        existingNoteID: d.existingNoteID,
+                        noteLibraryVersion: d.noteLibraryVersion,
+                        compositionKey: id,
+                        displayNoteName: d.displayNoteName,
+                        authoritativeFrequenciesHz: d.baseFrequenciesHz
+                    )
+                }
+                return nil
+            }
+            latestResult = LAFrontPanelResultState(
+                outcome: outcome,
+                displayTitle: isAmb ? "Ambiguous Note Collision (\(colliding.joined(separator: ", ")))" : (subID ?? noteID),
+                formulaDisplay: nil,
+                acousticTempC: nil,
+                acousticTempUncertaintyC: nil,
+                acousticTempSourceLabel: "Acoustic Temp N/A (Musical Note Replay)",
+                acousticDistanceMM: distMM,
+                acousticStatusSummary: isAmb
+                    ? "Ambiguous Musical Note Match • Physical Presence Unverified"
+                    : "Musical Note Match Only (\(noteID)) • Physical Presence Unverified",
+                measuredWAVURL: measuredWAVURL,
+                authoritativeNote: noteLink,
+                suggestedUserHint: activeSuggestedHint,
+                scanMode: selectedScanMode
+            )
+        case .provisionalOrUnknown(let candidate, _, _, let reason, _, _):
             latestResult = LAFrontPanelResultState(
                 outcome: outcome,
                 displayTitle: candidate ?? activeSuggestedHint ?? "Unknown Liquid",
                 formulaDisplay: nil,
-                measuredTempC: measuredTempC,
-                tempUncertaintyC: tempUncertaintyC,
-                tempSourceLabel: tempSourceLabel,
+                acousticTempC: resolvedTemp,
+                acousticTempUncertaintyC: resolvedUnc,
+                acousticTempSourceLabel: resolvedTemp != nil ? acousticTempSourceLabel : "Acoustic Temp Unavailable (Ambient Air Excluded)",
+                acousticDistanceMM: distMM,
                 acousticStatusSummary: "Provisional / Unknown (\(reason)) • Not Enrolled",
                 measuredWAVURL: measuredWAVURL,
                 authoritativeNote: nil,
@@ -323,11 +428,12 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
     }
 }
 
-// MARK: - Redesigned Front Panel View (Antigravity Concept C — Dark Acoustic Glass)
+// MARK: - Redesigned Front Panel View (Antigravity Concept C v2 — Dark Acoustic Glass)
 
 public struct LAUnifiedFrontPanelView: View {
     @ObservedObject public var viewModel: LAUnifiedFrontPanelViewModel
     public let onTriggerScan: (LAFrontPanelScanMode, String?) -> Void
+    public let onTriggerDistanceAndTemp: () -> Void
     public let onTriggerVoiceHint: () -> Void
     public let onTriggerLabelScan: () -> Void
     public let onConfirmAndSave: () -> Void
@@ -336,6 +442,7 @@ public struct LAUnifiedFrontPanelView: View {
     public init(
         viewModel: LAUnifiedFrontPanelViewModel,
         onTriggerScan: @escaping (LAFrontPanelScanMode, String?) -> Void = { _, _ in },
+        onTriggerDistanceAndTemp: @escaping () -> Void = {},
         onTriggerVoiceHint: @escaping () -> Void = {},
         onTriggerLabelScan: @escaping () -> Void = {},
         onConfirmAndSave: @escaping () -> Void = {},
@@ -343,6 +450,7 @@ public struct LAUnifiedFrontPanelView: View {
     ) {
         self.viewModel = viewModel
         self.onTriggerScan = onTriggerScan
+        self.onTriggerDistanceAndTemp = onTriggerDistanceAndTemp
         self.onTriggerVoiceHint = onTriggerVoiceHint
         self.onTriggerLabelScan = onTriggerLabelScan
         self.onConfirmAndSave = onConfirmAndSave
@@ -352,6 +460,7 @@ public struct LAUnifiedFrontPanelView: View {
     private var accentCyan: Color { Color(red: 0.16, green: 0.78, blue: 0.96) }
     private var accentGreen: Color { Color(red: 0.12, green: 0.78, blue: 0.48) }
     private var accentPurple: Color { Color(red: 0.54, green: 0.38, blue: 0.96) }
+    private var accentAmber: Color { Color(red: 0.98, green: 0.68, blue: 0.22) }
     private var cardSurface: Color { Color(red: 0.08, green: 0.13, blue: 0.24).opacity(0.92) }
 
     public var body: some View {
@@ -368,9 +477,10 @@ public struct LAUnifiedFrontPanelView: View {
             .ignoresSafeArea()
 
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     headerBar
                     tellTheBrainCard
+                    acousticDistanceAndTempCard
                     scanModeCard
                     primaryScanHeroButton
                     if let result = viewModel.latestResult {
@@ -405,16 +515,16 @@ public struct LAUnifiedFrontPanelView: View {
                 Text("Liquid Analyzer")
                     .font(.system(size: 22, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Acoustic • Thermal • Eyes • Ears • Note Library")
+                Text("Acoustic • Distance • Acoustic Temp • Eyes • Ears")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.white.opacity(0.68))
             }
             Spacer()
             HStack(spacing: 6) {
                 Circle()
-                    .fill(viewModel.isScanning ? Color.orange : accentGreen)
+                    .fill((viewModel.isScanning || viewModel.isMeasuringDistance) ? Color.orange : accentGreen)
                     .frame(width: 8, height: 8)
-                Text(viewModel.isScanning ? "Scanning" : "Brain Ready")
+                Text(viewModel.isScanning ? "Scanning" : (viewModel.isMeasuringDistance ? "Ranging" : "Brain Ready"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.white.opacity(0.9))
             }
@@ -427,7 +537,7 @@ public struct LAUnifiedFrontPanelView: View {
     // MARK: - 1. Tell the Brain (Optional Hint)
 
     private var tellTheBrainCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 stepBadge("1")
                 Text("Tell the Brain")
@@ -467,7 +577,7 @@ public struct LAUnifiedFrontPanelView: View {
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 9)
                         .foregroundStyle(isSelected ? .white : .white.opacity(0.70))
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -499,7 +609,7 @@ public struct LAUnifiedFrontPanelView: View {
                     .foregroundStyle(.white.opacity(0.9))
                     Spacer()
                 }
-                .padding(10)
+                .padding(9)
                 .background(RoundedRectangle(cornerRadius: 10).fill(accentPurple.opacity(0.16)))
             } else if viewModel.selectedInputMethod == .labelBarcode {
                 HStack(spacing: 8) {
@@ -514,7 +624,7 @@ public struct LAUnifiedFrontPanelView: View {
                     .foregroundStyle(.white.opacity(0.9))
                     Spacer()
                 }
-                .padding(10)
+                .padding(9)
                 .background(RoundedRectangle(cornerRadius: 10).fill(accentCyan.opacity(0.14)))
             }
 
@@ -526,12 +636,85 @@ public struct LAUnifiedFrontPanelView: View {
         .background(cardBackground)
     }
 
-    // MARK: - 2. Choose Scan Mode (1 Scan / 20 Scans / Train Scan)
+    // MARK: - 2. Acoustic Distance & Acoustic Temperature (Not Ambient Air)
+
+    private var acousticDistanceAndTempCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                stepBadge("2")
+                Text("Acoustic Distance & Temp")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button(action: onTriggerDistanceAndTemp) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "ruler.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(viewModel.isMeasuringDistance ? "Measuring..." : "Measure Distance")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(accentCyan))
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isMeasuringDistance)
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Acoustic Distance", systemImage: "arrow.left.and.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                    if let reading = viewModel.acousticDistanceAndTemp {
+                        Text(String(format: "%.1f mm (±%.1f)", reading.distanceMM, reading.distanceUncertaintyMM))
+                            .font(.subheadline.weight(.heavy).monospacedDigit())
+                            .foregroundStyle(accentCyan)
+                    } else {
+                        Text("Tap Measure")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.50))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Acoustic Temp", systemImage: "thermometer.waves.and.arrow.up.and.down")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                    if let reading = viewModel.acousticDistanceAndTemp, let tempC = reading.acousticTempC {
+                        let unc = reading.acousticTempUncertaintyC.map { String(format: " ±%.1f", $0) } ?? ""
+                        Text(String(format: "%.1f °C%@", tempC, unc))
+                            .font(.subheadline.weight(.heavy).monospacedDigit())
+                            .foregroundStyle(accentAmber)
+                    } else {
+                        Text("Not Ambient")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.50))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+            }
+
+            Text("Reports acoustic propagation distance & liquid acoustic temperature — never substitutes ambient room air temperature.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.56))
+        }
+        .padding(14)
+        .background(cardBackground)
+    }
+
+    // MARK: - 3. Choose Scan Mode (1 Scan / 20 Scans / Train Scan)
 
     private var scanModeCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                stepBadge("2")
+                stepBadge("3")
                 Text("Choose Scan Mode")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
@@ -555,7 +738,7 @@ public struct LAUnifiedFrontPanelView: View {
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 9)
                         .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -574,7 +757,7 @@ public struct LAUnifiedFrontPanelView: View {
         .background(cardBackground)
     }
 
-    // MARK: - 3. Primary Scan Liquid CTA
+    // MARK: - Primary Scan Liquid CTA
 
     private var primaryScanHeroButton: some View {
         Button {
@@ -586,7 +769,7 @@ public struct LAUnifiedFrontPanelView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Scan Liquid (\(viewModel.selectedScanMode.rawValue))")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
-                    Text("Active Probe • Thermal Context • Eyes/Ears When Needed")
+                    Text("Active Probe • Acoustic Temp • Eyes/Ears When Needed")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.white.opacity(0.86))
                 }
@@ -596,7 +779,7 @@ public struct LAUnifiedFrontPanelView: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.vertical, 15)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(
@@ -615,9 +798,9 @@ public struct LAUnifiedFrontPanelView: View {
     // MARK: - 4. Results & Dual Audio Exploration
 
     private func resultsAndExploreCard(_ result: LAFrontPanelResultState) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                stepBadge("3")
+                stepBadge("4")
                 Text("Result & Sound Choice")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
@@ -638,14 +821,14 @@ public struct LAUnifiedFrontPanelView: View {
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.75))
 
-                HStack(spacing: 14) {
-                    if let tempC = result.measuredTempC {
-                        let unc = result.tempUncertaintyC.map { String(format: " (±%.1f °C)", $0) } ?? ""
-                        Label(String(format: "%.1f °C%@", tempC, unc), systemImage: "thermometer.medium")
+                HStack(spacing: 12) {
+                    if let tempC = result.acousticTempC {
+                        let unc = result.acousticTempUncertaintyC.map { String(format: " (±%.1f °C)", $0) } ?? ""
+                        Label(String(format: "Acoustic: %.1f °C%@", tempC, unc), systemImage: "thermometer.medium")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(accentAmber)
                     } else {
-                        Label(result.tempSourceLabel, systemImage: "thermometer.medium")
+                        Label(result.acousticTempSourceLabel, systemImage: "thermometer.medium")
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.60))
                     }
@@ -663,7 +846,6 @@ public struct LAUnifiedFrontPanelView: View {
 
             Divider().overlay(Color.white.opacity(0.12))
 
-            // Dual Audio Choice: User explicitly chooses Raw Liquid Acoustic Sound OR Authoritative Musical Note
             VStack(spacing: 10) {
                 audioChoiceButton(
                     title: "Hear Liquid Acoustic Sound",
@@ -703,7 +885,7 @@ public struct LAUnifiedFrontPanelView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white.opacity(0.55))
                     }
-                    .padding(12)
+                    .padding(11)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(Color.white.opacity(0.06))
@@ -712,7 +894,6 @@ public struct LAUnifiedFrontPanelView: View {
                 .buttonStyle(.plain)
             }
 
-            // Bottom Action Row
             HStack(spacing: 8) {
                 Button(action: onConfirmAndSave) {
                     Label("Confirm & Save", systemImage: "checkmark.circle.fill")
@@ -742,7 +923,7 @@ public struct LAUnifiedFrontPanelView: View {
     private var awaitingScanPlaceholderCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                stepBadge("3")
+                stepBadge("4")
                 Text("Explore the Sound")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
@@ -797,8 +978,6 @@ public struct LAUnifiedFrontPanelView: View {
         .padding(24)
     }
 
-    // MARK: - Helpers
-
     private func stepBadge(_ num: String) -> some View {
         Text(num)
             .font(.caption2.weight(.black))
@@ -817,6 +996,9 @@ public struct LAUnifiedFrontPanelView: View {
         case .signatureMatch:
             color = accentCyan
             label = "SIGNATURE MATCH • UNVERIFIED"
+        case .noteMatch(_, _, _, let isAmb, _, _, _):
+            color = accentPurple
+            label = isAmb ? "AMBIGUOUS NOTE" : "NOTE MATCH • UNVERIFIED"
         case .provisionalOrUnknown:
             color = Color.orange
             label = "PROVISIONAL / UNKNOWN"
