@@ -293,7 +293,9 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 tempSummary
             )
         } catch {
-            statusBanner = "Acoustic distance probe failed — preserve observation and check reflector alignment."
+            // Never retain an old temperature reading when a new probe fails (Copilot Rec #1).
+            acousticDistanceAndTemp = nil
+            statusBanner = "Acoustic distance probe failed — Estimated Liquid Temp: Unavailable."
         }
         isMeasuringDistance = false
         await audioLease.end(.acousticCapture)
@@ -360,8 +362,9 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         activeAudioPlayback = .none
     }
 
-    /// Applies a typed `LASecureDecisionOutcome` using ONLY a validated liquid-temperature estimator
-    /// or qualified liquid thermometer (never inferring liquid temperature from air-path distance alone).
+    /// Applies a typed `LASecureDecisionOutcome` using ONLY the current scan's validated liquid-temperature
+    /// estimator or qualified liquid thermometer. NEVER retains a stale previous temperature reading when
+    /// the current estimator returns `.unavailable` (Copilot Rec #1).
     public func applySecureOutcome(
         _ outcome: LASecureDecisionOutcome,
         measuredWAVURL: URL?,
@@ -374,18 +377,27 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         let resolvedStatus: LALiquidTemperatureStatus
         let resolvedTemp: Double?
         let resolvedUnc: Double?
-        if let t = estimatedLiquidTempC, temperatureStatus != .unavailable {
+        if let t = estimatedLiquidTempC, t.isFinite, temperatureStatus != .unavailable {
             resolvedStatus = temperatureStatus
             resolvedTemp = t
             resolvedUnc = estimatedLiquidTempUncertaintyC
-        } else if let r = acousticDistanceAndTemp, let t = r.estimatedLiquidTempC, r.temperatureStatus != .unavailable {
-            resolvedStatus = r.temperatureStatus
-            resolvedTemp = t
-            resolvedUnc = r.estimatedLiquidTempUncertaintyC
         } else {
+            // Fail closed: clear stale temperature rather than retaining an old reading.
             resolvedStatus = .unavailable
             resolvedTemp = nil
             resolvedUnc = nil
+            if let prior = acousticDistanceAndTemp, prior.estimatedLiquidTempC != nil {
+                acousticDistanceAndTemp = LAAcousticDistanceAndTempReading(
+                    distanceMM: prior.distanceMM,
+                    distanceUncertaintyMM: prior.distanceUncertaintyMM,
+                    estimatedLiquidTempC: nil,
+                    estimatedLiquidTempUncertaintyC: nil,
+                    temperatureStatus: .unavailable,
+                    isValidatedLiquidTempEstimator: false,
+                    isAirPathOnly: true,
+                    provenanceLabel: "Temperature Status: Unavailable (Cleared Stale Reading)"
+                )
+            }
         }
 
         switch outcome {
@@ -482,6 +494,28 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 scanMode: selectedScanMode
             )
         }
+    }
+
+    /// Prepares a quarantined training-queue submission from `Train Scan` mode (Copilot Rec #3).
+    /// Strictly preserves `enrolledInClassifier = false` and `identityStatus = .provisional` so a
+    /// user-entered liquid name never bypasses the existing compiler validation queue.
+    public func makeQuarantinedTrainSubmission(
+        sampleID: String = UUID().uuidString,
+        acousticProvenanceSHA256: String?
+    ) -> LAMemoryRecord {
+        LAMemoryRecord(
+            sampleID: sampleID,
+            acousticSummary: "Train Scan queued for validation compiler",
+            acousticProvenanceSHA256: acousticProvenanceSHA256,
+            temperatureC: latestResult?.estimatedLiquidTempC,
+            temperatureUncertaintyC: latestResult?.estimatedLiquidTempUncertaintyC,
+            temperatureSource: latestResult?.temperatureStatus.rawValue ?? LALiquidTemperatureStatus.unavailable.rawValue,
+            proposedName: activeSuggestedHint,
+            labelStatus: activeSuggestedHint != nil ? .userConfirmedProvisional : nil,
+            result: .provisional,
+            evidence: activeSuggestedHint.map { [LAEvidence(source: .typedUser, description: $0)] } ?? [],
+            modelVersion: "LA-FRONT-PANEL-001-TRAIN-QUEUE"
+        )
     }
 }
 

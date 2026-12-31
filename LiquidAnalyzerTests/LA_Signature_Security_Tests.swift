@@ -963,4 +963,57 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.1, accuracy: 1e-6)
         XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .measured)
     }
+
+    @MainActor
+    func testFP07_CopilotBehavioralSafeguardsClearStaleTemperatureAndQuarantineTrainScan() async {
+        let lease = LAAudioLease()
+        let vm = LAUnifiedFrontPanelViewModel(audioLease: lease)
+
+        // 1. Seed a prior validated temperature estimate (21.4 °C).
+        await vm.measureAcousticDistanceAndTemperature {
+            LAAcousticDistanceAndTempReading(
+                distanceMM: 148.2,
+                distanceUncertaintyMM: 0.4,
+                estimatedLiquidTempC: 21.4,
+                estimatedLiquidTempUncertaintyC: 0.2,
+                temperatureStatus: .estimated,
+                isValidatedLiquidTempEstimator: true,
+                isAirPathOnly: false
+            )
+        }
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.4, accuracy: 1e-6)
+
+        // 2. Copilot Rec #1: Next scan has Unavailable temperature -> MUST clear stale 21.4 °C, NEVER retain it!
+        vm.applySecureOutcome(
+            .signatureMatch(
+                matchedReferenceID: "WAV-ARCHIVE-WATER-1",
+                matchedSubstanceID: "H2O_DIST",
+                acquisitionMode: .libraryWavReplay,
+                uncalibratedSimilarityScore: 0.94,
+                physicalIdentityStatus: .unverified,
+                reason: "REPLAY_ONLY"
+            ),
+            measuredWAVURL: nil,
+            estimatedLiquidTempC: nil,
+            estimatedLiquidTempUncertaintyC: nil,
+            temperatureStatus: .unavailable
+        )
+        XCTAssertNil(vm.latestResult?.estimatedLiquidTempC, "Must display Unavailable rather than retaining old temperature")
+        XCTAssertEqual(vm.latestResult?.temperatureStatus, .unavailable)
+        XCTAssertNil(vm.acousticDistanceAndTemp?.estimatedLiquidTempC, "Stale temperature on distance card must also be cleared")
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .unavailable)
+        // Copilot Rec #2: Recognized recording must show SIGNATURE_MATCH, NOT LIQUID_IDENTIFIED.
+        XCTAssertEqual(vm.latestResult?.outcome.outcomeTypeName, "SIGNATURE_MATCH")
+        XCTAssertFalse(vm.latestResult?.outcome.isPhysicalLiquidIdentified ?? true)
+
+        // 3. Copilot Rec #3: Train Scan with user-entered name must stay quarantined provisional (never auto-validated).
+        vm.selectedScanMode = .trainScan
+        vm.selectedInputMethod = .typed
+        vm.typedLiquidHint = "Whole Milk"
+        let queued = vm.makeQuarantinedTrainSubmission(sampleID: "TRAIN-01", acousticProvenanceSHA256: "abc123")
+        XCTAssertEqual(queued.proposedName, "Whole Milk")
+        XCTAssertEqual(queued.result, .provisional)
+        XCTAssertEqual(queued.labelStatus, .userConfirmedProvisional)
+        XCTAssertFalse(queued.enrolledInClassifier, "Train Scan must NEVER auto-enroll a user-entered name as validated")
+    }
 }
