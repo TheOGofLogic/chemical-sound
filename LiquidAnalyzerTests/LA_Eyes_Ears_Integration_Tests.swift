@@ -10,8 +10,7 @@ import XCTest
 // - E2E-EYES-EARS-001 (Scenarios A–E): Full integrated runs wired to real PredictiveWaveBrain.
 // Synthetic software verification only; does NOT establish real-world liquid chemical accuracy.
 
-private final class ScriptedVoiceMock: LAVoiceInput, @unchecked Sendable {
-    private let lock = NSLock()
+private actor ScriptedVoiceMock: LAVoiceInput {
     private var replies: [Result<String, Error>]
     private(set) var callCount = 0
 
@@ -19,13 +18,11 @@ private final class ScriptedVoiceMock: LAVoiceInput, @unchecked Sendable {
         self.replies = replies
     }
 
-    convenience init(strings: [String]) {
-        self.init(strings.map { .success($0) })
+    init(strings: [String]) {
+        self.replies = strings.map { .success($0) }
     }
 
     func transcribeOnce() async throws -> String {
-        lock.lock()
-        defer { lock.unlock() }
         callCount += 1
         if replies.isEmpty {
             return ""
@@ -590,7 +587,8 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
         XCTAssertEqual(out.candidate?.name, "WATER_SYNTH")
         XCTAssertFalse(out.eyesInvoked, "Intelligent stopping rule must NOT invoke Eyes when predictive evidence already suffices")
         XCTAssertFalse(out.earsInvoked, "Intelligent stopping rule must NOT invoke Ears when predictive evidence already suffices")
-        XCTAssertEqual(voice.callCount, 0)
+        let voiceCalls = await voice.callCount
+        XCTAssertEqual(voiceCalls, 0)
     }
 
     func testEE18UnresolvedIdentityTerminatesCleanlyWithoutEndlessPrompting() async throws {
@@ -610,7 +608,8 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
         let out = try await coord.run(sampleID: "EE18-TERM", initialEvidence: [])
         XCTAssertEqual(out.result, .unknown)
         XCTAssertNil(out.record.proposedName)
-        XCTAssertLessThanOrEqual(voice.callCount, 3, "Must terminate within bounded confirmation attempts")
+        let voiceCalls = await voice.callCount
+        XCTAssertLessThanOrEqual(voiceCalls, 3, "Must terminate within bounded confirmation attempts")
     }
 
     func testEE19MemoryRecordPersistsAndReloadsCleanlyAcrossSessions() async throws {
@@ -710,7 +709,8 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
         XCTAssertEqual(out.candidate?.name, "WATER_SYNTH")
         XCTAssertFalse(out.eyesInvoked)
         XCTAssertFalse(out.earsInvoked)
-        XCTAssertEqual(voice.callCount, 0)
+        let voiceCalls = await voice.callCount
+        XCTAssertEqual(voiceCalls, 0)
         let persisted = try await store.allRecords()
         XCTAssertEqual(persisted.count, 1)
     }
@@ -744,7 +744,8 @@ final class LAEyesEarsIntegrationTests: XCTestCase {
         XCTAssertEqual(out.candidate?.name, "WATER_SYNTH")
         XCTAssertTrue(out.eyesInvoked, "Eyes must be invoked when acoustic candidates overlap")
         XCTAssertFalse(out.earsInvoked, "Intelligent stopping rule must STOP after Eyes resolves identity without invoking Ears")
-        XCTAssertEqual(voice.callCount, 0)
+        let voiceCalls = await voice.callCount
+        XCTAssertEqual(voiceCalls, 0)
     }
 
     func testE2E_ScenarioC_IdentificationAssistedByEarsStoresProvisionalLabel() async throws {
