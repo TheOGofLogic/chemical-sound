@@ -882,7 +882,7 @@ public struct LAAcousticReplayConfig: Codable, Equatable, Sendable {
 
     public static let defaultEvaluation = LAAcousticReplayConfig(
         modelVersion: "LA-ACOUSTIC-REPLAY-v1.0",
-        maxAcceptedDistance: 4.5,
+        maxAcceptedDistance: 2.0,
         minimumSeparationMargin: 0.75,
         minimumRMSDB: -68.0,
         enforceHeldOutNoLeakage: true
@@ -890,7 +890,7 @@ public struct LAAcousticReplayConfig: Codable, Equatable, Sendable {
 
     public init(
         modelVersion: String = "LA-ACOUSTIC-REPLAY-v1.0",
-        maxAcceptedDistance: Double = 4.5,
+        maxAcceptedDistance: Double = 2.0,
         minimumSeparationMargin: Double = 0.75,
         minimumRMSDB: Double = -68.0,
         enforceHeldOutNoLeakage: Bool = true
