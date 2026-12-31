@@ -237,7 +237,8 @@ public struct ConsumerScanFlowView: View {
 
         // Resolve stored measured acoustic waveform WAV URL from preserved monitor samples if available.
         var measuredWAVURL: URL? = nil
-        if let mon = coordinator.waveformMonitorRecord(for: latest), !mon.rxSamples.isEmpty {
+        let mon = coordinator.waveformMonitorRecord(for: latest)
+        if !mon.rxSamples.isEmpty {
             let wavData = WaveAudioIngestion.encodePCM16WAV(
                 samples: mon.rxSamples,
                 sampleRate: Int(max(8_000.0, mon.sampleRateHz).rounded())
