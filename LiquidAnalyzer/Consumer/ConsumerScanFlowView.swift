@@ -3,6 +3,7 @@ import SwiftUI
 /// Primary consumer Scan tab implementing pure speaker-to-mic acoustic HOME -> SCAN -> RESULT -> LISTEN (camera-free).
 public struct ConsumerScanFlowView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
+    @StateObject private var frontPanelVM = LAUnifiedFrontPanelViewModel()
     @State private var activeTuneItem: ConsumerScanItem?
     @State private var activeCompositionItem: ConsumerScanItem?
     private enum ActiveScanSheet: Identifiable {
@@ -12,6 +13,7 @@ public struct ConsumerScanFlowView: View {
         case testModeRepeatability
         case quickTrain
         case waveformMonitor(ConsumerScanItem?)
+        case selfMeasureDistance
 
         var id: String {
             switch self {
@@ -21,6 +23,7 @@ public struct ConsumerScanFlowView: View {
             case .testModeRepeatability: return "test-mode-repeatability"
             case .quickTrain: return "quick-train"
             case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
+            case .selfMeasureDistance: return "self-measure-distance"
             }
         }
     }
@@ -83,9 +86,16 @@ public struct ConsumerScanFlowView: View {
             Text(coordinator.consumerAlertMessage ?? "")
         }
         .onAppear {
+            syncFrontPanelFromCoordinator()
             if coordinator.isComparatorWizardPresented {
                 activeSheet = .comparator
             }
+        }
+        .onChange(of: coordinator.history) { _, _ in
+            syncFrontPanelFromCoordinator()
+        }
+        .onChange(of: coordinator.flowStep) { _, _ in
+            syncFrontPanelFromCoordinator()
         }
         .onChange(of: coordinator.isComparatorWizardPresented) { _, presented in
             if presented {
@@ -136,6 +146,8 @@ public struct ConsumerScanFlowView: View {
                     initialRecord: coordinator.waveformMonitorRecord(for: targetItem),
                     libraryReferences: WaveformMonitorLiveController.defaultLibraryReferences(prototypes: coordinator.calibratedPrototypes)
                 )
+            case .selfMeasureDistance:
+                SelfMeasureCalibrationLabView()
             }
         }
     }
@@ -158,358 +170,152 @@ public struct ConsumerScanFlowView: View {
         return liquidIDs.count
     }
 
+    // MARK: - 0. Live Scan Tab Main Panel (Build 57 — Approved Concept C v3)
+
     private var homeDashboardScreen: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.95, green: 0.98, blue: 1.00),
-                    Color.white,
-                    Color(red: 0.91, green: 0.96, blue: 1.00)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+        LAUnifiedFrontPanelView(
+            viewModel: frontPanelVM,
+            onTriggerScan: { mode, _ in
+                frontPanelVM.stopAudioPlayback()
+                coordinator.stopVoiceAnnouncement()
+                switch mode {
+                case .singleScan:
+                    coordinator.beginScan()
+                case .repeatability20x:
+                    activeSheet = .testModeRepeatability
+                case .trainScan:
+                    activeSheet = .quickTrain
+                }
+            },
+            onTriggerDistanceAndTemp: {
+                frontPanelVM.stopAudioPlayback()
+                activeSheet = .selfMeasureDistance
+            },
+            onTriggerVoiceHint: {
+                #if os(iOS)
+                Task { @MainActor in
+                    await frontPanelVM.captureSpokenHint(using: LAAppleSpeechInput())
+                }
+                #else
+                frontPanelVM.statusBanner = "On-device speech capture requires iOS — use Type Name or Unknown Liquid."
+                #endif
+            },
+            onTriggerLabelScan: {
+                frontPanelVM.selectedInputMethod = .labelBarcode
+                frontPanelVM.statusBanner = "Eyes label & barcode scan uses optional reference capture (never overrides physical measurement)."
+            },
+            onConfirmAndSave: {
+                let latestSHA = coordinator.history.first?.rawWavSHA256
+                let record = frontPanelVM.makeQuarantinedTrainSubmission(acousticProvenanceSHA256: latestSHA)
+                Task { @MainActor in
+                    do {
+                        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+                            ?? FileManager.default.temporaryDirectory
+                        let storeURL = docs
+                            .appendingPathComponent("UnifiedBrain", isDirectory: true)
+                            .appendingPathComponent("front_panel_memory.json")
+                        let store = try LAFileMemoryStore(fileURL: storeURL)
+                        try await store.save(record)
+                        frontPanelVM.statusBanner = "Observation saved as quarantined provisional memory (not auto-enrolled in classifier)."
+                    } catch {
+                        frontPanelVM.statusBanner = "Unable to save observation to local memory store."
+                    }
+                }
+            },
+            onOpenLibrary: {
+                frontPanelVM.stopAudioPlayback()
+                coordinator.selectedTab = .library
+            }
+        )
+    }
+
+    private func syncFrontPanelFromCoordinator() {
+        frontPanelVM.validatedLibraryCount = activeLiquidLibraryCount
+        frontPanelVM.isScanning = (coordinator.flowStep == .scanning)
+
+        guard let latest = coordinator.history.first else { return }
+
+        // Resolve stored measured acoustic waveform WAV URL from preserved monitor samples if available.
+        var measuredWAVURL: URL? = nil
+        if let mon = coordinator.waveformMonitorRecord(for: latest), !mon.rxSamples.isEmpty {
+            let wavData = WaveAudioIngestion.encodePCM16WAV(
+                samples: mon.rxSamples,
+                sampleRate: Int(max(8_000.0, mon.sampleRateHz).rounded())
             )
-            .ignoresSafeArea()
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LA_MeasuredScan_\(latest.id.uuidString).wav")
+            if (try? wavData.write(to: tmpURL, options: .atomic)) != nil {
+                measuredWAVURL = tmpURL
+            }
+        }
 
-            ScrollView {
-                VStack(spacing: 20) {
-                    // Clean Acoustic Header (safe-area compliant, zero status-bar overlap)
-                    HStack(spacing: 14) {
-                        WaterDropSoundLogoView(size: 52)
+        // Strictly use qualified liquid temperature only — NEVER ambient room air temperature.
+        let liquidTempC = latest.measuredLiquidTempC
+        let tempStatus: LALiquidTemperatureStatus = (liquidTempC != nil) ? .measured : .unavailable
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Liquid Analyzer")
-                                .font(.system(size: 26, weight: .heavy, design: .rounded))
-                                .foregroundStyle(Color(red: 0.05, green: 0.13, blue: 0.28))
-
-                            Text("Acoustic Lab • Coupled Response")
-                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.22, green: 0.42, blue: 0.62))
-                        }
-
-                        Spacer()
-                    }
-                    .padding(.top, 16)
-                    .padding(.horizontal, 20)
-
-                // Reference Baseline Status Pill (Tap to open Compare / Baselines tab)
-                Button(action: {
-                    coordinator.selectedTab = .library
-                }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: coordinator.activeReferenceBaseline != nil ? "bookmark.fill" : "arrow.left.arrow.right")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(
-                                coordinator.activeReferenceBaseline != nil
-                                    ? LiquidAnalyzerPalette.resultGreenStart
-                                    : LiquidAnalyzerPalette.scanBlue
-                            )
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let base = coordinator.activeReferenceBaseline {
-                                Text(String(format: "Reference Baseline: Saved (Peak %.0f Hz)", base.features.dominantPeakHz))
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
-                                Text("Next scan will show measured Δ differences • Tap to Compare")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("No Reference Baseline Set")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.26))
-                                Text("Scan an empty cup, then tap Set as Reference Baseline")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color.white)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(LiquidAnalyzerPalette.scanBlue.opacity(0.18), lineWidth: 1)
-                            )
-                            .shadow(color: Color.black.opacity(0.04), radius: 8, y: 3)
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 18)
-
-                // Acoustic Lab Primary Cockpit (Camera-Free, Coupled-System Measurement)
-                VStack(spacing: 18) {
-                    ZStack {
-                        Circle()
-                            .fill(LiquidAnalyzerPalette.scanBlue.opacity(0.10))
-                            .frame(width: 112, height: 112)
-                        Circle()
-                            .stroke(LiquidAnalyzerPalette.scanCyan.opacity(0.35), lineWidth: 2)
-                            .frame(width: 92, height: 92)
-                        Image(systemName: "waveform.circle.fill")
-                            .font(.system(size: 56, weight: .semibold))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [LiquidAnalyzerPalette.scanBlue, LiquidAnalyzerPalette.scanCyan],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    }
-                    .padding(.top, 8)
-
-                    VStack(spacing: 5) {
-                        Text("Ready for Acoustic Response Scan")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color(red: 0.06, green: 0.12, blue: 0.24))
-                        Text("Place the iPhone speaker and microphone beside your container-and-contents setup to record detected peaks, measured decay slope, and signal quality.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 12)
-                    }
-
-                    // Primary Big Hero CTA: Single Controlled Acoustic Sweep
-                    Button(action: {
-                        coordinator.beginScan()
-                    }) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 22, weight: .bold))
-                            Text("SCAN")
-                                .font(.system(size: 20, weight: .heavy, design: .rounded))
-                                .tracking(0.8)
-                            Spacer()
-                            Text("1× Sweep")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 18)
-                        .background(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            LiquidAnalyzerPalette.scanBlue,
-                                            LiquidAnalyzerPalette.scanCyan
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                        )
-                        .shadow(color: LiquidAnalyzerPalette.scanBlue.opacity(0.36), radius: 14, y: 6)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Direct 20x Repeatability Batch CTA (Opens Saved Test Mode Parameters Sheet)
-                    Button(action: {
-                        activeSheet = .testModeRepeatability
-                    }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "repeat.circle.fill")
-                                .font(.system(size: 20, weight: .bold))
-                            Text("RUN 20× REPEATABILITY BATCH")
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                            Spacer()
-                            Text("Test Mode")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 15)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(LiquidAnalyzerPalette.resultGreenStart)
-                        )
-                        .shadow(color: LiquidAnalyzerPalette.resultGreenStart.opacity(0.28), radius: 10, y: 4)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Big Front-Page Hero TRAIN Button (Opens Saved Test Mode Parameters + Substance Picker)
-                    Button(action: {
-                        activeSheet = .quickTrain
-                    }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 20, weight: .bold))
-                            Text("TRAIN SUBSTANCE (20×)")
-                                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                            Spacer()
-                            Text("Test Mode")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            LiquidAnalyzerPalette.tunePurple,
-                                            LiquidAnalyzerPalette.scanBlue
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                        )
-                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(0.32), radius: 10, y: 4)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Big Front-Page Hero MUSICAL NOTE Button (Right underneath TRAIN SUBSTANCE (20x))
-                    // Strictly silent unless a liquid has been captured AND validated-identified.
-                    let latestIdentifiedLiquid: ConsumerScanItem? = {
-                        guard let latest = coordinator.history.first,
-                              ChemicalTunePlayer.canPlayMusicalNote(for: latest) else {
-                            return nil
-                        }
-                        return latest
-                    }()
-                    Button(action: {
-                        if let identified = latestIdentifiedLiquid {
-                            coordinator.stopVoiceAnnouncement()
-                            withAnimation(.easeInOut(duration: 0.24)) {
-                                activeTuneItem = identified
-                            }
-                            coordinator.tunePlayer.togglePlayPause(for: identified)
-                        } else if coordinator.history.isEmpty {
-                            coordinator.consumerAlertMessage = "No scan captured yet. Capture and identify a liquid first to unlock its unique musical note."
-                        } else {
-                            coordinator.consumerAlertMessage = "Substance unknown — musical note stays silent until a liquid is identified."
-                        }
-                    }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: latestIdentifiedLiquid != nil ? "music.note" : "speaker.slash.fill")
-                                .font(.system(size: 20, weight: .bold))
-                            Text("HEAR MUSICAL NOTE")
-                                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                            Spacer()
-                            Text(
-                                latestIdentifiedLiquid.map {
-                                    let f = $0.formulaDisplay.isEmpty ? $0.title : $0.formulaDisplay
-                                    return "\(f) • \(SignalMusicalNote.from(item: $0).noteName)"
-                                } ?? (coordinator.history.isEmpty ? "Scan First" : "Silent • Unknown")
-                            )
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.22)))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: latestIdentifiedLiquid != nil
-                                            ? [Color(red: 0.78, green: 0.22, blue: 0.58), LiquidAnalyzerPalette.tunePurple]
-                                            : [Color(red: 0.44, green: 0.47, blue: 0.54), Color(red: 0.34, green: 0.38, blue: 0.46)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                        )
-                        .shadow(color: LiquidAnalyzerPalette.tunePurple.opacity(latestIdentifiedLiquid != nil ? 0.30 : 0.14), radius: 10, y: 4)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Compact Saved Test Mode Setup Strip
-                    HStack(spacing: 6) {
-                        Image(systemName: "checklist")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(LiquidAnalyzerPalette.scanBlue)
-                        Text("Saved Setup: \(coordinator.testModeParameters.compactSummary)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 6)
-                }
-                .padding(20)
-                .background(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(Color.white)
-                        .shadow(color: Color.black.opacity(0.06), radius: 14, y: 5)
+        if latest.status == .referenceMatch {
+            let noteLibrary = LAExistingMolecularNoteLibraryAdapter()
+            let lookupKey = latest.formulaDisplay.isEmpty ? latest.title : latest.formulaDisplay
+            let noteLink: LANoteLinkRecord?
+            switch noteLibrary.lookupNote(forCompositionKey: lookupKey) {
+            case .found(let desc):
+                noteLink = LANoteLinkRecord(
+                    substanceID: latest.title,
+                    existingNoteID: desc.existingNoteID,
+                    noteLibraryVersion: desc.noteLibraryVersion,
+                    compositionKey: desc.compositionKey,
+                    displayNoteName: desc.displayNoteName,
+                    authoritativeFrequenciesHz: desc.baseFrequenciesHz,
+                    isActive: true,
+                    generatedFromClaimedIdentity: false
                 )
-                .padding(.horizontal, 18)
-
-                // Compact Latest Scan Summary Card (Measured-Response Telemetry)
-                if let latest = coordinator.history.first {
-                    let latestResponse = AcousticResponseResult.from(scanItem: latest)
-                    Button(action: {
-                        coordinator.openHistoryItem(latest)
-                    }) {
-                        HStack(spacing: 12) {
-                            Image(systemName: latestResponse.overallValidity == .valid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .font(.title3)
-                                .foregroundStyle(
-                                    latestResponse.overallValidity == .valid
-                                        ? LiquidAnalyzerPalette.resultGreenStart
-                                        : LiquidAnalyzerPalette.compositionOrange
-                                )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Last Scan #\(latestResponse.scanNumber) • \(latestResponse.overallValidity.displayLabel)")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(Color(red: 0.08, green: 0.13, blue: 0.22))
-                                Text(
-                                    String(
-                                        format: "Peak %@ • Decay %@ • Tap for dashboard",
-                                        latestResponse.dominantPeakFrequencyHz.map { String(format: "%.0f Hz", $0) } ?? "N/A",
-                                        latestResponse.measuredDecaySlopeDBPerSec.map { String(format: "%.0f dB/s", $0) } ?? "N/A"
-                                    )
-                                )
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color.white)
-                                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 18)
+            case .unavailable:
+                if let profile = ReferenceLiquidProfile.matchingProfile(for: latest),
+                   case .found(let desc) = noteLibrary.lookupNote(forCompositionKey: profile.id) {
+                    noteLink = LANoteLinkRecord(
+                        substanceID: latest.title,
+                        existingNoteID: desc.existingNoteID,
+                        noteLibraryVersion: desc.noteLibraryVersion,
+                        compositionKey: desc.compositionKey,
+                        displayNoteName: desc.displayNoteName,
+                        authoritativeFrequenciesHz: desc.baseFrequenciesHz,
+                        isActive: true,
+                        generatedFromClaimedIdentity: false
+                    )
+                } else {
+                    noteLink = nil
                 }
+            }
 
-                // Minimal Footer
-                VStack(spacing: 3) {
-                    Text("COUPLED ACOUSTIC MEASUREMENT LAB")
-                        .font(.caption2.weight(.heavy))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(red: 0.16, green: 0.26, blue: 0.42))
-                    Text("Education & Exploratory Measurement • Not for Chemical ID or Safety Testing")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 2)
-                .padding(.bottom, 84)
-            }
-            }
+            frontPanelVM.applySecureOutcome(
+                .liquidIdentified(
+                    substanceID: latest.title,
+                    compositionKey: lookupKey,
+                    sessionID: latest.measurementSessionID ?? latest.id.uuidString,
+                    challengeTokenDigest: latest.rawWavSHA256 ?? "",
+                    modelVersion: "Build-57-Live-Scan",
+                    downstreamNoteLink: noteLink,
+                    traceDigestSHA256: latest.rawWavSHA256 ?? ""
+                ),
+                measuredWAVURL: measuredWAVURL,
+                estimatedLiquidTempC: liquidTempC,
+                estimatedLiquidTempUncertaintyC: liquidTempC != nil ? 0.2 : nil,
+                temperatureStatus: tempStatus
+            )
+        } else {
+            frontPanelVM.applySecureOutcome(
+                .provisionalOrUnknown(
+                    proposedCandidate: latest.topCandidateName,
+                    acquisitionMode: .liveActiveProbe,
+                    physicalIdentityStatus: .unverified,
+                    reason: latest.status.rawValue,
+                    enrolledInClassifier: false
+                ),
+                measuredWAVURL: measuredWAVURL,
+                estimatedLiquidTempC: liquidTempC,
+                estimatedLiquidTempUncertaintyC: liquidTempC != nil ? 0.2 : nil,
+                temperatureStatus: tempStatus
+            )
         }
     }
 
