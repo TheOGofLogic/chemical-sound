@@ -252,15 +252,18 @@ public enum WaveThermalRegression {
     }
 
     /// Fail-closed decision wrapper over ranked scores: rejects unknown (high score) and
-    /// overlapping competing classes (insufficient margin), requesting visual confirmation instead.
+    /// overlapping competing classes (insufficient multiplicative ratio OR additive margin
+    /// when both classes sit near score 0), requesting visual confirmation instead.
     /// Decision limits must be supplied explicitly by an approved prospective policy (never invented).
     public static func evaluateDecision(
         _ result: WaveRegressionResult,
         maxAcceptedScore: Double,
-        minimumSeparationRatio: Double
+        minimumSeparationRatio: Double,
+        minimumAdditiveMargin: Double = 0.50
     ) -> WaveDecisionOutcome {
         guard maxAcceptedScore.isFinite, maxAcceptedScore > 0,
-              minimumSeparationRatio.isFinite, minimumSeparationRatio > 1.0 else {
+              minimumSeparationRatio.isFinite, minimumSeparationRatio > 1.0,
+              minimumAdditiveMargin.isFinite, minimumAdditiveMargin >= 0 else {
             return .abstain(reason: "INVALID_DECISION_BOUNDS", visualPrompt: visualConfirmationPrompt)
         }
         switch result {
@@ -275,7 +278,9 @@ public enum WaveThermalRegression {
             }
             if candidates.count > 1 {
                 let runnerUp = candidates[1]
-                if runnerUp.score < best.score * minimumSeparationRatio {
+                let failsRatio = runnerUp.score < best.score * minimumSeparationRatio
+                let failsMargin = (runnerUp.score - best.score) < minimumAdditiveMargin
+                if failsRatio || failsMargin {
                     return .abstain(reason: "OVERLAPPING_CANDIDATE_DISTRIBUTIONS", visualPrompt: visualConfirmationPrompt)
                 }
             }
