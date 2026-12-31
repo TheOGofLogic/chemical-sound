@@ -745,10 +745,16 @@ public enum PredictiveWaveBrain {
     public static func frozenPolicySHA256() -> String {
         let p = CompilerValidationPolicy.frozen
         let canonical = [
-            "d=\(p.acceptanceDistanceThreshold)",
+            "clip=\(p.maxClippedSamples)",
+            "aSNR=\(p.minActiveSNRDB)",
+            "tSNR=\(p.minTailSNRDB)",
+            "pers=\(p.minPersistenceRatio)",
             "minTrain=\(p.minimumAcceptedTrainingScans)",
-            "minPos=\(p.minimumHeldOutPositiveScans)",
-            "minNeg=\(p.minimumHeldOutNegativeScans)",
+            "minPos=\(p.minimumPositiveValidationScans)",
+            "minNeg=\(p.minimumNegativeValidationScans)",
+            "d=\(p.acceptanceDistanceThreshold)",
+            "ambM=\(p.ambiguityMarginThreshold)",
+            "ambC=\(p.ambiguityRunnerUpCeiling)",
             "minRec=\(p.minimumPositiveRecall)",
             "maxFA=\(p.maxNegativeFalseAccepts)",
             "minSep=\(p.minimumSeparationRatio)",
