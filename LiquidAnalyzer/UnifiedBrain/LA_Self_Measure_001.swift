@@ -7,6 +7,7 @@ import Foundation
 public struct ProbeSignal: Equatable, Sendable {
     public let id: String
     public let samples: [Float]
+    public let quadratureSamples: [Float]?
     public let sampleRate: Double
     public let startHz: Double
     public let endHz: Double
@@ -18,10 +19,12 @@ public struct ProbeSignal: Equatable, Sendable {
         sampleRate: Double,
         id: String = "CUSTOM_PROBE",
         startHz: Double = 2_000,
-        endHz: Double = 8_000
+        endHz: Double = 8_000,
+        quadratureSamples: [Float]? = nil
     ) {
         self.id = id
         self.samples = samples
+        self.quadratureSamples = quadratureSamples
         self.sampleRate = sampleRate
         self.startHz = startHz
         self.endHz = endHz
@@ -36,18 +39,22 @@ public struct ProbeSignal: Equatable, Sendable {
     ) -> ProbeSignal {
         precondition(sampleRate > 2 * endHz && duration > 0 && endHz > startHz)
         let count = Int((sampleRate * duration).rounded())
-        let data: [Float] = (0..<count).map { i in
+        var data = [Float](repeating: 0, count: count)
+        var quad = [Float](repeating: 0, count: count)
+        for i in 0..<count {
             let t = Double(i) / sampleRate
             let phase = 2 * Double.pi * (startHz * t + (endHz - startHz) * t * t / (2 * duration))
             let taper = pow(sin(Double.pi * Double(i) / Double(max(1, count - 1))), 2)
-            return Float(0.20 * taper * sin(phase))
+            data[i] = Float(0.20 * taper * sin(phase))
+            quad[i] = Float(0.20 * taper * cos(phase))
         }
         return ProbeSignal(
             samples: data,
             sampleRate: sampleRate,
             id: "CHIRP_\(Int((duration * 1000.0).rounded()))MS_\(Int(startHz))_\(Int(endHz))HZ",
             startHz: startHz,
-            endHz: endHz
+            endHz: endHz,
+            quadratureSamples: quad
         )
     }
 
@@ -99,6 +106,13 @@ public enum ProbeError: Error, Equatable, Sendable {
     case thermallyConstrained
 }
 
+/// Peak-selection mode for LA-ENVELOPE-DETECT-001 isolated evaluation.
+/// Default remains `.positiveCorrelationM0` so all Build 53–56 M0 behavior reproduces bit-for-bit.
+public enum EchoDetectionMode: String, Codable, Equatable, Sendable {
+    case positiveCorrelationM0 = "M0_POSITIVE_CORR"
+    case analyticEnvelopeM2 = "M2_ANALYTIC_ENVELOPE"
+}
+
 public enum ProbeMath {
     public static func airSpeed(_ temperatureC: Double) -> Double? {
         guard temperatureC.isFinite, (-20...50).contains(temperatureC) else { return nil }
@@ -110,6 +124,31 @@ public enum ProbeMath {
     public static func compressedPulseWidthSamples(sampleRate: Double, bandwidthHz: Double) -> Int {
         guard sampleRate.isFinite, sampleRate > 0, bandwidthHz.isFinite, bandwidthHz > 0 else { return 8 }
         return max(4, Int(ceil(sampleRate / bandwidthHz)))
+    }
+
+    /// Main-lobe exclusion window for quadrature analytic-envelope peak selection (LA-ENVELOPE-DETECT-001).
+    /// Uses at least 10 samples (0.208 ms @ 48 kHz, where the 1 ms 2–10 kHz template envelope drops below 0.30)
+    /// to suppress envelope main-lobe shoulders while keeping distinct multipath arrivals separable.
+    public static func envelopeExclusionSamples(sampleRate: Double, bandwidthHz: Double) -> Int {
+        max(10, compressedPulseWidthSamples(sampleRate: sampleRate, bandwidthHz: bandwidthHz))
+    }
+
+    /// Quadrature analytic-envelope correlation E(t) = sqrt(r_I(t)^2 + r_Q(t)^2) (LA-ENVELOPE-DETECT-001).
+    /// Reduces carrier-phase inversion sensitivity while leaving M0 `correlations(capture:template:)` untouched.
+    public static func analyticEnvelopeCorrelations(
+        capture: [Float],
+        inPhaseTemplate: [Float],
+        quadratureTemplate: [Float]
+    ) -> [Double] {
+        guard inPhaseTemplate.count == quadratureTemplate.count else { return [] }
+        let rI = correlations(capture: capture, template: inPhaseTemplate)
+        let rQ = correlations(capture: capture, template: quadratureTemplate)
+        guard !rI.isEmpty, rI.count == rQ.count else { return [] }
+        var env = [Double](repeating: 0, count: rI.count)
+        for i in rI.indices {
+            env[i] = sqrt(rI[i] * rI[i] + rQ[i] * rQ[i])
+        }
+        return env
     }
 
     /// Pearson-like normalized template correlation. Computed offline, never in the audio callback.
@@ -401,6 +440,7 @@ public struct SelfMeasurement: Equatable, Sendable {
     public let ringingDetected: Bool
     public let ringingTailDB: Double?
     public let usedDirectSubtraction: Bool
+    public let detectionMode: EchoDetectionMode
     public var userPrompt: String? { status == .requestVision ? "Can I see it?" : nil }
 
     public init(
@@ -419,7 +459,8 @@ public struct SelfMeasurement: Equatable, Sendable {
         echoCandidates: [EchoCandidate] = [],
         ringingDetected: Bool = false,
         ringingTailDB: Double? = nil,
-        usedDirectSubtraction: Bool = false
+        usedDirectSubtraction: Bool = false,
+        detectionMode: EchoDetectionMode = .positiveCorrelationM0
     ) {
         self.status = status
         self.acousticDistanceMM = acousticDistanceMM
@@ -437,7 +478,21 @@ public struct SelfMeasurement: Equatable, Sendable {
         self.ringingDetected = ringingDetected
         self.ringingTailDB = ringingTailDB
         self.usedDirectSubtraction = usedDirectSubtraction
+        self.detectionMode = detectionMode
     }
+}
+
+/// Side-by-side audit record comparing M0 (positive Pearson) and M2 (analytic envelope)
+/// on the exact same unchanged recording (LA-ENVELOPE-DETECT-001).
+public struct EnvelopeComparisonResult: Equatable, Sendable {
+    public let m0: SelfMeasurement
+    public let m2: SelfMeasurement
+    public let decisionChanged: Bool
+    public let m0WasAmbiguous: Bool
+    public let convertedAmbiguousToConsistent: Bool
+    public let delayDeltaMS: Double?
+    public let distanceDeltaMM: Double?
+    public let auditNote: String
 }
 
 public enum ActiveMeasuringStick {
@@ -449,7 +504,8 @@ public enum ActiveMeasuringStick {
         operatorDistanceMM: Double?,
         phoneThermalState: String,
         distanceToleranceMM: Double = 30,
-        openAirReference: ProbeCapture? = nil
+        openAirReference: ProbeCapture? = nil,
+        detectionMode: EchoDetectionMode = .positiveCorrelationM0
     ) -> SelfMeasurement {
         func fail(
             _ reason: String,
@@ -475,7 +531,8 @@ public enum ActiveMeasuringStick {
                 echoCandidates: candidates,
                 ringingDetected: ringing.ringingDetected,
                 ringingTailDB: ringing.ringingTailDB,
-                usedDirectSubtraction: usedSub
+                usedDirectSubtraction: usedSub,
+                detectionMode: detectionMode
             )
         }
         guard phoneThermalState != "serious", phoneThermalState != "critical" else {
@@ -491,7 +548,21 @@ public enum ActiveMeasuringStick {
               distanceToleranceMM.isFinite, distanceToleranceMM > 0 else {
             return fail("TEMPERATURE_OR_DISTANCE_REFERENCE_MISSING")
         }
-        let rawCorrelations = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
+
+        let rawCorrelations: [Double]
+        switch detectionMode {
+        case .positiveCorrelationM0:
+            rawCorrelations = ProbeMath.correlations(capture: capture.samples, template: signal.samples)
+        case .analyticEnvelopeM2:
+            guard let quad = signal.quadratureSamples, quad.count == signal.samples.count else {
+                return fail("QUADRATURE_TEMPLATE_MISSING")
+            }
+            rawCorrelations = ProbeMath.analyticEnvelopeCorrelations(
+                capture: capture.samples,
+                inPhaseTemplate: signal.samples,
+                quadratureTemplate: quad
+            )
+        }
         guard !rawCorrelations.isEmpty else { return fail("INVALID_CAPTURE") }
         let sr = capture.sampleRate
         // Direct coupling search is restricted to the beginning of the capture after preroll.
@@ -520,7 +591,19 @@ public enum ActiveMeasuringStick {
             ) else {
                 return fail("DIRECT_SUBTRACTION_FAILED", directCorr: direct.correlation, ringing: ringing)
             }
-            echoCorrelations = ProbeMath.correlations(capture: sub.cleanedCapture.samples, template: signal.samples)
+            switch detectionMode {
+            case .positiveCorrelationM0:
+                echoCorrelations = ProbeMath.correlations(capture: sub.cleanedCapture.samples, template: signal.samples)
+            case .analyticEnvelopeM2:
+                guard let quad = signal.quadratureSamples, quad.count == signal.samples.count else {
+                    return fail("QUADRATURE_TEMPLATE_MISSING", directCorr: direct.correlation, ringing: ringing)
+                }
+                echoCorrelations = ProbeMath.analyticEnvelopeCorrelations(
+                    capture: sub.cleanedCapture.samples,
+                    inPhaseTemplate: signal.samples,
+                    quadratureTemplate: quad
+                )
+            }
             usedSub = true
         }
 
@@ -533,9 +616,14 @@ public enum ActiveMeasuringStick {
         guard lower <= upper else {
             return fail("ECHO_OUTSIDE_CAPTURE", vision: true, directCorr: direct.correlation, ringing: ringing, usedSub: usedSub)
         }
-        // LA-SELF-MEASURE-WAVEFORM-001 fix: suppress local sidelobes using compressed-pulse width (~sr / bandwidth)
-        // rather than 10% of chirp duration, preserving close multipath candidate detection for both 1 ms and 18 ms chirps.
-        let pulseExclusion = ProbeMath.compressedPulseWidthSamples(sampleRate: sr, bandwidthHz: signal.bandwidthHz)
+        // M0 keeps compressedPulseWidthSamples (~sr/BW) bit-for-bit; M2 uses envelopeExclusionSamples (>=10).
+        let pulseExclusion: Int
+        switch detectionMode {
+        case .positiveCorrelationM0:
+            pulseExclusion = ProbeMath.compressedPulseWidthSamples(sampleRate: sr, bandwidthHz: signal.bandwidthHz)
+        case .analyticEnvelopeM2:
+            pulseExclusion = ProbeMath.envelopeExclusionSamples(sampleRate: sr, bandwidthHz: signal.bandwidthHz)
+        }
         let echoes = ProbeMath.candidates(
             echoCorrelations,
             in: lower...upper,
@@ -583,7 +671,73 @@ public enum ActiveMeasuringStick {
             echoCandidates: echoes,
             ringingDetected: ringing.ringingDetected,
             ringingTailDB: ringing.ringingTailDB,
-            usedDirectSubtraction: usedSub
+            usedDirectSubtraction: usedSub,
+            detectionMode: detectionMode
+        )
+    }
+
+    /// Runs M0 and M2 side-by-side on the exact same unchanged recording, explicitly auditing
+    /// any decision change and flagging if an ambiguous M0 multipath case was converted to consistent.
+    public static func evaluateComparison(
+        capture: ProbeCapture,
+        signal: ProbeSignal,
+        calibration: ProbeCalibration,
+        roomTempC: Double?,
+        operatorDistanceMM: Double?,
+        phoneThermalState: String,
+        distanceToleranceMM: Double = 30,
+        openAirReference: ProbeCapture? = nil
+    ) -> EnvelopeComparisonResult {
+        let m0 = evaluate(
+            capture: capture,
+            signal: signal,
+            calibration: calibration,
+            roomTempC: roomTempC,
+            operatorDistanceMM: operatorDistanceMM,
+            phoneThermalState: phoneThermalState,
+            distanceToleranceMM: distanceToleranceMM,
+            openAirReference: openAirReference,
+            detectionMode: .positiveCorrelationM0
+        )
+        let m2 = evaluate(
+            capture: capture,
+            signal: signal,
+            calibration: calibration,
+            roomTempC: roomTempC,
+            operatorDistanceMM: operatorDistanceMM,
+            phoneThermalState: phoneThermalState,
+            distanceToleranceMM: distanceToleranceMM,
+            openAirReference: openAirReference,
+            detectionMode: .analyticEnvelopeM2
+        )
+        let changed = (m0.status != m2.status) || (m0.reason != m2.reason)
+        let m0Ambig = (m0.reason == "AMBIGUOUS_MULTIPATH_ECHO")
+        let convertedAmbig = m0Ambig && (m2.status == .consistent)
+        let delayDelta: Double? = {
+            guard let t0 = m0.observedEchoMS, let t2 = m2.observedEchoMS else { return nil }
+            return t2 - t0
+        }()
+        let distDelta: Double? = {
+            guard let d0 = m0.acousticDistanceMM, let d2 = m2.acousticDistanceMM else { return nil }
+            return d2 - d0
+        }()
+        let note: String
+        if convertedAmbig {
+            note = "AMBIGUOUS_M0_CONVERTED_TO_CONSISTENT_REQUIRES_REVIEW: M0=\(m0.reason) -> M2=\(m2.reason)"
+        } else if changed {
+            note = "DECISION_CHANGED: M0=\(m0.status.rawValue)(\(m0.reason)) -> M2=\(m2.status.rawValue)(\(m2.reason))"
+        } else {
+            note = "DECISION_UNCHANGED: \(m2.status.rawValue)(\(m2.reason))"
+        }
+        return EnvelopeComparisonResult(
+            m0: m0,
+            m2: m2,
+            decisionChanged: changed,
+            m0WasAmbiguous: m0Ambig,
+            convertedAmbiguousToConsistent: convertedAmbig,
+            delayDeltaMS: delayDelta,
+            distanceDeltaMM: distDelta,
+            auditNote: note
         )
     }
 }
