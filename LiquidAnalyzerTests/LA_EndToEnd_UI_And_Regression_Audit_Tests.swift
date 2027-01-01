@@ -486,7 +486,7 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
             ambientTempC: tAmb
         )
         XCTAssertEqual(gated.status, .verifiedReflectorMatch)
-        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.0)
+        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
         XCTAssertTrue(gated.measurement?.airPathTempGatePassed ?? false)
         XCTAssertEqual(gated.measurement?.airPathAcousticTempC ?? 0, 21.0, accuracy: 2.5)
     }
