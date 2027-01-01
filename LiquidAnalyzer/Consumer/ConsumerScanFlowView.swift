@@ -307,8 +307,9 @@ public struct ConsumerScanFlowView: View {
     private func resolveMeasuredWAV(for item: ConsumerScanItem) -> (url: URL?, data: Data?) {
         let mon = coordinator.waveformMonitorRecord(for: item)
         guard !mon.rxSamples.isEmpty else { return (nil, nil) }
+        let audibleSamples = LAUserLibraryStore.normalizeSamplesForAudiblePlayback(mon.rxSamples)
         let wavData = WaveAudioIngestion.encodePCM16WAV(
-            samples: mon.rxSamples,
+            samples: audibleSamples,
             sampleRate: Int(max(8_000.0, mon.sampleRateHz).rounded())
         )
         let tmpURL = FileManager.default.temporaryDirectory
@@ -410,6 +411,12 @@ public struct ConsumerScanFlowView: View {
             initialSuggestedName: frontPanelVM.activeSuggestedHint ?? "",
             measuredWAVURL: wav.url,
             authoritativeNote: noteLink,
+            onSpeakAnnouncement: { phrase in
+                coordinator.speakGuidedAnnouncement(phrase)
+            },
+            onStopAnnouncement: {
+                coordinator.stopVoiceAnnouncement()
+            },
             onChoice: { choice in
                 switch choice {
                 case .saveToLibrary(let chosenName, let molecule):

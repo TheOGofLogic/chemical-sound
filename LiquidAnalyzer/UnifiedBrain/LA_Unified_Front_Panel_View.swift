@@ -413,6 +413,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         activateSpeakerPlaybackSession()
         do {
             let player = try AVAudioPlayer(contentsOf: url)
+            player.volume = 1.0
             player.prepareToPlay()
             player.play()
             audioPlayer = player
@@ -446,6 +447,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 .appendingPathComponent("LA_FrontPanel_Note_\(note.existingNoteID).wav")
             try wav.write(to: tmpURL, options: .atomic)
             let player = try AVAudioPlayer(contentsOf: tmpURL)
+            player.volume = 1.0
             player.prepareToPlay()
             player.play()
             audioPlayer = player

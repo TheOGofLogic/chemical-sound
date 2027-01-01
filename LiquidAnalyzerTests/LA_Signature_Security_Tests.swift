@@ -1186,4 +1186,47 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         )
         XCTAssertNil(miss)
     }
+
+    func testFP12_PlaceholderCustomLiquidBlockedPlaybackNormalizedAndSpokenAnnouncementFormatted() throws {
+        // 1. Placeholder junk names ("Custom Liquid", "Unknown Liquid", "") must NEVER persist in My Library
+        XCTAssertTrue(LAUserLibraryStore.isPlaceholderJunkName("Custom Liquid"))
+        XCTAssertTrue(LAUserLibraryStore.isPlaceholderJunkName("Unknown Liquid"))
+        XCTAssertTrue(LAUserLibraryStore.isPlaceholderJunkName("   "))
+        XCTAssertFalse(LAUserLibraryStore.isPlaceholderJunkName("Hydrogen Peroxide"))
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LAUserLibraryStore(directoryURL: dir)
+        let junk = LAUserLibraryEntry(
+            displayName: "Custom Liquid",
+            formula: "Custom",
+            molecule3DKind: .unknown,
+            dominantPeakHz: 1640,
+            decayDBPerSec: 4200
+        )
+        _ = store.upsert(junk)
+        XCTAssertEqual(store.loadAll().count, 0, "Placeholder 'Custom Liquid' must never pollute My Liquid Library")
+
+        // 2. Quiet raw mic recording (-30 dBFS) normalizes cleanly for audible speaker playback
+        let quiet: [Float] = [0.01, -0.025, 0.015, -0.005]
+        let boosted = LAUserLibraryStore.normalizeSamplesForAudiblePlayback(quiet)
+        let peak = boosted.map { abs($0) }.max() ?? 0
+        XCTAssertEqual(peak, 0.78, accuracy: 0.01)
+
+        // 3. Spoken voice announcements clearly announce identified liquid OR "Liquid not identified"
+        let idSpeech = LAPostScanGuidedSheet.spokenAnnouncementText(
+            isIdentified: true,
+            identifiedTitle: "Hydrogen Peroxide",
+            distanceMM: 118.1
+        )
+        XCTAssertTrue(idSpeech.contains("Liquid identified: Hydrogen Peroxide"))
+        XCTAssertTrue(idSpeech.contains("118 millimeters"))
+
+        let unkSpeech = LAPostScanGuidedSheet.spokenAnnouncementText(
+            isIdentified: false,
+            identifiedTitle: "Unknown Liquid",
+            distanceMM: 118.1
+        )
+        XCTAssertTrue(unkSpeech.hasPrefix("Liquid not identified."))
+    }
 }

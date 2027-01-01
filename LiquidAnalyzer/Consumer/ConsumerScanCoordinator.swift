@@ -1017,6 +1017,12 @@ public final class ConsumerScanCoordinator: ObservableObject {
         speakPhrase(LibraryVoiceRecitationFormatter.recitationText(for: item))
     }
 
+    /// Speaks a guided consumer announcement (e.g. "Liquid identified: Hydrogen Peroxide" or "Liquid not identified")
+    /// cleanly through the iPhone speaker using `.playback` + `.spokenAudio`.
+    public func speakGuidedAnnouncement(_ phrase: String) {
+        speakPhrase(phrase)
+    }
+
     private func speakPhrase(_ phrase: String) {
         guard !phrase.isEmpty else { return }
         lastSpokenPhrase = phrase

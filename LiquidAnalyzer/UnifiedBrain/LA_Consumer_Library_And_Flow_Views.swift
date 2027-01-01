@@ -339,6 +339,30 @@ public final class LAUserLibraryStore: @unchecked Sendable {
     private let jsonURL: URL
     private let audioDirURL: URL
 
+    public static func isPlaceholderJunkName(_ name: String) -> Bool {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return key.isEmpty
+            || key == "custom liquid"
+            || key == "unknown"
+            || key == "unknown liquid"
+            || key == "liquid"
+            || key == "provisional"
+    }
+
+    /// Peak-normalizes raw microphone samples to -2 dBFS (0.78) strictly for audible speaker playback
+    /// without ever modifying stored DSP features or raw capture SHA-256 provenance.
+    public static func normalizeSamplesForAudiblePlayback(_ samples: [Float], targetPeak: Float = 0.78) -> [Float] {
+        guard !samples.isEmpty else { return [] }
+        var maxAmp: Float = 0
+        for s in samples {
+            let a = abs(s)
+            if a.isFinite && a > maxAmp { maxAmp = a }
+        }
+        guard maxAmp > 1e-6 else { return samples }
+        let gain = min(40.0, targetPeak / maxAmp)
+        return samples.map { max(-0.98, min(0.98, $0 * gain)) }
+    }
+
     public init(directoryURL: URL? = nil) {
         let base = directoryURL ?? {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -356,13 +380,21 @@ public final class LAUserLibraryStore: @unchecked Sendable {
         guard let data = try? Data(contentsOf: jsonURL) else { return [] }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode([LAUserLibraryEntry].self, from: data)) ?? []
+        let decoded = (try? dec.decode([LAUserLibraryEntry].self, from: data)) ?? []
+        let cleaned = decoded.filter { !Self.isPlaceholderJunkName($0.displayName) }
+        if cleaned.count != decoded.count {
+            persistUnlocked(cleaned)
+        }
+        return cleaned
     }
 
     @discardableResult
     public func upsert(_ entry: LAUserLibraryEntry, wavData: Data? = nil) -> LAUserLibraryEntry {
         lock.lock()
         defer { lock.unlock() }
+        guard !Self.isPlaceholderJunkName(entry.displayName) else {
+            return entry
+        }
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         var finalEntry = entry
         if let wavData, !wavData.isEmpty {
@@ -794,6 +826,7 @@ public struct LAMyLiquidLibraryView: View {
         activeAudioPlayer?.stop()
         activateSpeaker()
         if let player = try? AVAudioPlayer(contentsOf: url) {
+            player.volume = 1.0
             player.prepareToPlay()
             player.play()
             activeAudioPlayer = player
@@ -808,6 +841,7 @@ public struct LAMyLiquidLibraryView: View {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("LA_LibNote_\(UUID().uuidString).wav")
         if (try? wav.write(to: tmp, options: .atomic)) != nil,
            let player = try? AVAudioPlayer(contentsOf: tmp) {
+            player.volume = 1.0
             player.prepareToPlay()
             player.play()
             activeAudioPlayer = player
@@ -835,6 +869,8 @@ public struct LAPostScanGuidedSheet: View {
     public let initialSuggestedName: String
     public let measuredWAVURL: URL?
     public let authoritativeNote: LANoteLinkRecord?
+    public let onSpeakAnnouncement: (String) -> Void
+    public let onStopAnnouncement: () -> Void
     public let onChoice: (LAPostScanActionChoice) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -844,6 +880,7 @@ public struct LAPostScanGuidedSheet: View {
     @State private var helperBanner: String?
     @State private var audioPlayer: AVAudioPlayer?
     @State private var show3DFullSheet: Bool = false
+    @State private var didAnnounce: Bool = false
 
     private let quickPicks: [LAMolecule3DKind] = [
         .water, .hydrogenPeroxide, .oil, .vinegar, .saline, .milk, .coffee, .sucrose, .alcohol
@@ -858,6 +895,8 @@ public struct LAPostScanGuidedSheet: View {
         initialSuggestedName: String,
         measuredWAVURL: URL?,
         authoritativeNote: LANoteLinkRecord?,
+        onSpeakAnnouncement: @escaping (String) -> Void = { _ in },
+        onStopAnnouncement: @escaping () -> Void = {},
         onChoice: @escaping (LAPostScanActionChoice) -> Void
     ) {
         self.scanItem = scanItem
@@ -868,8 +907,25 @@ public struct LAPostScanGuidedSheet: View {
         self.initialSuggestedName = initialSuggestedName
         self.measuredWAVURL = measuredWAVURL
         self.authoritativeNote = authoritativeNote
+        self.onSpeakAnnouncement = onSpeakAnnouncement
+        self.onStopAnnouncement = onStopAnnouncement
         self.onChoice = onChoice
         self._nameInput = State(initialValue: isIdentified ? identifiedTitle : initialSuggestedName)
+    }
+
+    private var canSaveToLibrary: Bool {
+        let candidate = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !LAUserLibraryStore.isPlaceholderJunkName(candidate)
+    }
+
+    public static func spokenAnnouncementText(isIdentified: Bool, identifiedTitle: String, distanceMM: Double) -> String {
+        if isIdentified, !LAUserLibraryStore.isPlaceholderJunkName(identifiedTitle) {
+            if distanceMM > 0 {
+                return String(format: "Liquid identified: %@. Acoustic distance %.0f millimeters. Would you like to save it to your library?", identifiedTitle, distanceMM)
+            }
+            return "Liquid identified: \(identifiedTitle). Would you like to save it to your library?"
+        }
+        return "Liquid not identified. Scan a label, speak or type its name to save it, train the app, or reject it."
     }
 
     private var previewMolecule: LAMolecule3DKind {
@@ -900,14 +956,29 @@ public struct LAPostScanGuidedSheet: View {
                     // Top header bar
                     HStack {
                         Label(
-                            isIdentified ? "Liquid Identified" : "Unknown Liquid — Next Step",
-                            systemImage: isIdentified ? "checkmark.seal.fill" : "questionmark.circle.fill"
+                            isIdentified ? "Liquid Identified" : "Liquid Not Identified",
+                            systemImage: isIdentified ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
                         )
                         .font(.title3.weight(.heavy))
-                        .foregroundStyle(isIdentified ? Color(red: 0.16, green: 0.88, blue: 0.52) : Color(red: 0.96, green: 0.72, blue: 0.22))
+                        .foregroundStyle(isIdentified ? Color(red: 0.16, green: 0.88, blue: 0.52) : Color(red: 0.98, green: 0.62, blue: 0.22))
                         Spacer()
+                        Button {
+                            onSpeakAnnouncement(Self.spokenAnnouncementText(
+                                isIdentified: isIdentified,
+                                identifiedTitle: identifiedTitle,
+                                distanceMM: autoDistanceAndTemp.distanceMM
+                            ))
+                        } label: {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(8)
+                                .background(Circle().fill(Color.white.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
                         Button("Close") {
                             audioPlayer?.stop()
+                            onStopAnnouncement()
                             onChoice(.closeOnly)
                             dismiss()
                         }
@@ -1078,16 +1149,20 @@ public struct LAPostScanGuidedSheet: View {
                     VStack(spacing: 10) {
                         Button {
                             let cleanName = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let finalName = cleanName.isEmpty ? (isIdentified ? identifiedTitle : "Custom Liquid") : cleanName
+                            guard !LAUserLibraryStore.isPlaceholderJunkName(cleanName) else {
+                                helperBanner = "Please enter, speak, scan, or tap a liquid name above before saving."
+                                return
+                            }
                             audioPlayer?.stop()
-                            onChoice(.saveToLibrary(name: finalName, molecule: LAMolecule3DKind.resolve(title: finalName, formula: isIdentified ? identifiedFormula : nil)))
+                            onStopAnnouncement()
+                            onChoice(.saveToLibrary(name: cleanName, molecule: LAMolecule3DKind.resolve(title: cleanName, formula: isIdentified ? identifiedFormula : nil)))
                             dismiss()
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "plus.circle.fill")
                                     .font(.title3.weight(.bold))
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(isIdentified ? "Yes — Save to My Library" : "Save & Add to My Library")
+                                    Text(isIdentified ? "Yes — Save to My Library" : (canSaveToLibrary ? "Save '\(nameInput.trimmingCharacters(in: .whitespacesAndNewlines))' to Library" : "Enter a Liquid Name Above to Save"))
                                         .font(.headline.weight(.heavy))
                                     Text("Auto-saves acoustic signature, 3D model, distance & temp")
                                         .font(.caption2)
@@ -1101,7 +1176,9 @@ public struct LAPostScanGuidedSheet: View {
                             .background(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .fill(LinearGradient(
-                                        colors: [Color(red: 0.08, green: 0.78, blue: 0.44), Color(red: 0.04, green: 0.54, blue: 0.34)],
+                                        colors: canSaveToLibrary
+                                            ? [Color(red: 0.08, green: 0.78, blue: 0.44), Color(red: 0.04, green: 0.54, blue: 0.34)]
+                                            : [Color.gray.opacity(0.45), Color.gray.opacity(0.32)],
                                         startPoint: .leading,
                                         endPoint: .trailing
                                     ))
@@ -1197,6 +1274,23 @@ public struct LAPostScanGuidedSheet: View {
         .sheet(isPresented: $show3DFullSheet) {
             LAMolecular3DViewerSheet(initialMolecule: previewMolecule)
         }
+        .onAppear {
+            if !didAnnounce {
+                didAnnounce = true
+                let phrase = Self.spokenAnnouncementText(
+                    isIdentified: isIdentified,
+                    identifiedTitle: identifiedTitle,
+                    distanceMM: autoDistanceAndTemp.distanceMM
+                )
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                    onSpeakAnnouncement(phrase)
+                }
+            }
+        }
+        .onDisappear {
+            audioPlayer?.stop()
+            onStopAnnouncement()
+        }
     }
 
     private var temperatureSummaryText: String {
@@ -1232,17 +1326,27 @@ public struct LAPostScanGuidedSheet: View {
     }
 
     private func playMeasuredSound() {
-        guard let url = measuredWAVURL else { return }
+        guard let url = measuredWAVURL else {
+            helperBanner = "No recorded acoustic waveform available for this scan."
+            return
+        }
+        onStopAnnouncement()
         audioPlayer?.stop()
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
+        try? session.overrideOutputAudioPort(.none)
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
         #endif
-        if let p = try? AVAudioPlayer(contentsOf: url) {
+        do {
+            let p = try AVAudioPlayer(contentsOf: url)
+            p.volume = 1.0
             p.prepareToPlay()
             p.play()
             audioPlayer = p
+            helperBanner = "Playing recorded liquid acoustic sound..."
+        } catch {
+            helperBanner = "Unable to play acoustic sound: \(error.localizedDescription)"
         }
     }
 
@@ -1255,22 +1359,27 @@ public struct LAPostScanGuidedSheet: View {
             if case .found(let desc) = adapter.lookupNote(forCompositionKey: previewMolecule.canonicalReferenceID) {
                 freqs = desc.baseFrequenciesHz
             } else {
+                helperBanner = "Identify or name the liquid first to unlock its molecular note."
                 return
             }
         }
+        onStopAnnouncement()
         audioPlayer?.stop()
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
+        try? session.overrideOutputAudioPort(.none)
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
         #endif
-        let wav = LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(frequenciesHz: freqs, timbre: .warmBell, durationSeconds: 2.0)
+        let wav = LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(frequenciesHz: freqs, timbre: .warmBell, durationSeconds: 2.2)
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("LA_GuidedNote_\(UUID().uuidString).wav")
         if (try? wav.write(to: tmp, options: .atomic)) != nil,
            let p = try? AVAudioPlayer(contentsOf: tmp) {
+            p.volume = 1.0
             p.prepareToPlay()
             p.play()
             audioPlayer = p
+            helperBanner = "Playing molecular musical note..."
         }
     }
 }
