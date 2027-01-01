@@ -472,7 +472,7 @@ public struct LAMyLiquidLibraryView: View {
     }
 
     private func validatedCompilerRow(sig: AcousticSignature, molecule: LAMolecule3DKind) -> some View {
-        let noteDesc: LAMolecularNoteDescriptor? = {
+        let noteDesc: LAExistingNoteDescriptor? = {
             if case .found(let d) = noteLibrary.lookupNote(forCompositionKey: sig.chemicalRecordID) { return d }
             if case .found(let d) = noteLibrary.lookupNote(forCompositionKey: molecule.canonicalReferenceID) { return d }
             return nil
@@ -596,7 +596,7 @@ public struct LAMyLiquidLibraryView: View {
     }
 
     private func catalogReferenceRow(molecule: LAMolecule3DKind) -> some View {
-        let noteDesc: LAMolecularNoteDescriptor? = {
+        let noteDesc: LAExistingNoteDescriptor? = {
             if case .found(let d) = noteLibrary.lookupNote(forCompositionKey: molecule.canonicalReferenceID) { return d }
             return nil
         }()
