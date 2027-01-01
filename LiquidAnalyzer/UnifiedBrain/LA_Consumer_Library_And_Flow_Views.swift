@@ -70,18 +70,18 @@ public enum LAAcousticSensorAutoEstimator {
                     distanceMM = max(5.0, fit.predictDistanceMM(forEchoTimeMS: tof))
                     distanceUncMM = max(0.5, fit.residualStdErrorMM)
                     distSource = String(format: "Linear Regression Echo (TOF %.2f ms • R²=%.3f)", tof, fit.rSquared)
+                    if let knownD = expectedDist, knownD >= 20.0 {
+                        derivedAirTempC = LALinearRegressionWaveSensor.airTempFromKnownDistance(
+                            echoTimeMS: tof,
+                            hardwareLatencyMS: fit.hardwareLatencyMS,
+                            knownDistanceMM: knownD
+                        )
+                    }
                 } else {
                     let rawEchoMM = 0.5 * cAir * tof
                     distanceMM = rawEchoMM
                     distanceUncMM = max(1.5, rawEchoMM * 0.025)
                     distSource = String(format: "Auto Acoustic Echo (TOF %.2f ms)", tof)
-                }
-                if let knownD = expectedDist, knownD >= 20.0 {
-                    derivedAirTempC = LALinearRegressionWaveSensor.airTempFromKnownDistance(
-                        echoTimeMS: tof,
-                        hardwareLatencyMS: regFit?.hardwareLatencyMS ?? 0.0,
-                        knownDistanceMM: knownD
-                    )
                 }
             } else if let opDist = operatorDistanceMM, opDist.isFinite, opDist > 0 {
                 distanceMM = opDist

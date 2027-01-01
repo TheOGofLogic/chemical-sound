@@ -253,12 +253,34 @@ public enum LALinearRegressionWaveSensor {
                 }
             }
             template = Array(tx[txStart..<(txStart + usable)])
-            // Compute normalized cross-correlation envelope around the direct arrival window
             let searchLimit = min(rxSamples.count - usable, Int((0.06 * sampleRate).rounded()) + usable)
-            let corr = normalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
-            directLagIndex = argmaxAbs(corr)
+            // Step 1: Locate direct-path arrival via signed cross-correlation
+            let directCorr = signedNormalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
+            directLagIndex = argmaxAbs(directCorr)
+
+            // Step 2: Direct-path cancellation (subtract scaled TX replica from RX) so echo peaks have zero direct-lobe bias
+            var residualRX = rxSamples
+            if directLagIndex >= 0 && directLagIndex + usable <= residualRX.count {
+                var dot = 0.0
+                var tEnergy = 0.0
+                for j in 0..<usable {
+                    let tv = Double(template[j])
+                    dot += Double(residualRX[directLagIndex + j]) * tv
+                    tEnergy += tv * tv
+                }
+                if tEnergy > 1e-12 {
+                    let alpha = Float(dot / tEnergy)
+                    for j in 0..<usable {
+                        residualRX[directLagIndex + j] -= alpha * template[j]
+                    }
+                }
+            }
+
+            // Step 3: Matched-filter cross-correlation on direct-cancelled residual RX
+            let echoCorr = signedNormalizedCrossCorrelation(rx: residualRX, template: template, maxLag: max(1, searchLimit))
+            let absEchoCorr = echoCorr.map { abs($0) }
             return extractEchoPeaks(
-                corr: corr,
+                corr: absEchoCorr,
                 directLag: directLagIndex,
                 sampleRate: sampleRate,
                 minDelayMS: minDelayMS,
@@ -411,7 +433,7 @@ public enum LALinearRegressionWaveSensor {
 
     // MARK: - Internal DSP Helpers
 
-    private static func normalizedCrossCorrelation(
+    private static func signedNormalizedCrossCorrelation(
         rx: [Float],
         template: [Float],
         startLag: Int = 0,
@@ -438,17 +460,27 @@ public enum LALinearRegressionWaveSensor {
                 rEnergy += rv * rv
             }
             let denom = tNorm * max(1e-9, sqrt(rEnergy))
-            out[lag - startLag] = abs(dot) / denom
+            out[lag - startLag] = dot / denom
         }
         return out
+    }
+
+    private static func normalizedCrossCorrelation(
+        rx: [Float],
+        template: [Float],
+        startLag: Int = 0,
+        maxLag: Int
+    ) -> [Double] {
+        signedNormalizedCrossCorrelation(rx: rx, template: template, startLag: startLag, maxLag: maxLag).map { abs($0) }
     }
 
     private static func argmaxAbs(_ arr: [Double]) -> Int {
         var bestIdx = 0
         var bestVal = -1.0
         for i in 0..<arr.count {
-            if arr[i] > bestVal {
-                bestVal = arr[i]
+            let a = abs(arr[i])
+            if a > bestVal {
+                bestVal = a
                 bestIdx = i
             }
         }
