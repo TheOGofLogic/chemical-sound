@@ -2,24 +2,25 @@ import AVFAudio
 import Foundation
 import SwiftUI
 
-// LA-FRONT-PANEL-001 | Redesigned Liquid Analyzer Main Panel (Antigravity Concept C v2)
+// LA-FRONT-PANEL-001 | Build 58 Redesigned Liquid Analyzer Main Panel (Copilot Layout + Real 3D + Distance & Acoustic Thermometer)
 //
-// Preserves all 3 core scan modes (1 Scan, 20 Scans Repeatability, Train Scan) while adding:
-//   1. "Tell the Brain (Optional Hint)": Type liquid name, Speak name (Ears via LAAudioLease),
-//      Scan Label/Barcode (Eyes), or Unknown Liquid — strictly advisory, never overrides physics.
-//   2. Dedicated "Measure Acoustic Distance & Temp" button + instrument readout displaying:
-//      - Acoustic Distance (mm ± uncertainty, direct-path echo measurement)
-//      - Acoustic Temperature (°C ± °C derived from acoustic propagation/liquid response —
-//        explicitly NOT ambient room air temperature, preserving LA-THERM-STAT-001 separation).
-//   3. Honest v1.1.0 / LA-SECURE-SENSOR-001 Typed Outcomes:
-//      LIQUID_IDENTIFIED (verified live probe), SIGNATURE_MATCH (WAV replay),
-//      NOTE_MATCH (musical-note replay), or PROVISIONAL / UNKNOWN (never auto-enrolled).
-//   4. Dual Audio Exploration ("Choose What to Hear"):
-//      - Hear Liquid Acoustic Sound (stored raw measured acoustic WAV)
-//      - Hear Musical Note (authoritative note from read-only Existing Molecular Note Library)
-//      - View 3D Molecular Reference (strictly separated from future 3D acoustic reconstruction).
-//   5. Isolated additive view in UnifiedBrain/ — zero edits to frozen Builds 53–56, Info.plist,
-//      Compiler/, or Consumer/ until PI explicitly authorizes Build 57 wiring.
+// Matches the approved Copilot main-panel aesthetic & layout while adding ONLY:
+//   - Acoustic Distance control & readout (mm ± unc)
+//   - Acoustic Thermometer control & fail-closed liquid-temperature readout
+//     (Estimated Liquid Temp + Temperature Status: Measured / Estimated / Unavailable — never ambient air)
+//
+// Every control on the screen is fully wired & functional:
+//   - Top Nav Bar (Analyze | Library | Learn / Train | History | 3D View) + Info & Settings buttons
+//   - Tell the Brain (Type Name + always-visible input, Speak Name via SFSpeechRecognizer + LAAudioLease,
+//     Scan Label / Barcode via live iOS Camera + Vision OCR/Barcode, or Unknown Liquid)
+//   - Choose Scan Mode (1 Scan | 20 Scans | Train Scan) + mode info sheet
+//   - Acoustic Distance & Acoustic Thermometer strip
+//   - Analyze the Liquid (glossy 3D glass beaker + glowing emerald Scan Liquid CTA)
+//   - Always-visible Results & Actions panel with REAL live rotating 3D SceneKit molecular graphic,
+//     Explore the Liquid (Hear Liquid Acoustic Sound | Hear Musical Note | View 3D Model),
+//     and bottom action row (Confirm & Save | View Scan Data | Add to Library).
+//
+// Preserves Builds 51–57 tags, frozen CompilerValidationPolicy, and read-only Molecular Note Library untouched.
 
 // MARK: - Front Panel Modes & Models
 
@@ -48,18 +49,28 @@ public enum LAFrontPanelScanMode: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    public var subtitle: String {
+    public var primarySubtitle: String {
         switch self {
-        case .singleScan: return "Quick Assessment"
-        case .repeatability20x: return "Repeatability Avg"
-        case .trainScan: return "Validation Queue"
+        case .singleScan: return "Quick ID"
+        case .repeatability20x: return "High-Confidence Avg"
+        case .trainScan: return "Learn & Add to Library"
         }
     }
 
+    public var secondarySubtitle: String {
+        switch self {
+        case .singleScan: return "(Single Measure)"
+        case .repeatability20x: return "(Reduced Uncertainty)"
+        case .trainScan: return "(Multiple Captures)"
+        }
+    }
+
+    public var subtitle: String { primarySubtitle }
+
     public var iconName: String {
         switch self {
-        case .singleScan: return "waveform"
-        case .repeatability20x: return "repeat.circle.fill"
+        case .singleScan: return "flask"
+        case .repeatability20x: return "flask.fill"
         case .trainScan: return "graduationcap.fill"
         }
     }
@@ -71,8 +82,7 @@ public enum LAFrontPanelAudioChoice: String, Equatable, Sendable {
     case molecularMusicalNote
 }
 
-/// Explicit status for liquid temperature readout — preserves air-vs-liquid separation (Copilot audit).
-/// An air-path acoustic distance measurement NEVER automatically establishes liquid temperature.
+/// Explicit status for liquid temperature readout — preserves air-vs-liquid separation.
 public enum LALiquidTemperatureStatus: String, Codable, Equatable, Sendable {
     case measured = "Measured"
     case estimated = "Estimated"
@@ -80,9 +90,7 @@ public enum LALiquidTemperatureStatus: String, Codable, Equatable, Sendable {
 }
 
 /// Acoustic distance & strictly gated liquid-temperature readout.
-/// Enforces fail-closed scientific invariants:
-///   - Air-path distance measurement (`isAirPathOnly == true`) forces `estimatedLiquidTempC = nil` and `.unavailable`.
-///   - `.estimated` requires `isValidatedLiquidTempEstimator == true`; unvalidated estimators fail closed to `.unavailable`.
+/// Air-path distance alone NEVER establishes liquid temperature; unvalidated estimators fail closed to `.unavailable`.
 public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
     public let distanceMM: Double
     public let distanceUncertaintyMM: Double
@@ -112,8 +120,6 @@ public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
         self.provenanceLabel = provenanceLabel
         self.measuredAt = measuredAt
 
-        // Fail-closed invariant: air-path travel alone NEVER establishes liquid temperature,
-        // and unvalidated estimators NEVER display an estimated liquid temperature.
         if isAirPathOnly {
             self.estimatedLiquidTempC = nil
             self.estimatedLiquidTempUncertaintyC = nil
@@ -186,9 +192,13 @@ public struct LAFrontPanelResultState: Equatable, Sendable {
     public var canPlayMusicalNote: Bool {
         authoritativeNote != nil && !(authoritativeNote?.authoritativeFrequenciesHz.isEmpty ?? true)
     }
+
+    public var resolvedMolecule3D: LAMolecule3DKind {
+        LAMolecule3DKind.resolve(title: displayTitle, formula: formulaDisplay)
+    }
 }
 
-// MARK: - ViewModel (Test-Verifiable State, Acoustic Distance/Temp, & Dual Audio Choice)
+// MARK: - ViewModel (Test-Verifiable State, Real Speaker Audio Playback, Distance & Acoustic Thermometer)
 
 @MainActor
 public final class LAUnifiedFrontPanelViewModel: ObservableObject {
@@ -206,6 +216,9 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
     @Published public var latestResult: LAFrontPanelResultState?
     @Published public var validatedLibraryCount: Int = 0
     @Published public var show3DReferenceSheet: Bool = false
+    @Published public var showInfoSheet: Bool = false
+    @Published public var showScanModeInfoSheet: Bool = false
+    @Published public var showThermometerSheet: Bool = false
 
     private let audioLease: LAAudioLease
     private let noteLibrary: LAExistingNoteLibraryLookup
@@ -235,12 +248,56 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Unified text box binding shown directly inside "Tell the Brain" just like Copilot's design.
+    public var unifiedHintText: String {
+        get {
+            switch selectedInputMethod {
+            case .unknown: return typedLiquidHint
+            case .typed: return typedLiquidHint
+            case .spoken: return spokenTranscript
+            case .labelBarcode: return scannedLabelHint
+            }
+        }
+        set {
+            typedLiquidHint = newValue
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                selectedInputMethod = .unknown
+            } else {
+                selectedInputMethod = .typed
+            }
+        }
+    }
+
+    public var active3DMolecule: LAMolecule3DKind {
+        if let res = latestResult {
+            return res.resolvedMolecule3D
+        }
+        if let hint = activeSuggestedHint {
+            return LAMolecule3DKind.resolve(title: hint, formula: nil)
+        }
+        return .water
+    }
+
     public func selectUnknownLiquid() {
         selectedInputMethod = .unknown
         typedLiquidHint = ""
         spokenTranscript = ""
         scannedLabelHint = ""
         statusBanner = "Set to Unknown Liquid (no pre-scan hint)."
+    }
+
+    public func applyLabelScanResult(_ scan: LALabelScanResult) {
+        selectedInputMethod = .labelBarcode
+        let label = scan.suggestedLiquidHint ?? scan.rawText
+        scannedLabelHint = label
+        typedLiquidHint = label
+        if let bc = scan.barcodePayload, !bc.isEmpty {
+            statusBanner = "Eyes scanned label/barcode (\(bc)): \"\(label)\" — optional hint only."
+        } else if !label.isEmpty {
+            statusBanner = "Eyes read label: \"\(label)\" — optional hint only."
+        } else {
+            statusBanner = "No readable label text detected — you can type or choose Unknown Liquid."
+        }
     }
 
     /// Captures a spoken liquid hint via Ears under the exclusive `LAAudioLease`.
@@ -257,6 +314,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 statusBanner = "No speech detected — you can type the liquid name or choose Unknown."
             } else {
                 spokenTranscript = text
+                typedLiquidHint = text
                 statusBanner = "Heard \"\(text)\" (saved as suggested hint only — not a verified result)."
             }
         } catch {
@@ -266,8 +324,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         await audioLease.end(.voiceListening)
     }
 
-    /// Measures acoustic distance and acoustic temperature (strictly excluding ambient air temperature)
-    /// under the exclusive `LAAudioLease`.
+    /// Measures acoustic distance and strictly gated liquid temperature under the exclusive `LAAudioLease`.
     public func measureAcousticDistanceAndTemperature(
         using measurementClosure: @Sendable () async throws -> LAAcousticDistanceAndTempReading
     ) async {
@@ -293,12 +350,42 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 tempSummary
             )
         } catch {
-            // Never retain an old temperature reading when a new probe fails (Copilot Rec #1).
             acousticDistanceAndTemp = nil
             statusBanner = "Acoustic distance probe failed — Estimated Liquid Temp: Unavailable."
         }
         isMeasuringDistance = false
         await audioLease.end(.acousticCapture)
+    }
+
+    /// Records a qualified direct liquid temperature reading or validated estimator value from the Acoustic Thermometer sheet.
+    public func recordQualifiedLiquidTemperature(tempC: Double?, uncertaintyC: Double?, status: LALiquidTemperatureStatus, validatedEstimator: Bool) {
+        let distMM = acousticDistanceAndTemp?.distanceMM ?? 0.0
+        let distUnc = acousticDistanceAndTemp?.distanceUncertaintyMM ?? 0.0
+        let reading = LAAcousticDistanceAndTempReading(
+            distanceMM: distMM,
+            distanceUncertaintyMM: distUnc,
+            estimatedLiquidTempC: tempC,
+            estimatedLiquidTempUncertaintyC: uncertaintyC,
+            temperatureStatus: status,
+            isValidatedLiquidTempEstimator: validatedEstimator,
+            isAirPathOnly: false,
+            provenanceLabel: status == .measured ? "Qualified Liquid Probe" : (status == .estimated ? "Validated Acoustic Thermal Estimator" : "Unavailable")
+        )
+        acousticDistanceAndTemp = reading
+        if let t = reading.estimatedLiquidTempC, reading.temperatureStatus != .unavailable {
+            statusBanner = String(format: "Liquid Temp recorded: %.1f °C (%@).", t, reading.temperatureStatus.rawValue)
+        } else {
+            statusBanner = "Temperature Status: Unavailable (air-path/ambient excluded)."
+        }
+    }
+
+    private func activateSpeakerPlaybackSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.overrideOutputAudioPort(.none)
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+        #endif
     }
 
     /// Plays the stored raw measured acoustic WAV recording (User Choice #1).
@@ -308,10 +395,11 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
             return
         }
         guard let url = latestResult?.measuredWAVURL else {
-            statusBanner = "No stored acoustic waveform available yet. Run a scan first."
+            statusBanner = "No stored acoustic waveform yet — tap Scan Liquid first."
             return
         }
         stopAudioPlayback()
+        activateSpeakerPlaybackSession()
         do {
             let player = try AVAudioPlayer(contentsOf: url)
             player.prepareToPlay()
@@ -332,15 +420,16 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         }
         guard let note = latestResult?.authoritativeNote,
               !note.authoritativeFrequenciesHz.isEmpty else {
-            statusBanner = "No authoritative molecular note available — musical playback stays silent."
+            statusBanner = "No authoritative molecular note linked yet — identify a liquid first."
             return
         }
         stopAudioPlayback()
+        activateSpeakerPlaybackSession()
         do {
             let wav = LAMusicalReplayRecognizer.synthesizeNotePlaybackWAV(
                 frequenciesHz: note.authoritativeFrequenciesHz,
                 timbre: .warmBell,
-                durationSeconds: 1.8
+                durationSeconds: 2.2
             )
             let tmpURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("LA_FrontPanel_Note_\(note.existingNoteID).wav")
@@ -362,9 +451,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         activeAudioPlayback = .none
     }
 
-    /// Applies a typed `LASecureDecisionOutcome` using ONLY the current scan's validated liquid-temperature
-    /// estimator or qualified liquid thermometer. NEVER retains a stale previous temperature reading when
-    /// the current estimator returns `.unavailable` (Copilot Rec #1).
+    /// Applies a typed `LASecureDecisionOutcome`, clearing any stale temperature when `.unavailable`.
     public func applySecureOutcome(
         _ outcome: LASecureDecisionOutcome,
         measuredWAVURL: URL?,
@@ -382,7 +469,6 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
             resolvedTemp = t
             resolvedUnc = estimatedLiquidTempUncertaintyC
         } else {
-            // Fail closed: clear stale temperature rather than retaining an old reading.
             resolvedStatus = .unavailable
             resolvedTemp = nil
             resolvedUnc = nil
@@ -411,7 +497,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
                 temperatureStatus: resolvedStatus,
                 liquidTempSourceLabel: resolvedStatus == .unavailable ? "Temperature Status: Unavailable" : liquidTempSourceLabel,
                 acousticDistanceMM: distMM,
-                acousticStatusSummary: "Verified Live Probe • Predictive Brain Accepted",
+                acousticStatusSummary: "Verified Live Probe • Matched",
                 measuredWAVURL: measuredWAVURL,
                 authoritativeNote: noteLink,
                 suggestedUserHint: activeSuggestedHint,
@@ -496,9 +582,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
         }
     }
 
-    /// Prepares a quarantined training-queue submission from `Train Scan` mode (Copilot Rec #3).
-    /// Strictly preserves `enrolledInClassifier = false` and `identityStatus = .provisional` so a
-    /// user-entered liquid name never bypasses the existing compiler validation queue.
+    /// Quarantined training/memory record — never auto-enrolls user-entered names into validated classifier.
     public func makeQuarantinedTrainSubmission(
         sampleID: String = UUID().uuidString,
         acousticProvenanceSHA256: String?
@@ -519,7 +603,7 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
     }
 }
 
-// MARK: - Redesigned Front Panel View (Antigravity Concept C v2 — Dark Acoustic Glass)
+// MARK: - Copilot-Matched Glowing Main Panel View (with Real 3D SceneKit + Distance & Acoustic Thermometer)
 
 public struct LAUnifiedFrontPanelView: View {
     @ObservedObject public var viewModel: LAUnifiedFrontPanelViewModel
@@ -528,7 +612,14 @@ public struct LAUnifiedFrontPanelView: View {
     public let onTriggerVoiceHint: () -> Void
     public let onTriggerLabelScan: () -> Void
     public let onConfirmAndSave: () -> Void
+    public let onViewScanData: () -> Void
+    public let onAddToLibrary: () -> Void
     public let onOpenLibrary: () -> Void
+    public let onOpenLearn: () -> Void
+    public let onOpenHistory: () -> Void
+    public let onOpenSettings: () -> Void
+
+    @FocusState private var isHintFieldFocused: Bool
 
     public init(
         viewModel: LAUnifiedFrontPanelViewModel,
@@ -537,7 +628,12 @@ public struct LAUnifiedFrontPanelView: View {
         onTriggerVoiceHint: @escaping () -> Void = {},
         onTriggerLabelScan: @escaping () -> Void = {},
         onConfirmAndSave: @escaping () -> Void = {},
-        onOpenLibrary: @escaping () -> Void = {}
+        onViewScanData: @escaping () -> Void = {},
+        onAddToLibrary: @escaping () -> Void = {},
+        onOpenLibrary: @escaping () -> Void = {},
+        onOpenLearn: @escaping () -> Void = {},
+        onOpenHistory: @escaping () -> Void = {},
+        onOpenSettings: @escaping () -> Void = {}
     ) {
         self.viewModel = viewModel
         self.onTriggerScan = onTriggerScan
@@ -545,277 +641,394 @@ public struct LAUnifiedFrontPanelView: View {
         self.onTriggerVoiceHint = onTriggerVoiceHint
         self.onTriggerLabelScan = onTriggerLabelScan
         self.onConfirmAndSave = onConfirmAndSave
+        self.onViewScanData = onViewScanData
+        self.onAddToLibrary = onAddToLibrary
         self.onOpenLibrary = onOpenLibrary
+        self.onOpenLearn = onOpenLearn
+        self.onOpenHistory = onOpenHistory
+        self.onOpenSettings = onOpenSettings
     }
 
-    private var accentCyan: Color { Color(red: 0.16, green: 0.78, blue: 0.96) }
-    private var accentGreen: Color { Color(red: 0.12, green: 0.78, blue: 0.48) }
-    private var accentPurple: Color { Color(red: 0.54, green: 0.38, blue: 0.96) }
-    private var accentAmber: Color { Color(red: 0.98, green: 0.68, blue: 0.22) }
-    private var cardSurface: Color { Color(red: 0.08, green: 0.13, blue: 0.24).opacity(0.92) }
+    // Luminous Copilot Navy-Blue Glass Palette
+    private var glowCyan: Color { Color(red: 0.22, green: 0.80, blue: 1.00) }
+    private var glowBlue: Color { Color(red: 0.14, green: 0.56, blue: 0.96) }
+    private var glowGreen: Color { Color(red: 0.20, green: 0.88, blue: 0.52) }
+    private var glowPurple: Color { Color(red: 0.56, green: 0.38, blue: 0.96) }
+    private var glowAmber: Color { Color(red: 0.98, green: 0.72, blue: 0.24) }
+    private var cardFillTop: Color { Color(red: 0.06, green: 0.15, blue: 0.29).opacity(0.92) }
+    private var cardFillBottom: Color { Color(red: 0.04, green: 0.10, blue: 0.21).opacity(0.95) }
 
     public var body: some View {
         ZStack {
+            // Deep oceanic futuristic lab gradient matching Copilot's backdrop
             LinearGradient(
                 colors: [
-                    Color(red: 0.03, green: 0.06, blue: 0.14),
-                    Color(red: 0.05, green: 0.09, blue: 0.20),
-                    Color(red: 0.03, green: 0.05, blue: 0.12)
+                    Color(red: 0.02, green: 0.07, blue: 0.16),
+                    Color(red: 0.04, green: 0.12, blue: 0.25),
+                    Color(red: 0.02, green: 0.06, blue: 0.14)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
 
-            ScrollView {
-                VStack(spacing: 14) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
                     headerBar
+                    topNavigationStrip
                     tellTheBrainCard
-                    acousticDistanceAndTempCard
-                    scanModeCard
-                    primaryScanHeroButton
-                    if let result = viewModel.latestResult {
-                        resultsAndExploreCard(result)
-                    } else {
-                        awaitingScanPlaceholderCard
-                    }
-                    footerStatusBar
+                    chooseScanModeCard
+                    acousticDistanceAndThermometerBar
+                    analyzeTheLiquidCard
+                    resultsAndActionsCard
+                    bottomStatusBar
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 22)
             }
         }
         .sheet(isPresented: $viewModel.show3DReferenceSheet) {
-            molecular3DReferenceSheet
+            LAMolecular3DViewerSheet(initialMolecule: viewModel.active3DMolecule)
+        }
+        .sheet(isPresented: $viewModel.showInfoSheet) {
+            aboutBrainInfoSheet
+        }
+        .sheet(isPresented: $viewModel.showScanModeInfoSheet) {
+            scanModeInfoSheet
+        }
+        .sheet(isPresented: $viewModel.showThermometerSheet) {
+            LAAcousticThermometerSheet(viewModel: viewModel)
         }
     }
 
-    // MARK: - Header
+    // MARK: - Top Header Bar (Logo + Title + The Brain Ready + Info + Gear)
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            // Glowing Water-Drop Acoustic Logo
             ZStack {
                 Circle()
-                    .fill(accentCyan.opacity(0.18))
-                    .frame(width: 44, height: 44)
+                    .fill(glowCyan.opacity(0.16))
+                    .frame(width: 40, height: 40)
                 Image(systemName: "drop.degreesign.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(accentCyan)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(
+                        LinearGradient(colors: [glowCyan, glowBlue], startPoint: .top, endPoint: .bottom)
+                    )
+                    .shadow(color: glowCyan.opacity(0.65), radius: 6)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Liquid Analyzer")
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Acoustic • Distance • Acoustic Temp • Eyes • Ears")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.68))
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .top, spacing: 2) {
+                    Text("Liquid Analyzer")
+                        .font(.system(size: 20, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("™")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .offset(y: 2)
+                }
+                Text("Acoustic • Thermal • Visual • Voice • Learning")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
             }
-            Spacer()
+
+            Spacer(minLength: 4)
+
+            // "The Brain / Ready" Pill
             HStack(spacing: 6) {
-                Circle()
-                    .fill((viewModel.isScanning || viewModel.isMeasuringDistance) ? Color.orange : accentGreen)
-                    .frame(width: 8, height: 8)
-                Text(viewModel.isScanning ? "Scanning" : (viewModel.isMeasuringDistance ? "Ranging" : "Brain Ready"))
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.9))
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(glowCyan)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("The Brain")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(brainStatusText)
+                        .font(.system(size: 9.5, weight: .heavy))
+                        .foregroundStyle(brainStatusColor)
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(red: 0.05, green: 0.14, blue: 0.27))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(glowCyan.opacity(0.55), lineWidth: 1)
+                    )
+            )
+
+            Button { viewModel.showInfoSheet = true } label: {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+            .buttonStyle(.plain)
         }
     }
 
-    // MARK: - 1. Tell the Brain (Optional Hint)
+    private var brainStatusText: String {
+        if viewModel.isScanning { return "Scanning" }
+        if viewModel.isListeningForVoiceHint { return "Listening" }
+        if viewModel.isMeasuringDistance { return "Ranging" }
+        return "Ready"
+    }
+
+    private var brainStatusColor: Color {
+        (viewModel.isScanning || viewModel.isListeningForVoiceHint || viewModel.isMeasuringDistance)
+            ? glowAmber
+            : glowGreen
+    }
+
+    // MARK: - Top 5-Button Navigation Strip (Analyze | Library | Learn / Train | History | 3D View)
+
+    private var topNavigationStrip: some View {
+        HStack(spacing: 7) {
+            topNavButton(title: "Analyze", icon: "flask", active: true, action: {})
+            topNavButton(title: "Library", icon: "square.stack.3d.up", active: false, action: onOpenLibrary)
+            topNavButton(title: "Learn / Train", icon: "book", active: false, action: onOpenLearn)
+            topNavButton(title: "History", icon: "clock", active: false, action: onOpenHistory)
+            topNavButton(title: "3D View", icon: "cube", active: false, action: { viewModel.show3DReferenceSheet = true })
+        }
+    }
+
+    private func topNavButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .foregroundStyle(active ? .white : .white.opacity(0.82))
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: active
+                                ? [glowBlue.opacity(0.55), Color(red: 0.05, green: 0.24, blue: 0.48)]
+                                : [Color(red: 0.07, green: 0.16, blue: 0.30), Color(red: 0.04, green: 0.11, blue: 0.22)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(active ? glowCyan : glowCyan.opacity(0.28), lineWidth: active ? 1.8 : 1)
+                    )
+                    .shadow(color: active ? glowCyan.opacity(0.40) : .clear, radius: 6)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Section 1: Tell the Brain (Optional)
 
     private var tellTheBrainCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                stepBadge("1")
+            HStack(spacing: 7) {
+                stepCircle("1")
                 Text("Tell the Brain")
-                    .font(.subheadline.weight(.bold))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("(Optional Hint)")
-                    .font(.caption)
-                    .foregroundStyle(accentCyan)
+                Text("(Optional)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(glowCyan)
                 Spacer()
-                if viewModel.selectedInputMethod != .unknown {
-                    Button("Clear") {
-                        viewModel.selectUnknownLiquid()
-                    }
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(accentCyan)
+                if let banner = viewModel.statusBanner {
+                    Text(banner)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(glowCyan)
+                        .lineLimit(1)
+                        .frame(maxWidth: 165, alignment: .trailing)
                 }
             }
 
             HStack(spacing: 8) {
-                ForEach(LAFrontPanelInputMethod.allCases) { method in
-                    let isSelected = viewModel.selectedInputMethod == method
-                    Button {
-                        viewModel.selectedInputMethod = method
-                        if method == .spoken {
-                            onTriggerVoiceHint()
-                        } else if method == .labelBarcode {
-                            onTriggerLabelScan()
-                        } else if method == .unknown {
-                            viewModel.selectUnknownLiquid()
-                        }
-                    } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: method.iconName)
-                                .font(.system(size: 15, weight: .semibold))
-                            Text(method == .unknown ? "Unknown" : method.rawValue.replacingOccurrences(of: " Name", with: ""))
-                                .font(.caption2.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.70))
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(isSelected ? accentCyan.opacity(0.28) : Color.white.opacity(0.06))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(isSelected ? accentCyan : Color.white.opacity(0.10), lineWidth: 1.2)
-                                )
+                // Left container: Type / Speak / Scan Label + Always-visible input box
+                VStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        hintMethodChip(
+                            title: "Type Name",
+                            icon: "keyboard",
+                            selected: viewModel.selectedInputMethod == .typed,
+                            accent: glowCyan,
+                            action: {
+                                viewModel.selectedInputMethod = .typed
+                                isHintFieldFocused = true
+                            }
+                        )
+                        hintMethodChip(
+                            title: viewModel.isListeningForVoiceHint ? "Listening..." : "Speak Name",
+                            icon: "mic.fill",
+                            selected: viewModel.selectedInputMethod == .spoken,
+                            accent: glowPurple,
+                            action: {
+                                viewModel.selectedInputMethod = .spoken
+                                onTriggerVoiceHint()
+                            }
+                        )
+                        hintMethodChip(
+                            title: "Scan Label / Barcode",
+                            icon: "barcode.viewfinder",
+                            selected: viewModel.selectedInputMethod == .labelBarcode,
+                            accent: glowCyan,
+                            action: {
+                                viewModel.selectedInputMethod = .labelBarcode
+                                onTriggerLabelScan()
+                            }
                         )
                     }
-                    .buttonStyle(.plain)
-                }
-            }
 
-            if viewModel.selectedInputMethod == .typed {
-                TextField("Type possible liquid (e.g., Water, Milk, Oil)...", text: $viewModel.typedLiquidHint)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.subheadline)
-            } else if viewModel.selectedInputMethod == .spoken {
-                HStack(spacing: 8) {
-                    Image(systemName: viewModel.isListeningForVoiceHint ? "waveform" : "mic.fill")
-                        .foregroundStyle(accentPurple)
-                    Text(
-                        viewModel.spokenTranscript.isEmpty
-                            ? (viewModel.isListeningForVoiceHint ? "Listening for liquid name..." : "Tap Speak to name the unknown liquid")
-                            : "Heard: \"\(viewModel.spokenTranscript)\""
+                    // Always-visible light input box matching Copilot's layout
+                    TextField(
+                        "e.g., Milk, Water, Oil ...",
+                        text: Binding(
+                            get: { viewModel.unifiedHintText },
+                            set: { viewModel.unifiedHintText = $0 }
+                        )
                     )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    Spacer()
-                }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(accentPurple.opacity(0.16)))
-            } else if viewModel.selectedInputMethod == .labelBarcode {
-                HStack(spacing: 8) {
-                    Image(systemName: "barcode.viewfinder")
-                        .foregroundStyle(accentCyan)
-                    Text(
-                        viewModel.scannedLabelHint.isEmpty
-                            ? "Tap Scan Label to capture product label or barcode with Eyes"
-                            : "Eyes label hint: \(viewModel.scannedLabelHint)"
+                    .focused($isHintFieldFocused)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(red: 0.12, green: 0.18, blue: 0.28))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(red: 0.86, green: 0.90, blue: 0.95))
                     )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    Spacer()
                 }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(accentCyan.opacity(0.14)))
-            }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(red: 0.04, green: 0.10, blue: 0.20).opacity(0.85))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(glowCyan.opacity(0.28), lineWidth: 1)
+                        )
+                )
 
-            Text("Pre-scan name is treated strictly as a suggested hint — never as confirmed physical identity.")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.58))
-        }
-        .padding(14)
-        .background(cardBackground)
-    }
+                Text("or")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.75))
 
-    // MARK: - 2. Acoustic Distance & Acoustic Temperature (Not Ambient Air)
+                // Right tall glowing "Unknown Liquid" button with checkmark badge
+                let isUnknown = viewModel.selectedInputMethod == .unknown
+                Button {
+                    isHintFieldFocused = false
+                    viewModel.selectUnknownLiquid()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        VStack(spacing: 5) {
+                            Image(systemName: "flask")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("Unknown\nLiquid")
+                                .font(.system(size: 11, weight: .bold))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 78)
+                        .frame(maxHeight: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: isUnknown
+                                            ? [glowBlue.opacity(0.45), Color(red: 0.05, green: 0.20, blue: 0.42)]
+                                            : [Color(red: 0.05, green: 0.12, blue: 0.24), Color(red: 0.03, green: 0.08, blue: 0.18)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(isUnknown ? glowCyan : glowCyan.opacity(0.28), lineWidth: isUnknown ? 1.8 : 1)
+                                )
+                                .shadow(color: isUnknown ? glowCyan.opacity(0.40) : .clear, radius: 6)
+                        )
 
-    private var acousticDistanceAndTempCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                stepBadge("2")
-                Text("Acoustic Distance & Temp")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                Spacer()
-                Button(action: onTriggerDistanceAndTemp) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "ruler.fill")
-                            .font(.system(size: 12, weight: .bold))
-                        Text(viewModel.isMeasuringDistance ? "Measuring..." : "Measure Distance")
-                            .font(.caption2.weight(.bold))
+                        if isUnknown {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(glowCyan)
+                                .background(Circle().fill(Color.black))
+                                .offset(x: 4, y: -4)
+                        }
                     }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(accentCyan))
                 }
                 .buttonStyle(.plain)
-                .disabled(viewModel.isMeasuringDistance)
             }
-
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("Acoustic Distance", systemImage: "arrow.left.and.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
-                    if let reading = viewModel.acousticDistanceAndTemp {
-                        Text(String(format: "%.1f mm (±%.1f)", reading.distanceMM, reading.distanceUncertaintyMM))
-                            .font(.subheadline.weight(.heavy).monospacedDigit())
-                            .foregroundStyle(accentCyan)
-                    } else {
-                        Text("Tap Measure")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.50))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("Estimated Liquid Temp", systemImage: "thermometer.medium")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
-                    if let reading = viewModel.acousticDistanceAndTemp,
-                       let tempC = reading.estimatedLiquidTempC,
-                       reading.temperatureStatus != .unavailable {
-                        let unc = reading.estimatedLiquidTempUncertaintyC.map { String(format: " ±%.1f", $0) } ?? ""
-                        Text(String(format: "%.1f °C%@", tempC, unc))
-                            .font(.subheadline.weight(.heavy).monospacedDigit())
-                            .foregroundStyle(accentAmber)
-                    } else {
-                        Text("Unavailable")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.50))
-                    }
-                    let statusText = viewModel.acousticDistanceAndTemp?.temperatureStatus.rawValue ?? LALiquidTemperatureStatus.unavailable.rawValue
-                    Text("Temperature Status: \(statusText)")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(statusText == "Unavailable" ? .white.opacity(0.52) : accentAmber)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
-            }
-
-            Text("Air-path acoustic distance does not automatically establish liquid temperature. Estimated Liquid Temperature displays only when supported by a validated liquid-temperature estimator or qualified measurement.")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.56))
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
-        .background(cardBackground)
+        .padding(12)
+        .background(glassCardBackground)
     }
 
-    // MARK: - 3. Choose Scan Mode (1 Scan / 20 Scans / Train Scan)
+    private func hintMethodChip(
+        title: String,
+        icon: String,
+        selected: Bool,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.70)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 4)
+            .foregroundStyle(.white)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? accent.opacity(0.32) : accent.opacity(0.11))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(selected ? accent : accent.opacity(0.35), lineWidth: selected ? 1.5 : 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
 
-    private var scanModeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    // MARK: - Section 2: Choose Scan Mode (1 Scan | 20 Scans | Train Scan)
+
+    private var chooseScanModeCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
-                stepBadge("3")
+                stepCircle("2")
                 Text("Choose Scan Mode")
-                    .font(.subheadline.weight(.bold))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
+                Button { viewModel.showScanModeInfoSheet = true } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.80))
+                }
+                .buttonStyle(.plain)
             }
 
             HStack(spacing: 8) {
@@ -824,337 +1037,746 @@ public struct LAUnifiedFrontPanelView: View {
                     Button {
                         viewModel.selectedScanMode = mode
                     } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: mode.iconName)
-                                .font(.system(size: 16, weight: .bold))
-                            Text(mode.rawValue)
-                                .font(.caption.weight(.bold))
-                            Text(mode.subtitle)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.68))
-                                .lineLimit(1)
+                        ZStack(alignment: .topTrailing) {
+                            HStack(spacing: 7) {
+                                Image(systemName: mode.iconName)
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(isSelected ? glowCyan : .white.opacity(0.85))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(mode.rawValue)
+                                        .font(.system(size: 12.5, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(mode.primarySubtitle)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.80))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    Text(mode.secondarySubtitle)
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(.white.opacity(0.62))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? LinearGradient(colors: [glowBlue.opacity(0.42), Color(red: 0.05, green: 0.20, blue: 0.42)], startPoint: .top, endPoint: .bottom)
+                                            : LinearGradient(colors: [Color(red: 0.05, green: 0.13, blue: 0.25), Color(red: 0.03, green: 0.09, blue: 0.19)], startPoint: .top, endPoint: .bottom)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .stroke(isSelected ? glowCyan : glowCyan.opacity(0.25), lineWidth: isSelected ? 1.8 : 1)
+                                    )
+                                    .shadow(color: isSelected ? glowCyan.opacity(0.35) : .clear, radius: 6)
+                            )
+
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(glowCyan)
+                                    .background(Circle().fill(Color.black))
+                                    .padding(4)
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(isSelected ? accentCyan.opacity(0.26) : Color.white.opacity(0.06))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(isSelected ? accentCyan : Color.white.opacity(0.10), lineWidth: 1.3)
-                                )
-                        )
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(14)
-        .background(cardBackground)
+        .padding(12)
+        .background(glassCardBackground)
     }
 
-    // MARK: - Primary Scan Liquid CTA
+    // MARK: - Added Instrument Strip: Acoustic Distance & Acoustic Thermometer
 
-    private var primaryScanHeroButton: some View {
-        Button {
-            onTriggerScan(viewModel.selectedScanMode, viewModel.activeSuggestedHint)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 22, weight: .bold))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Scan Liquid (\(viewModel.selectedScanMode.rawValue))")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
-                    Text("Active Probe • Acoustic Temp • Eyes/Ears When Needed")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.86))
+    private var acousticDistanceAndThermometerBar: some View {
+        HStack(spacing: 8) {
+            // Acoustic Distance Button + Readout
+            Button(action: onTriggerDistanceAndTemp) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(glowCyan.opacity(0.20))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "ruler.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(glowCyan)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Acoustic Distance")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                        if let r = viewModel.acousticDistanceAndTemp, r.distanceMM > 0 {
+                            Text(String(format: "%.1f mm (±%.1f)", r.distanceMM, r.distanceUncertaintyMM))
+                                .font(.system(size: 12.5, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(glowCyan)
+                        } else {
+                            Text(viewModel.isMeasuringDistance ? "Measuring..." : "Tap to Measure")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(glowCyan)
+                        }
+                    }
+                    Spacer(minLength: 2)
                 }
-                Spacer()
-                Image(systemName: "play.fill")
-                    .font(.system(size: 16, weight: .bold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 15)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [accentGreen, Color(red: 0.06, green: 0.60, blue: 0.52)],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(red: 0.05, green: 0.14, blue: 0.27).opacity(0.92))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(glowCyan.opacity(0.48), lineWidth: 1.2)
                         )
+                )
+            }
+            .buttonStyle(.plain)
+
+            // Acoustic Thermometer Button + Fail-Closed Liquid Temp Readout
+            Button {
+                viewModel.showThermometerSheet = true
+            } label: {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(glowAmber.opacity(0.20))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "thermometer.medium")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(glowAmber)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Acoustic Thermometer")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if let r = viewModel.acousticDistanceAndTemp,
+                           let t = r.estimatedLiquidTempC,
+                           r.temperatureStatus != .unavailable {
+                            Text(String(format: "%.1f °C (%@)", t, r.temperatureStatus.rawValue))
+                                .font(.system(size: 12, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(glowAmber)
+                                .lineLimit(1)
+                        } else {
+                            Text("Liquid Temp: Unavailable")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(glowAmber.opacity(0.90))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.80)
+                        }
+                    }
+                    Spacer(minLength: 2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(red: 0.05, green: 0.14, blue: 0.27).opacity(0.92))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(glowAmber.opacity(0.48), lineWidth: 1.2)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Section 3: Analyze the Liquid (3D Glass Beaker + Glowing Green Scan Liquid Pill)
+
+    private var analyzeTheLiquidCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                stepCircle("3")
+                Text("Analyze the Liquid")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+
+            HStack(spacing: 14) {
+                LAGlossyBeakerGraphicView(isScanning: viewModel.isScanning)
+                    .frame(width: 68, height: 66)
+
+                Button {
+                    isHintFieldFocused = false
+                    onTriggerScan(viewModel.selectedScanMode, viewModel.activeSuggestedHint)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(Color(red: 0.65, green: 1.0, blue: 0.90))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Scan Liquid")
+                                .font(.system(size: 19, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("(\(viewModel.selectedScanMode.rawValue) • Acoustic + Thermal + Visual)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.80)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.06, green: 0.56, blue: 0.44),
+                                        Color(red: 0.12, green: 0.72, blue: 0.48),
+                                        Color(red: 0.05, green: 0.46, blue: 0.38)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(Color(red: 0.45, green: 1.0, blue: 0.76), lineWidth: 2.0)
+                            )
+                            .shadow(color: glowGreen.opacity(0.55), radius: 12, y: 2)
                     )
-                    .shadow(color: accentGreen.opacity(0.40), radius: 14, y: 5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(glassCardBackground)
+    }
+
+    // MARK: - Section 4: Results & Actions (Always Visible — 3 Columns + Live 3D SceneKit Molecule + 3 Bottom Actions)
+
+    private var resultsAndActionsCard: some View {
+        let result = viewModel.latestResult
+        let molecule = viewModel.active3DMolecule
+
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 7) {
+                stepCircle("4")
+                Text("Results & Actions")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                if let res = result {
+                    typedOutcomePill(res.outcome)
+                } else {
+                    Text("AWAITING SCAN")
+                        .font(.system(size: 9.5, weight: .black))
+                        .foregroundStyle(glowCyan)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(glowCyan.opacity(0.18)))
+                }
+            }
+
+            // Main 3-column section matching Copilot's layout: Telemetry | Live 3D Molecule | Explore the Liquid
+            HStack(alignment: .top, spacing: 8) {
+                // LEFT: Status & Real Telemetry
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        statusRingIcon(for: result?.outcome)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(result != nil ? "Result:" : "Reference Ready:")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.72))
+                            Text(result?.displayTitle ?? (viewModel.activeSuggestedHint ?? "Ready to Scan"))
+                                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.80)
+                        }
+                    }
+
+                    telemetryRow(
+                        icon: "thermometer.medium",
+                        label: "Liquid Temp:",
+                        value: formattedLiquidTemp(result),
+                        valueColor: (result?.estimatedLiquidTempC != nil || viewModel.acousticDistanceAndTemp?.estimatedLiquidTempC != nil)
+                            ? glowAmber : .white.opacity(0.65)
+                    )
+                    telemetryRow(
+                        icon: "ruler",
+                        label: "Distance:",
+                        value: formattedDistance,
+                        valueColor: glowCyan
+                    )
+                    telemetryRow(
+                        icon: "waveform",
+                        label: "Acoustic Sig:",
+                        value: result == nil ? "Awaiting" : (result!.outcome.isPhysicalLiquidIdentified ? "Matched" : "Recorded"),
+                        valueColor: result?.outcome.isPhysicalLiquidIdentified == true ? glowGreen : .white.opacity(0.82)
+                    )
+                    telemetryRow(
+                        icon: "music.note",
+                        label: "Assigned Note:",
+                        value: result?.authoritativeNote?.displayNoteName ?? "Unavailable",
+                        valueColor: result?.authoritativeNote != nil ? glowCyan : .white.opacity(0.62)
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // CENTER: REAL LIVE ROTATING 3D SCENEKIT MOLECULAR GRAPHIC
+                Button {
+                    viewModel.show3DReferenceSheet = true
+                } label: {
+                    VStack(spacing: 2) {
+                        LAMolecular3DSceneView(molecule: molecule, allowsCameraControl: false)
+                            .frame(width: 86, height: 86)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Text(molecule.rawValue)
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text("Tap 3D")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(glowCyan.opacity(0.85))
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.03))
+                    )
+                }
+                .buttonStyle(.plain)
+
+                // RIGHT: Explore the Liquid (3 Stacked Working Buttons)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(glowCyan)
+                        Text("Explore the Liquid")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+
+                    exploreButton(
+                        title: "Hear Liquid Acoustic Sound",
+                        subtitle: "Measured Waveform",
+                        leftIcon: "waveform",
+                        rightIcon: viewModel.activeAudioPlayback == .measuredAcousticWaveform ? "stop.circle.fill" : "play.circle.fill",
+                        accent: glowCyan,
+                        action: { viewModel.togglePlayMeasuredAcousticSound() }
+                    )
+
+                    exploreButton(
+                        title: "Hear Musical Note",
+                        subtitle: "Element/Compound Note",
+                        leftIcon: "music.note",
+                        rightIcon: viewModel.activeAudioPlayback == .molecularMusicalNote ? "stop.circle.fill" : "play.circle.fill",
+                        accent: glowPurple,
+                        action: { viewModel.togglePlayMolecularMusicalNote() }
+                    )
+
+                    exploreButton(
+                        title: "View 3D Model",
+                        subtitle: "Molecular Structure",
+                        leftIcon: "cube",
+                        rightIcon: "arrow.up.right.square",
+                        accent: glowCyan,
+                        action: { viewModel.show3DReferenceSheet = true }
+                    )
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+            // Bottom 3 Action Buttons Row (Exact Copilot Colors & Labels)
+            HStack(spacing: 7) {
+                bottomActionButton(
+                    title: "Confirm & Save",
+                    subtitle: "Store with Evidence",
+                    icon: "checkmark.circle",
+                    gradient: [Color(red: 0.08, green: 0.50, blue: 0.30), Color(red: 0.05, green: 0.34, blue: 0.22)],
+                    border: glowGreen.opacity(0.85),
+                    action: onConfirmAndSave
+                )
+                bottomActionButton(
+                    title: "View Scan Data",
+                    subtitle: "Wave, Temp, Note",
+                    icon: "book.pages",
+                    gradient: [Color(red: 0.24, green: 0.16, blue: 0.52), Color(red: 0.15, green: 0.10, blue: 0.36)],
+                    border: glowPurple.opacity(0.85),
+                    action: onViewScanData
+                )
+                bottomActionButton(
+                    title: "Add to Library",
+                    subtitle: "New / Train Result",
+                    icon: "plus",
+                    gradient: [Color(red: 0.24, green: 0.16, blue: 0.52), Color(red: 0.15, green: 0.10, blue: 0.36)],
+                    border: glowPurple.opacity(0.85),
+                    action: onAddToLibrary
+                )
+            }
+        }
+        .padding(12)
+        .background(glassCardBackground)
+    }
+
+    private func statusRingIcon(for outcome: LASecureDecisionOutcome?) -> some View {
+        let icon: String
+        let color: Color
+        switch outcome {
+        case .liquidIdentified:
+            icon = "checkmark.circle"
+            color = glowGreen
+        case .signatureMatch:
+            icon = "waveform.circle"
+            color = glowCyan
+        case .noteMatch:
+            icon = "music.note"
+            color = glowPurple
+        case .provisionalOrUnknown:
+            icon = "questionmark.circle"
+            color = glowAmber
+        case nil:
+            icon = "flask"
+            color = glowCyan
+        }
+        return Image(systemName: icon)
+            .font(.system(size: 26, weight: .bold))
+            .foregroundStyle(color)
+            .shadow(color: color.opacity(0.55), radius: 6)
+    }
+
+    private func telemetryRow(icon: String, label: String, value: String, valueColor: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.68))
+                .frame(width: 12)
+            Text(label)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.70))
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+    }
+
+    private func exploreButton(
+        title: String,
+        subtitle: String,
+        leftIcon: String,
+        rightIcon: String,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: leftIcon)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accent)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                    Text("(\(subtitle))")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.white.opacity(0.66))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
+                Spacer(minLength: 2)
+                Image(systemName: rightIcon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(accent.opacity(0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(accent.opacity(0.55), lineWidth: 1)
+                    )
             )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 4. Results & Dual Audio Exploration
-
-    private func resultsAndExploreCard(_ result: LAFrontPanelResultState) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                stepBadge("4")
-                Text("Result & Sound Choice")
-                    .font(.subheadline.weight(.bold))
+    private func bottomActionButton(
+        title: String,
+        subtitle: String,
+        icon: String,
+        gradient: [Color],
+        border: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
-                Spacer()
-                outcomeBadge(result.outcome)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(result.displayTitle)
-                    .font(.system(size: 24, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                if let formula = result.formulaDisplay, !formula.isEmpty {
-                    Text("Composition Key: \(formula)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(accentCyan)
-                }
-                Text(result.acousticStatusSummary)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.75))
-
-                HStack(spacing: 12) {
-                    if let tempC = result.estimatedLiquidTempC, result.temperatureStatus != .unavailable {
-                        let unc = result.estimatedLiquidTempUncertaintyC.map { String(format: " (±%.1f °C)", $0) } ?? ""
-                        Label(String(format: "Liquid Temp: %.1f °C%@ • %@", tempC, unc, result.temperatureStatus.rawValue), systemImage: "thermometer.medium")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentAmber)
-                    } else {
-                        Label("Temperature Status: \(result.temperatureStatus.rawValue)", systemImage: "thermometer.medium")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.60))
-                    }
-                    if let note = result.authoritativeNote {
-                        Label(note.displayNoteName, systemImage: "music.note")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentPurple)
-                    } else {
-                        Label("Note Unavailable", systemImage: "speaker.slash")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                    Text(subtitle)
+                        .font(.system(size: 8))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
                 }
             }
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            VStack(spacing: 10) {
-                audioChoiceButton(
-                    title: "Hear Liquid Acoustic Sound",
-                    subtitle: "Play stored measured acoustic waveform (WAV)",
-                    icon: viewModel.activeAudioPlayback == .measuredAcousticWaveform ? "stop.circle.fill" : "waveform.circle.fill",
-                    accent: accentCyan,
-                    enabled: result.canPlayMeasuredAcousticSound,
-                    action: { viewModel.togglePlayMeasuredAcousticSound() }
-                )
-
-                audioChoiceButton(
-                    title: "Hear Musical Note",
-                    subtitle: result.authoritativeNote.map { "Existing Molecular Library: \($0.displayNoteName)" } ?? "Silent until validated composition maps to library note",
-                    icon: viewModel.activeAudioPlayback == .molecularMusicalNote ? "stop.circle.fill" : "music.note.list",
-                    accent: accentPurple,
-                    enabled: result.canPlayMusicalNote,
-                    action: { viewModel.togglePlayMolecularMusicalNote() }
-                )
-
-                Button {
-                    viewModel.show3DReferenceSheet = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "cube.transparent")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.88))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("View 3D Molecular Model")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                            Text("Reference structure only (3D acoustic imaging is a separate research track)")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.62))
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                    .padding(11)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: gradient, startPoint: .top, endPoint: .bottom))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(border, lineWidth: 1.3)
                     )
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 8) {
-                Button(action: onConfirmAndSave) {
-                    Label("Confirm & Save", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .foregroundStyle(.white)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(accentGreen.opacity(0.85)))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: onOpenLibrary) {
-                    Label("Library Queue", systemImage: "books.vertical.fill")
-                        .font(.caption.weight(.bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .foregroundStyle(.white)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(accentPurple.opacity(0.75)))
-                }
-                .buttonStyle(.plain)
-            }
+            )
         }
-        .padding(14)
-        .background(cardBackground)
+        .buttonStyle(.plain)
     }
 
-    private var awaitingScanPlaceholderCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                stepBadge("4")
-                Text("Explore the Sound")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                Spacer()
-            }
-            Text("After scanning, choose whether to hear the liquid's stored measured acoustic waveform or its authoritative musical note from the Molecular Note Library.")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.72))
+    // MARK: - Bottom Status Strip
 
-            if let banner = viewModel.statusBanner {
-                Text(banner)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(accentCyan)
+    private var bottomStatusBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "cylinder.split.1x2.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(glowGreen)
+                Text("Library: \(viewModel.validatedLibraryCount) Validated")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.90))
             }
-        }
-        .padding(14)
-        .background(cardBackground)
-    }
 
-    private var footerStatusBar: some View {
-        HStack {
-            Label("Validated Library: \(viewModel.validatedLibraryCount)", systemImage: "cylinder.split.1x2.fill")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.72))
             Spacer()
-            Label("Provenance Gate Active", systemImage: "checkmark.shield.fill")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(accentGreen)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 1, height: 18)
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(glowGreen)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Sensor Verified")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("(Acoustic • Thermal • Visual • Voice)")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.white.opacity(0.70))
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+        .background(glassCardBackground)
     }
 
-    private var molecular3DReferenceSheet: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "cube.transparent")
-                .font(.system(size: 48))
-                .foregroundStyle(accentCyan)
-            Text("3D Molecular Reference")
-                .font(.title3.weight(.bold))
-            Text("Displays reference molecular structure associated with a validated composition key. Spatial 3D acoustic reconstruction (LA-ACOUSTIC-3D-001) remains a separate multi-path research program and is not inferred from a single WAV or musical note.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            Button("Done") {
-                viewModel.show3DReferenceSheet = false
-            }
-            .buttonStyle(.borderedProminent)
+    // MARK: - Helpers & Modal Info Sheets
+
+    private func formattedLiquidTemp(_ result: LAFrontPanelResultState?) -> String {
+        if let t = result?.estimatedLiquidTempC, let st = result?.temperatureStatus, st != .unavailable {
+            return String(format: "%.1f °C (%@)", t, st.rawValue)
         }
-        .padding(24)
+        if let r = viewModel.acousticDistanceAndTemp, let t = r.estimatedLiquidTempC, r.temperatureStatus != .unavailable {
+            return String(format: "%.1f °C (%@)", t, r.temperatureStatus.rawValue)
+        }
+        return "Unavailable"
     }
 
-    private func stepBadge(_ num: String) -> some View {
-        Text(num)
-            .font(.caption2.weight(.black))
-            .foregroundStyle(.black)
+    private var formattedDistance: String {
+        if let r = viewModel.acousticDistanceAndTemp, r.distanceMM > 0 {
+            return String(format: "%.1f mm", r.distanceMM)
+        }
+        return "Tap Measure"
+    }
+
+    private func stepCircle(_ n: String) -> some View {
+        Text(n)
+            .font(.system(size: 11, weight: .black))
+            .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.16))
             .frame(width: 20, height: 20)
-            .background(Circle().fill(accentCyan))
+            .background(Circle().fill(glowCyan))
     }
 
-    private func outcomeBadge(_ outcome: LASecureDecisionOutcome) -> some View {
+    private func typedOutcomePill(_ outcome: LASecureDecisionOutcome) -> some View {
         let color: Color
         let label: String
         switch outcome {
         case .liquidIdentified:
-            color = accentGreen
+            color = glowGreen
             label = "LIQUID IDENTIFIED"
         case .signatureMatch:
-            color = accentCyan
+            color = glowCyan
             label = "SIGNATURE MATCH • UNVERIFIED"
         case .noteMatch(_, _, _, let isAmb, _, _, _):
-            color = accentPurple
+            color = glowPurple
             label = isAmb ? "AMBIGUOUS NOTE" : "NOTE MATCH • UNVERIFIED"
         case .provisionalOrUnknown:
-            color = Color.orange
+            color = glowAmber
             label = "PROVISIONAL / UNKNOWN"
         }
         return Text(label)
-            .font(.system(size: 10, weight: .black))
+            .font(.system(size: 9, weight: .black))
             .foregroundStyle(.white)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.85)))
     }
 
-    private func audioChoiceButton(
-        title: String,
-        subtitle: String,
-        icon: String,
-        accent: Color,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(enabled ? accent : .white.opacity(0.35))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(enabled ? .white : .white.opacity(0.45))
-                    Text(subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(enabled ? .white.opacity(0.74) : .white.opacity(0.38))
-                        .lineLimit(2)
-                }
-                Spacer()
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(enabled ? accent : .white.opacity(0.25))
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(enabled ? accent.opacity(0.15) : Color.white.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(enabled ? accent.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1.2)
-                    )
+    private var glassCardBackground: some View {
+        RoundedRectangle(cornerRadius: 15, style: .continuous)
+            .fill(LinearGradient(colors: [cardFillTop, cardFillBottom], startPoint: .top, endPoint: .bottom))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .stroke(glowCyan.opacity(0.32), lineWidth: 1.1)
             )
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
     }
 
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(cardSurface)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
-            )
+    private var aboutBrainInfoSheet: some View {
+        NavigationStack {
+            List {
+                Section("Predictive Brain Architecture") {
+                    Text("Combines active acoustic probing, thermal provenance tracking, optional Eyes (label/barcode), Ears (voice hints), and the read-only Atomic/Molecular Note Library.")
+                        .font(.footnote)
+                }
+                Section("Scientific Safeguards") {
+                    Text("• Pre-scan hints (typed, spoken, or scanned) never override physical measurements.")
+                    Text("• Audio replay produces SIGNATURE MATCH or NOTE MATCH only — never LIQUID IDENTIFIED.")
+                    Text("• Air-path acoustic distance never invents liquid temperature.")
+                    Text("• Musical notes derive strictly from validated chemical composition, never waveform variations.")
+                }
+                .font(.footnote)
+            }
+            .navigationTitle("About The Brain")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { viewModel.showInfoSheet = false }
+                }
+            }
+        }
+    }
+
+    private var scanModeInfoSheet: some View {
+        NavigationStack {
+            List {
+                LabeledContent("1 Scan", value: "Single acoustic measurement and predictive assessment.")
+                LabeledContent("20 Scans", value: "Repeatability workflow combining 20 controlled sweeps.")
+                LabeledContent("Train Scan", value: "Collects training captures for the library validation compiler (never auto-enrolls unvalidated user labels).")
+            }
+            .navigationTitle("Scan Modes")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { viewModel.showScanModeInfoSheet = false }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Interactive Acoustic Thermometer Sheet (Air-vs-Liquid Separation Preserved)
+
+public struct LAAcousticThermometerSheet: View {
+    @ObservedObject public var viewModel: LAUnifiedFrontPanelViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var probeTempText: String = "21.0"
+    @State private var probeUncText: String = "0.2"
+
+    public init(viewModel: LAUnifiedFrontPanelViewModel) {
+        self.viewModel = viewModel
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("Current Liquid Temperature Status") {
+                    let status = viewModel.acousticDistanceAndTemp?.temperatureStatus ?? .unavailable
+                    LabeledContent("Temperature Status", value: status.rawValue)
+                    if let t = viewModel.acousticDistanceAndTemp?.estimatedLiquidTempC, status != .unavailable {
+                        let unc = viewModel.acousticDistanceAndTemp?.estimatedLiquidTempUncertaintyC ?? 0.2
+                        LabeledContent("Estimated Liquid Temp", value: String(format: "%.1f °C (±%.1f °C)", t, unc))
+                    } else {
+                        LabeledContent("Estimated Liquid Temp", value: "Unavailable")
+                    }
+                    Text("Air-path acoustic distance does not establish liquid temperature. Ambient room air temperature is strictly excluded from liquid temperature readouts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Record Qualified Direct Liquid Thermometer") {
+                    HStack {
+                        Text("Liquid Temp (°C)")
+                        Spacer()
+                        TextField("21.0", text: $probeTempText)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                    HStack {
+                        Text("Uncertainty (±°C)")
+                        Spacer()
+                        TextField("0.2", text: $probeUncText)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                    Button("Save Qualified Measured Liquid Temp") {
+                        if let t = Double(probeTempText), t.isFinite {
+                            let u = Double(probeUncText) ?? 0.2
+                            viewModel.recordQualifiedLiquidTemperature(
+                                tempC: t,
+                                uncertaintyC: max(0.05, u),
+                                status: .measured,
+                                validatedEstimator: false
+                            )
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Clear to Unavailable", role: .destructive) {
+                        viewModel.recordQualifiedLiquidTemperature(
+                            tempC: nil,
+                            uncertaintyC: nil,
+                            status: .unavailable,
+                            validatedEstimator: false
+                        )
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Acoustic Thermometer")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
     }
 }

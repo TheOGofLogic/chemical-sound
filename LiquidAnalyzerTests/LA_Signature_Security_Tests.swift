@@ -1016,4 +1016,33 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         XCTAssertEqual(queued.labelStatus, .userConfirmedProvisional)
         XCTAssertFalse(queued.enrolledInClassifier, "Train Scan must NEVER auto-enroll a user-entered name as validated")
     }
+
+    @MainActor
+    func testFP08_3DMolecularRendererMappingAndAcousticThermometerAndLabelScannerState() {
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Water", formula: "H₂O"), .water)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Hydrogen Peroxide", formula: "H₂O₂"), .hydrogenPeroxide)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Vinegar", formula: "CH₃COOH"), .vinegar)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Rubbing Alcohol", formula: "C₃H₈O"), .alcohol)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Soybean Oil", formula: "Triglyceride"), .oil)
+
+        // Verify SceneKit scene builds cleanly on macOS & iOS for every molecule kind.
+        for kind in LAMolecule3DKind.allCases {
+            let scene = LAMolecular3DSceneBuilder.makeScene(for: kind, interactive: true)
+            XCTAssertGreaterThan(scene.rootNode.childNodes.count, 3)
+        }
+
+        let vm = LAUnifiedFrontPanelViewModel()
+        vm.applyLabelScanResult(LALabelScanResult(
+            rawText: "Equate 3% Hydrogen Peroxide",
+            barcodePayload: "078742000123",
+            suggestedLiquidHint: "hydrogen peroxide 3%",
+            extractedIngredients: ["hydrogen peroxide 3%"]
+        ))
+        XCTAssertEqual(vm.selectedInputMethod, .labelBarcode)
+        XCTAssertEqual(vm.active3DMolecule, .hydrogenPeroxide)
+
+        vm.recordQualifiedLiquidTemperature(tempC: 21.3, uncertaintyC: 0.2, status: .measured, validatedEstimator: false)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.3, accuracy: 1e-6)
+        XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .measured)
+    }
 }

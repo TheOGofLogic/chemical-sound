@@ -14,6 +14,7 @@ public struct ConsumerScanFlowView: View {
         case quickTrain
         case waveformMonitor(ConsumerScanItem?)
         case selfMeasureDistance
+        case labelBarcodeScanner
 
         var id: String {
             switch self {
@@ -24,6 +25,7 @@ public struct ConsumerScanFlowView: View {
             case .quickTrain: return "quick-train"
             case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
             case .selfMeasureDistance: return "self-measure-distance"
+            case .labelBarcodeScanner: return "label-barcode-scanner"
             }
         }
     }
@@ -148,6 +150,10 @@ public struct ConsumerScanFlowView: View {
                 )
             case .selfMeasureDistance:
                 SelfMeasureCalibrationLabView()
+            case .labelBarcodeScanner:
+                LALabelAndBarcodeScannerSheet { result in
+                    frontPanelVM.applyLabelScanResult(result)
+                }
             }
         }
     }
@@ -170,7 +176,7 @@ public struct ConsumerScanFlowView: View {
         return liquidIDs.count
     }
 
-    // MARK: - 0. Live Scan Tab Main Panel (Build 57 — Approved Concept C v3)
+    // MARK: - 0. Live Scan Tab Main Panel (Build 58 — Copilot Layout + 3D SceneKit + Distance & Acoustic Thermometer)
 
     private var homeDashboardScreen: some View {
         LAUnifiedFrontPanelView(
@@ -201,8 +207,8 @@ public struct ConsumerScanFlowView: View {
                 #endif
             },
             onTriggerLabelScan: {
-                frontPanelVM.selectedInputMethod = .labelBarcode
-                frontPanelVM.statusBanner = "Eyes label & barcode scan uses optional reference capture (never overrides physical measurement)."
+                frontPanelVM.stopAudioPlayback()
+                activeSheet = .labelBarcodeScanner
             },
             onConfirmAndSave: {
                 let latestSHA = coordinator.history.first?.rawWavSHA256
@@ -216,15 +222,35 @@ public struct ConsumerScanFlowView: View {
                             .appendingPathComponent("front_panel_memory.json")
                         let store = try LAFileMemoryStore(fileURL: storeURL)
                         try await store.save(record)
-                        frontPanelVM.statusBanner = "Observation saved as quarantined provisional memory (not auto-enrolled in classifier)."
+                        frontPanelVM.statusBanner = "Observation saved with evidence (quarantined provisional memory)."
                     } catch {
                         frontPanelVM.statusBanner = "Unable to save observation to local memory store."
                     }
                 }
             },
+            onViewScanData: {
+                frontPanelVM.stopAudioPlayback()
+                activeSheet = .waveformMonitor(coordinator.history.first)
+            },
+            onAddToLibrary: {
+                frontPanelVM.stopAudioPlayback()
+                activeSheet = .quickTrain
+            },
             onOpenLibrary: {
                 frontPanelVM.stopAudioPlayback()
                 coordinator.selectedTab = .library
+            },
+            onOpenLearn: {
+                frontPanelVM.stopAudioPlayback()
+                coordinator.selectedTab = .learn
+            },
+            onOpenHistory: {
+                frontPanelVM.stopAudioPlayback()
+                coordinator.selectedTab = .history
+            },
+            onOpenSettings: {
+                frontPanelVM.stopAudioPlayback()
+                coordinator.selectedTab = .more
             }
         )
     }
