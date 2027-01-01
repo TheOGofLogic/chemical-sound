@@ -398,7 +398,10 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
             reflectorBaseline: boardBaseline,
             ambientTempC: tAmb
         )
-        XCTAssertEqual(gated.status, .occludedOrNoReturnInGate, "EA10: Occluded board must fail closed")
+        XCTAssertEqual(gated.status, .distanceUnresolved, "EA10: Occluded board must return DISTANCE_UNRESOLVED")
+        XCTAssertEqual(gated.status.rawValue, "DISTANCE_UNRESOLVED")
+        XCTAssertTrue(gated.qualifyingCandidates.isEmpty)
+        XCTAssertFalse(gated.allDetectedCandidates.isEmpty, "EA10: All detected candidates (e.g. 140 mm) must be preserved for diagnostics")
         XCTAssertNil(gated.measurement, "EA10: Must NEVER return 140 mm obstacle when 300 mm board is occluded")
     }
 
@@ -489,5 +492,50 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
         XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
         XCTAssertTrue(gated.measurement?.airPathTempGatePassed ?? false)
         XCTAssertEqual(gated.measurement?.airPathAcousticTempC ?? 0, 21.0, accuracy: 2.5)
+    }
+
+    // MARK: - EA13: Copilot Priority 1 Five-Step Pipeline (Test A Round-Trip Conversion + Test B Gate-Before-Select + Candidate Preservation + DISTANCE_UNRESOLVED)
+
+    func testEA13_CopilotTestAAndTestBFiveStepPipelineAndRoundTripGeometry() {
+        // Test A: Verify exact round-trip geometry (300 mm => 600 mm total path => 1.74405 ms at 21 C => 300.000 mm)
+        let tAmb = 21.0
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let expectedRoundTripMS = (2.0 * 300.0) / c
+        let convertedMM = LALinearRegressionWaveSensor.distanceFromTemperature(echoTimeMS: expectedRoundTripMS, hardwareLatencyMS: 0.0, airTempC: tAmb)
+        XCTAssertEqual(convertedMM, 300.0, accuracy: 1e-6, "Test A: Round-trip conversion must yield exact 300.0 mm (not 150 mm or 600 mm)")
+
+        // Test B: Predefined 294–306 mm window preserves out-of-window 140 mm arrival in allDetectedCandidates while returning DISTANCE_UNRESOLVED
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 160)
+        let directStart = 120
+        var rx140Only = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { rx140Only[directStart + i] += tx[i] * 0.90 }
+        let shift140 = Int(((2.0 * 140.0) / c / 1_000.0 * sr).rounded())
+        for i in 0..<tx.count { rx140Only[directStart + shift140 + i] += tx[i] * 0.75 }
+
+        let baseline = LAReflectorBaselineSignature(
+            knownDistanceMM: 300.0,
+            referenceAirTempC: tAmb,
+            hardwareLatencyMS: 0.0,
+            baselineEchoTimeMS: expectedRoundTripMS,
+            baselineCorrelationScore: 0.90,
+            baselineEchoAmplitudeRMS: 0.14,
+            gateRelativeTolerance: 0.02,
+            nearFieldDeadZoneMS: 0.50
+        )
+
+        let res = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+            rxSamples: rx140Only,
+            txSamples: tx,
+            sampleRate: sr,
+            reflectorBaseline: baseline,
+            ambientTempC: tAmb
+        )
+        XCTAssertEqual(res.hardGateMinMM, 294.0, accuracy: 1e-6)
+        XCTAssertEqual(res.hardGateMaxMM, 306.0, accuracy: 1e-6)
+        XCTAssertEqual(res.status, .distanceUnresolved)
+        XCTAssertTrue(res.qualifyingCandidates.isEmpty)
+        XCTAssertTrue(res.allDetectedCandidates.contains(where: { abs($0.convertedRoundTripDistanceMM - 140.0) < 5.0 }),
+                      "Test B: 140 mm arrival must be preserved in diagnostic log without ever being selected for 300 mm")
     }
 }

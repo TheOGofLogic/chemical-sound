@@ -12,6 +12,7 @@ import Foundation
 
 public struct LAEchoWaveCandidate: Codable, Equatable, Sendable {
     public let echoTimeMS: Double
+    public let convertedRoundTripDistanceMM: Double
     public let correlationScore: Double
     public let echoAmplitudeRMS: Double
     public let baselineResidualMS: Double?
@@ -19,12 +20,14 @@ public struct LAEchoWaveCandidate: Codable, Equatable, Sendable {
 
     public init(
         echoTimeMS: Double,
+        convertedRoundTripDistanceMM: Double = 0.0,
         correlationScore: Double,
         echoAmplitudeRMS: Double = 0.0,
         baselineResidualMS: Double?,
         baselineProbability: Double
     ) {
         self.echoTimeMS = echoTimeMS
+        self.convertedRoundTripDistanceMM = convertedRoundTripDistanceMM
         self.correlationScore = correlationScore
         self.echoAmplitudeRMS = echoAmplitudeRMS
         self.baselineResidualMS = baselineResidualMS
@@ -83,7 +86,7 @@ public struct LAReflectorBaselineSignature: Codable, Equatable, Sendable {
 public enum LAReflectorGateStatus: String, Codable, Equatable, Sendable {
     case verifiedReflectorMatch = "VERIFIED_REFLECTOR_MATCH"
     case ungatedMeasurement = "UNGATED_MEASUREMENT"
-    case occludedOrNoReturnInGate = "OCCLUDED_OR_NO_RETURN_IN_GATE"
+    case distanceUnresolved = "DISTANCE_UNRESOLVED"
     case reflectorSignatureMismatch = "REFLECTOR_SIGNATURE_MISMATCH"
 }
 
@@ -92,6 +95,12 @@ public struct LAGatedReflectorOutcome: Equatable, Sendable {
     public let reason: String
     public let hardGateMinMS: Double
     public let hardGateMaxMS: Double
+    public let hardGateMinMM: Double
+    public let hardGateMaxMM: Double
+    /// All raw detected echo candidates preserved for Priority 2 diagnostics (including out-of-window near-field/obstacle arrivals).
+    public let allDetectedCandidates: [LAEchoWaveCandidate]
+    /// Only candidates qualifying inside the predefined reference window [hardGateMinMS, hardGateMaxMS] BEFORE selection.
+    public let qualifyingCandidates: [LAEchoWaveCandidate]
     public let rejectedOutsideGateCount: Int
     public let measurement: LARegressionMeasurementOutcome?
 }
@@ -406,9 +415,24 @@ public enum LALinearRegressionWaveSensor {
     ) -> LAGatedReflectorOutcome {
         let tAmb = ambientTempC ?? reflectorBaseline.referenceAirTempC
         let gate = reflectorBaseline.hardTimeGateWindowMS(ambientTempC: tAmb)
+        let minMM = reflectorBaseline.knownDistanceMM * (1.0 - reflectorBaseline.gateRelativeTolerance)
+        let maxMM = reflectorBaseline.knownDistanceMM * (1.0 + reflectorBaseline.gateRelativeTolerance)
+        let latMS = regressionFit?.hardwareLatencyMS ?? reflectorBaseline.hardwareLatencyMS
 
-        // Diagnostics only: count total raw candidates outside the gate (e.g. 5 mm bleed or 140 mm obstacle)
-        let ungated = detectSubSampleEchoCandidates(
+        func annotateDistance(_ cand: LAEchoWaveCandidate) -> LAEchoWaveCandidate {
+            let dMM = distanceFromTemperature(echoTimeMS: cand.echoTimeMS, hardwareLatencyMS: latMS, airTempC: tAmb)
+            return LAEchoWaveCandidate(
+                echoTimeMS: cand.echoTimeMS,
+                convertedRoundTripDistanceMM: dMM,
+                correlationScore: cand.correlationScore,
+                echoAmplitudeRMS: cand.echoAmplitudeRMS,
+                baselineResidualMS: cand.baselineResidualMS,
+                baselineProbability: cand.baselineProbability
+            )
+        }
+
+        // Step 1 & 2: Preserve ALL detected echo candidates and convert their arrival times via round-trip geometry.
+        let allDetected = detectSubSampleEchoCandidates(
             rxSamples: rxSamples,
             txSamples: txSamples,
             sampleRate: sampleRate,
@@ -417,10 +441,10 @@ public enum LALinearRegressionWaveSensor {
             nearFieldDeadZoneMS: 0.02,
             hardTimeGateMS: nil,
             maxCandidates: 12
-        )
+        ).map(annotateDistance)
 
-        // TRUE GATE-BEFORE-SELECT: blank near-field dead zone AND hard-mask [gate.minMS, gate.maxMS] BEFORE peak selection!
-        let gatedCandidates = detectSubSampleEchoCandidates(
+        // Step 3 & 4 (TRUE GATE-BEFORE-SELECT): Blank near-field dead zone AND hard-mask [gate.minMS, gate.maxMS] BEFORE selection!
+        let qualifying = detectSubSampleEchoCandidates(
             rxSamples: rxSamples,
             txSamples: txSamples,
             sampleRate: sampleRate,
@@ -429,34 +453,39 @@ public enum LALinearRegressionWaveSensor {
             nearFieldDeadZoneMS: max(reflectorBaseline.nearFieldDeadZoneMS, gate.minMS),
             hardTimeGateMS: (minMS: gate.minMS, maxMS: gate.maxMS),
             maxCandidates: 6
-        )
-        let rejectedOutside = max(0, ungated.count - gatedCandidates.count)
+        ).map(annotateDistance)
+        let rejectedOutside = max(0, allDetected.count - qualifying.count)
 
-        guard !gatedCandidates.isEmpty,
+        // Step 5: Return DISTANCE_UNRESOLVED if no candidate qualifies inside [294, 306] mm (never substitute 5 mm or 140 mm!).
+        guard !qualifying.isEmpty,
               let outcome = evaluateWaveMeasurement(
-                  candidates: gatedCandidates,
+                  candidates: qualifying,
                   regressionFit: regressionFit,
                   expectedDistanceMM: reflectorBaseline.knownDistanceMM,
                   referenceAirTempC: tAmb
               ) else {
             return LAGatedReflectorOutcome(
-                status: .occludedOrNoReturnInGate,
+                status: .distanceUnresolved,
                 reason: String(
-                    format: "No clean reflector return inside hard ToF gate [%.3f, %.3f] ms (%.1f–%.1f mm). Path may be occluded or shadowed (%d out-of-gate echoes dropped).",
+                    format: "DISTANCE_UNRESOLVED: No qualifying echo inside reference window [%.3f, %.3f] ms (%.1f–%.1f mm). Preserved %d out-of-window candidate(s) for diagnostics without substitution.",
                     gate.minMS,
                     gate.maxMS,
-                    reflectorBaseline.knownDistanceMM * (1.0 - reflectorBaseline.gateRelativeTolerance),
-                    reflectorBaseline.knownDistanceMM * (1.0 + reflectorBaseline.gateRelativeTolerance),
+                    minMM,
+                    maxMM,
                     rejectedOutside
                 ),
                 hardGateMinMS: gate.minMS,
                 hardGateMaxMS: gate.maxMS,
+                hardGateMinMM: minMM,
+                hardGateMaxMM: maxMM,
+                allDetectedCandidates: allDetected,
+                qualifyingCandidates: qualifying,
                 rejectedOutsideGateCount: rejectedOutside,
                 measurement: nil
             )
         }
 
-        // Baseline Signature Verification (amplitude & specular correlation stability vs empty-path board capture)
+        // Baseline Signature Verification (amplitude & correlation stability vs empty-path board capture)
         let selected = outcome.selectedWave
         if reflectorBaseline.baselineEchoAmplitudeRMS > 1e-6 {
             let ampRatio = selected.echoAmplitudeRMS / reflectorBaseline.baselineEchoAmplitudeRMS
@@ -471,6 +500,10 @@ public enum LALinearRegressionWaveSensor {
                     ),
                     hardGateMinMS: gate.minMS,
                     hardGateMaxMS: gate.maxMS,
+                    hardGateMinMM: minMM,
+                    hardGateMaxMM: maxMM,
+                    allDetectedCandidates: allDetected,
+                    qualifyingCandidates: qualifying,
                     rejectedOutsideGateCount: rejectedOutside,
                     measurement: nil
                 )
@@ -488,6 +521,10 @@ public enum LALinearRegressionWaveSensor {
                     ),
                     hardGateMinMS: gate.minMS,
                     hardGateMaxMS: gate.maxMS,
+                    hardGateMinMM: minMM,
+                    hardGateMaxMM: maxMM,
+                    allDetectedCandidates: allDetected,
+                    qualifyingCandidates: qualifying,
                     rejectedOutsideGateCount: rejectedOutside,
                     measurement: nil
                 )
@@ -497,13 +534,19 @@ public enum LALinearRegressionWaveSensor {
         return LAGatedReflectorOutcome(
             status: .verifiedReflectorMatch,
             reason: String(
-                format: "Verified reflector return inside [%.3f, %.3f] ms (%d out-of-gate echoes dropped before selection).",
+                format: "Verified reflector return inside [%.3f, %.3f] ms (%.1f–%.1f mm; %d out-of-window candidate(s) preserved and excluded before selection).",
                 gate.minMS,
                 gate.maxMS,
+                minMM,
+                maxMM,
                 rejectedOutside
             ),
             hardGateMinMS: gate.minMS,
             hardGateMaxMS: gate.maxMS,
+            hardGateMinMM: minMM,
+            hardGateMaxMM: maxMM,
+            allDetectedCandidates: allDetected,
+            qualifyingCandidates: qualifying,
             rejectedOutsideGateCount: rejectedOutside,
             measurement: outcome
         )
@@ -539,6 +582,7 @@ public enum LALinearRegressionWaveSensor {
                 let prob = exp(-0.5 * pow(resid / sigmaMS, 2))
                 return LAEchoWaveCandidate(
                     echoTimeMS: cand.echoTimeMS,
+                    convertedRoundTripDistanceMM: cand.convertedRoundTripDistanceMM,
                     correlationScore: cand.correlationScore,
                     echoAmplitudeRMS: cand.echoAmplitudeRMS,
                     baselineResidualMS: resid,
@@ -547,6 +591,7 @@ public enum LALinearRegressionWaveSensor {
             } else {
                 return LAEchoWaveCandidate(
                     echoTimeMS: cand.echoTimeMS,
+                    convertedRoundTripDistanceMM: cand.convertedRoundTripDistanceMM,
                     correlationScore: cand.correlationScore,
                     echoAmplitudeRMS: cand.echoAmplitudeRMS,
                     baselineResidualMS: nil,
