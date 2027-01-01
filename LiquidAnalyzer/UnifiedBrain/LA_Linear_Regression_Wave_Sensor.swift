@@ -329,10 +329,11 @@ public enum LALinearRegressionWaveSensor {
             }
             template = Array(tx[txStart..<(txStart + usable)])
             let searchLimit = min(rxSamples.count - usable, Int((0.06 * sampleRate).rounded()) + usable)
-            // Step 1: Locate LEADING-EDGE direct-path launch (earliest strong peak >= 70% of max corr)
-            // so a strong ~5 mm near-field bounce 1-2 samples later never pulls launch timing late!
-            let directCorr = signedNormalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
-            directLagIndex = earliestLeadingPeakIndex(directCorr, relativeThreshold: 0.75)
+            // Step 1: Locate LEADING-EDGE direct-path launch using LINEAR signed matched filter (dot / ||tx||)
+            // so trailing echoes entering the window never distort launch lag via 1/sqrt(rEnergy).
+            let (directCorr, directSignedProj) = signedCrossCorrelationAndProjectedRMS(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
+            _ = directCorr
+            directLagIndex = earliestLeadingPeakIndex(directSignedProj, relativeThreshold: 0.75)
 
             // Step 2: Direct-path cancellation + near-field dead-zone blanking (zeroes speaker-mic bleed & close obstacles)
             var residualRX = rxSamples
@@ -352,12 +353,12 @@ public enum LALinearRegressionWaveSensor {
                 }
             }
 
-            // Step 3: Matched-filter cross-correlation + matched-filter projected amplitude on direct-cancelled residual RX
-            let (echoCorr, projRMS) = signedCrossCorrelationAndProjectedRMS(rx: residualRX, template: template, maxLag: max(1, searchLimit))
-            let absEchoCorr = echoCorr.map { abs($0) }
+            // Step 3: Matched-filter peak timing on LINEAR projected amplitude (zero denominator shift)
+            // while preserving normalized correlationScore for quality gating.
+            let (echoCorr, echoSignedProj) = signedCrossCorrelationAndProjectedRMS(rx: residualRX, template: template, maxLag: max(1, searchLimit))
             return extractEchoPeaks(
-                corr: absEchoCorr,
-                projectedRMS: projRMS,
+                corr: echoCorr.map { abs($0) },
+                projectedRMS: echoSignedProj.map { abs($0) },
                 directLag: directLagIndex,
                 sampleRate: sampleRate,
                 minDelayMS: effectiveMinDelayMS,
@@ -377,10 +378,10 @@ public enum LALinearRegressionWaveSensor {
             guard end - start >= 16 else { return [] }
             template = Array(rxSamples[start..<end])
             let maxLag = min(rxSamples.count - template.count, peakIdx + Int(((effectiveMaxDelayMS + 1.0) / 1_000.0 * sampleRate).rounded()))
-            let (signedCorr, projRMS) = signedCrossCorrelationAndProjectedRMS(rx: rxSamples, template: template, startLag: start, maxLag: max(start + 1, maxLag))
+            let (signedCorr, signedProj) = signedCrossCorrelationAndProjectedRMS(rx: rxSamples, template: template, startLag: start, maxLag: max(start + 1, maxLag))
             return extractEchoPeaks(
                 corr: signedCorr.map { abs($0) },
-                projectedRMS: projRMS,
+                projectedRMS: signedProj.map { abs($0) },
                 directLag: 0,
                 sampleRate: sampleRate,
                 minDelayMS: effectiveMinDelayMS,
@@ -660,7 +661,7 @@ public enum LALinearRegressionWaveSensor {
             }
             let denom = tNorm * max(1e-9, sqrt(rEnergy))
             corr[lag - startLag] = dot / denom
-            proj[lag - startLag] = abs(dot) * rmsScale
+            proj[lag - startLag] = dot * rmsScale
         }
         return (corr, proj)
     }
@@ -739,10 +740,10 @@ public enum LALinearRegressionWaveSensor {
         var rawPeaks: [(idx: Int, val: Double)] = []
         for off in minOff...maxOff {
             let idx = directLag + off
-            guard idx >= 1 && idx + 1 < corr.count else { continue }
-            let y0 = corr[idx]
-            if y0 >= corr[idx - 1], y0 >= corr[idx + 1], y0 > 0.08 {
-                rawPeaks.append((idx: idx, val: y0))
+            guard idx >= 1 && idx + 1 < corr.count && idx + 1 < projectedRMS.count else { continue }
+            let p0 = projectedRMS[idx]
+            if p0 >= projectedRMS[idx - 1], p0 >= projectedRMS[idx + 1], corr[idx] > 0.08 {
+                rawPeaks.append((idx: idx, val: p0))
             }
         }
         // Sort strongest first and apply non-maximum suppression (minimum 6-sample spacing ~0.125 ms)
@@ -751,22 +752,21 @@ public enum LALinearRegressionWaveSensor {
         var keptIndices: [Int] = []
         for p in rawPeaks {
             if keptIndices.contains(where: { abs($0 - p.idx) < 6 }) { continue }
-            // 3-point parabolic sub-sample interpolation
-            let ym = corr[p.idx - 1]
-            let y0 = corr[p.idx]
-            let yp = corr[p.idx + 1]
+            // 3-point parabolic sub-sample interpolation on LINEAR matched-filter magnitude (zero rEnergy edge bias)
+            let ym = projectedRMS[p.idx - 1]
+            let y0 = projectedRMS[p.idx]
+            let yp = projectedRMS[p.idx + 1]
             let denom = (ym - 2.0 * y0 + yp)
             let delta = abs(denom) > 1e-12 ? max(-0.5, min(0.5, 0.5 * (ym - yp) / denom)) : 0.0
             let refinedOffset = Double(p.idx - directLag) + delta
             let echoMS = refinedOffset * 1_000.0 / sampleRate
-            let ampRMS = p.idx < projectedRMS.count ? projectedRMS[p.idx] : 0.0
             kept.append(
                 LAEchoWaveCandidate(
                     echoTimeMS: echoMS,
-                    correlationScore: min(1.0, y0),
-                    echoAmplitudeRMS: ampRMS,
+                    correlationScore: min(1.0, corr[p.idx]),
+                    echoAmplitudeRMS: y0,
                     baselineResidualMS: nil,
-                    baselineProbability: min(1.0, y0)
+                    baselineProbability: min(1.0, corr[p.idx])
                 )
             )
             keptIndices.append(p.idx)
