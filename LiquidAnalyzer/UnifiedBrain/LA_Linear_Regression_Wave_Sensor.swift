@@ -351,13 +351,12 @@ public enum LALinearRegressionWaveSensor {
                 }
             }
 
-            // Step 3: Matched-filter cross-correlation on direct-cancelled residual RX
-            let echoCorr = signedNormalizedCrossCorrelation(rx: residualRX, template: template, maxLag: max(1, searchLimit))
+            // Step 3: Matched-filter cross-correlation + matched-filter projected amplitude on direct-cancelled residual RX
+            let (echoCorr, projRMS) = signedCrossCorrelationAndProjectedRMS(rx: residualRX, template: template, maxLag: max(1, searchLimit))
             let absEchoCorr = echoCorr.map { abs($0) }
             return extractEchoPeaks(
                 corr: absEchoCorr,
-                rxSamples: residualRX,
-                windowLen: usable,
+                projectedRMS: projRMS,
                 directLag: directLagIndex,
                 sampleRate: sampleRate,
                 minDelayMS: effectiveMinDelayMS,
@@ -377,11 +376,10 @@ public enum LALinearRegressionWaveSensor {
             guard end - start >= 16 else { return [] }
             template = Array(rxSamples[start..<end])
             let maxLag = min(rxSamples.count - template.count, peakIdx + Int(((effectiveMaxDelayMS + 1.0) / 1_000.0 * sampleRate).rounded()))
-            let corr = normalizedCrossCorrelation(rx: rxSamples, template: template, startLag: start, maxLag: max(start + 1, maxLag))
+            let (signedCorr, projRMS) = signedCrossCorrelationAndProjectedRMS(rx: rxSamples, template: template, startLag: start, maxLag: max(start + 1, maxLag))
             return extractEchoPeaks(
-                corr: corr,
-                rxSamples: rxSamples,
-                windowLen: template.count,
+                corr: signedCorr.map { abs($0) },
+                projectedRMS: projRMS,
                 directLag: 0,
                 sampleRate: sampleRate,
                 minDelayMS: effectiveMinDelayMS,
@@ -477,14 +475,14 @@ public enum LALinearRegressionWaveSensor {
             }
         }
         if reflectorBaseline.baselineCorrelationScore > 0.10 {
-            let corrRatio = selected.correlationScore / reflectorBaseline.baselineCorrelationScore
-            if corrRatio < 0.65 {
+            let minRequiredCorr = min(0.25, reflectorBaseline.baselineCorrelationScore * 0.50)
+            if selected.correlationScore < minRequiredCorr {
                 return LAGatedReflectorOutcome(
                     status: .reflectorSignatureMismatch,
                     reason: String(
-                        format: "Echo inside gate failed reflector waveform correlation signature (%.2f vs baseline %.2f).",
+                        format: "Echo inside gate failed reflector waveform correlation floor (%.2f < %.2f).",
                         selected.correlationScore,
-                        reflectorBaseline.baselineCorrelationScore
+                        minRequiredCorr
                     ),
                     hardGateMinMS: gate.minMS,
                     hardGateMaxMS: gate.maxMS,
@@ -631,23 +629,25 @@ public enum LALinearRegressionWaveSensor {
 
     // MARK: - Internal DSP Helpers
 
-    private static func signedNormalizedCrossCorrelation(
+    private static func signedCrossCorrelationAndProjectedRMS(
         rx: [Float],
         template: [Float],
         startLag: Int = 0,
         maxLag: Int
-    ) -> [Double] {
+    ) -> (corr: [Double], projectedRMS: [Double]) {
         let m = template.count
-        guard m > 0, maxLag > startLag, startLag + m <= rx.count else { return [] }
+        guard m > 0, maxLag > startLag, startLag + m <= rx.count else { return ([], []) }
         let safeMax = min(maxLag, rx.count - m)
-        guard safeMax > startLag else { return [] }
+        guard safeMax > startLag else { return ([], []) }
 
         var tEnergy = 0.0
         for v in template { tEnergy += Double(v) * Double(v) }
-        guard tEnergy > 1e-12 else { return [] }
+        guard tEnergy > 1e-12 else { return ([], []) }
         let tNorm = sqrt(tEnergy)
+        let rmsScale = 1.0 / (tNorm * sqrt(Double(m)))
 
-        var out = [Double](repeating: 0.0, count: safeMax - startLag)
+        var corr = [Double](repeating: 0.0, count: safeMax - startLag)
+        var proj = [Double](repeating: 0.0, count: safeMax - startLag)
         for lag in startLag..<safeMax {
             var dot = 0.0
             var rEnergy = 0.0
@@ -658,9 +658,19 @@ public enum LALinearRegressionWaveSensor {
                 rEnergy += rv * rv
             }
             let denom = tNorm * max(1e-9, sqrt(rEnergy))
-            out[lag - startLag] = dot / denom
+            corr[lag - startLag] = dot / denom
+            proj[lag - startLag] = abs(dot) * rmsScale
         }
-        return out
+        return (corr, proj)
+    }
+
+    private static func signedNormalizedCrossCorrelation(
+        rx: [Float],
+        template: [Float],
+        startLag: Int = 0,
+        maxLag: Int
+    ) -> [Double] {
+        signedCrossCorrelationAndProjectedRMS(rx: rx, template: template, startLag: startLag, maxLag: maxLag).corr
     }
 
     private static func normalizedCrossCorrelation(
@@ -687,8 +697,7 @@ public enum LALinearRegressionWaveSensor {
 
     private static func extractEchoPeaks(
         corr: [Double],
-        rxSamples: [Float],
-        windowLen: Int,
+        projectedRMS: [Double],
         directLag: Int,
         sampleRate: Double,
         minDelayMS: Double,
@@ -722,16 +731,7 @@ public enum LALinearRegressionWaveSensor {
             let delta = abs(denom) > 1e-12 ? max(-0.5, min(0.5, 0.5 * (ym - yp) / denom)) : 0.0
             let refinedOffset = Double(p.idx - directLag) + delta
             let echoMS = refinedOffset * 1_000.0 / sampleRate
-            // Compute local echo RMS amplitude over window for reflector baseline signature verification
-            let rmsStart = max(0, p.idx)
-            let rmsEnd = min(rxSamples.count, rmsStart + max(16, windowLen))
-            var sq = 0.0
-            let count = max(1, rmsEnd - rmsStart)
-            for k in rmsStart..<rmsEnd {
-                let v = Double(rxSamples[k])
-                sq += v * v
-            }
-            let ampRMS = sqrt(sq / Double(count))
+            let ampRMS = p.idx < projectedRMS.count ? projectedRMS[p.idx] : 0.0
             kept.append(
                 LAEchoWaveCandidate(
                     echoTimeMS: echoMS,
