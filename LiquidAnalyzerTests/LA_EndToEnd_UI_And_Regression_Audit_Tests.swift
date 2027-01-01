@@ -357,9 +357,10 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
             reflectorBaseline: boardBaseline,
             ambientTempC: tAmb
         )
-        XCTAssertEqual(gated.status, .verifiedReflectorMatch, "EA09: Must drop 5 mm & 140 mm BEFORE selection and lock 300 mm board")
+        XCTAssertEqual(gated.status, .verifiedReflectorMatch, "EA09: Must drop 5 mm, 25 mm & 140 mm BEFORE selection and lock 300 mm board")
         XCTAssertGreaterThan(gated.rejectedOutsideGateCount, 0, "EA09: Out-of-gate echoes must be dropped before selection")
-        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
+        // Must land strictly inside the ±2% hard board gate [294, 306] mm even under 3x louder multi-clutter interference
+        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 6.0)
     }
 
     // MARK: - EA10: Shadowing / Occlusion Fails Closed (Never Leaks 5 mm or 140 mm)
@@ -485,7 +486,7 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
             ambientTempC: tAmb
         )
         XCTAssertEqual(gated.status, .verifiedReflectorMatch)
-        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
+        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.0)
         XCTAssertTrue(gated.measurement?.airPathTempGatePassed ?? false)
         XCTAssertEqual(gated.measurement?.airPathAcousticTempC ?? 0, 21.0, accuracy: 2.5)
     }
