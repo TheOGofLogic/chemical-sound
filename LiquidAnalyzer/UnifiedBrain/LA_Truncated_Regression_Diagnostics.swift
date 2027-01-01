@@ -233,11 +233,17 @@ public enum LATruncatedRegressionEngine {
             return ll.isFinite ? -ll : 1e12
         }
 
-        let stepScale = max(0.05, abs(a1Init) * 0.25)
-        let best = nelderMeadMinimize(
+        let stepScale = max(0.05, abs(a1Init) * 0.35)
+        let pass1 = nelderMeadMinimize(
             start: [a0Init, a1Init, logSInit],
-            steps: [max(0.05, ols.sigma * 0.5), stepScale, 0.25],
-            maxIterations: 450,
+            steps: [max(0.05, ols.sigma * 0.5), stepScale, 0.35],
+            maxIterations: 600,
+            objective: negLogLik
+        )
+        let best = nelderMeadMinimize(
+            start: pass1,
+            steps: [max(0.02, ols.sigma * 0.15), max(0.02, abs(pass1[1]) * 0.12), 0.12],
+            maxIterations: 600,
             objective: negLogLik
         )
         let optLL = -negLogLik(best)

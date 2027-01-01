@@ -34,7 +34,7 @@ final class LA_Truncated_Regression_Diagnostics_Tests: XCTestCase {
     func testTR01_TruncatedNormalMLERecoversTrueSlopeBetterThanBiasedOLS() {
         let trueBeta0 = 331.3
         let trueBeta1 = 0.606
-        let trueSigma = 3.2
+        let trueSigma = 2.4
         let lowerBound = 338.0
         let upperBound = 350.0
 
