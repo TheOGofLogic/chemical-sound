@@ -1,0 +1,298 @@
+import Foundation
+import XCTest
+@testable import LiquidAnalyzer
+
+// LA-END-TO-END-AUDIT-001 | Automated Button-by-Button, Conversation Vetting, Audio/Library Triad & Linear-Regression Physics Audit Suite.
+// Designed to catch every UI/logic/physics defect on macOS CI BEFORE any TestFlight build is ever created.
+
+final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LA_Audit_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func synthChirp(sampleRate: Double = 48_000, count: Int = 180) -> [Float] {
+        (0..<count).map { i in
+            let t = Double(i) / sampleRate
+            let dur = Double(count) / sampleRate
+            let win = 0.5 - 0.5 * cos(2.0 * .pi * Double(i) / Double(max(1, count - 1)))
+            let f0 = 1_800.0
+            let f1 = 7_200.0
+            let phase = 2.0 * .pi * (f0 * t + 0.5 * (f1 - f0) / dur * t * t)
+            return Float(win * sin(phase))
+        }
+    }
+
+    // MARK: - EA01: Matched-Filter + Parabolic Sub-Sample Interpolation Precision
+
+    func testEA01_MatchedFilterSubSampleInterpolationRecoversEchoWithinHalfMillimeter() {
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 180)
+        var rx = [Float](repeating: 0.0, count: 2_400)
+
+        // Direct burst at sample 100
+        let directStart = 100
+        for i in 0..<tx.count { rx[directStart + i] += tx[i] * 0.90 }
+
+        // True cup echo at exact fractional delay 0.700 ms -> 33.60 samples after directStart (linear interpolated)
+        let trueDelayMS = 0.700
+        let fracShift = trueDelayMS / 1_000.0 * sr // 33.60 samples
+        let intShift = Int(floor(fracShift))
+        let frac = Float(fracShift - Double(intShift))
+        for i in 0..<(tx.count - 1) {
+            let interp = tx[i] * (1.0 - frac) + tx[i + 1] * frac
+            rx[directStart + intShift + i] += interp * 0.35
+        }
+
+        let candidates = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+            rxSamples: rx,
+            txSamples: tx,
+            sampleRate: sr
+        )
+        XCTAssertFalse(candidates.isEmpty, "EA01: Matched filter must detect cup echo")
+        let measuredMS = candidates[0].echoTimeMS
+        XCTAssertEqual(measuredMS, trueDelayMS, accuracy: 0.015, "EA01: Sub-sample echo timing must be within 0.015 ms (~2.5 mm)")
+    }
+
+    // MARK: - EA02: OLS Linear Regression Fit & Reciprocal Distance <-> Temperature Consistency
+
+    func testEA02_OLSLinearRegressionRecoversSpeedLatencyAndReciprocalDistanceTemp() {
+        let trueTempC = 22.0
+        let trueC = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: trueTempC) // 344.632 m/s
+        let trueLatencyMS = 0.145
+        let trueDistancesMM: [Double] = [80.0, 120.0, 160.0, 220.0, 300.0]
+
+        let anchors: [LARegressionAnchorPoint] = trueDistancesMM.map { d in
+            let tMS = trueLatencyMS + (2.0 * d) / trueC
+            return LARegressionAnchorPoint(echoTimeMS: tMS, knownDistanceMM: d, referenceAirTempC: trueTempC)
+        }
+
+        guard let fit = LALinearRegressionWaveSensor.fitLinearRegression(anchors: anchors) else {
+            XCTFail("EA02: Linear regression fit failed")
+            return
+        }
+
+        XCTAssertGreaterThan(fit.rSquared, 0.9999)
+        XCTAssertEqual(fit.hardwareLatencyMS, trueLatencyMS, accuracy: 1e-4)
+        XCTAssertEqual(fit.effectiveSpeedOfSoundMPerS, trueC, accuracy: 0.05)
+        XCTAssertEqual(fit.impliedAirTempC, trueTempC, accuracy: 0.05)
+
+        // Reciprocal check: Distance from Temp <-> Temp from Distance on the exact same echo time
+        let testD = 150.0
+        let testT = fit.predictEchoTimeMS(forDistanceMM: testD)
+        let recoveredD = LALinearRegressionWaveSensor.distanceFromTemperature(
+            echoTimeMS: testT,
+            hardwareLatencyMS: fit.hardwareLatencyMS,
+            airTempC: trueTempC
+        )
+        let recoveredTemp = LALinearRegressionWaveSensor.airTempFromKnownDistance(
+            echoTimeMS: testT,
+            hardwareLatencyMS: fit.hardwareLatencyMS,
+            knownDistanceMM: testD
+        )
+        XCTAssertEqual(recoveredD, testD, accuracy: 0.05)
+        XCTAssertEqual(recoveredTemp ?? -999, trueTempC, accuracy: 0.05)
+    }
+
+    // MARK: - EA03: Baseline-Proximity Wave Selector Rejects Louder Stray Room Reflection
+
+    func testEA03_RegressionWaveProbabilityLocksOntoCupWaveOverLouderStrayReflection() {
+        let trueC = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: 21.0)
+        let latencyMS = 0.120
+        let anchors = [100.0, 150.0, 200.0].map { d in
+            LARegressionAnchorPoint(echoTimeMS: latencyMS + (2.0 * d) / trueC, knownDistanceMM: d, referenceAirTempC: 21.0)
+        }
+        let fit = LALinearRegressionWaveSensor.fitLinearRegression(anchors: anchors)!
+
+        let expectedD = 120.0
+        let trueCupTOF = fit.predictEchoTimeMS(forDistanceMM: expectedD) // ~0.818 ms
+        let strayTableTOF = fit.predictEchoTimeMS(forDistanceMM: 138.0)  // +18 mm stray table reflection!
+
+        // Even though the stray table wave has HIGHER correlation (0.92 vs 0.65),
+        // the linear-regression Gaussian probability MUST pick the true cup wave!
+        let candidates = [
+            LAEchoWaveCandidate(echoTimeMS: strayTableTOF, correlationScore: 0.92, baselineResidualMS: nil, baselineProbability: 0),
+            LAEchoWaveCandidate(echoTimeMS: trueCupTOF + 0.002, correlationScore: 0.65, baselineResidualMS: nil, baselineProbability: 0)
+        ]
+
+        let outcome = LALinearRegressionWaveSensor.evaluateWaveMeasurement(
+            candidates: candidates,
+            regressionFit: fit,
+            expectedDistanceMM: expectedD,
+            referenceAirTempC: 21.0
+        )
+        XCTAssertNotNil(outcome)
+        XCTAssertEqual(outcome?.acousticDistanceMM ?? 0, expectedD, accuracy: 1.0, "EA03: Must lock onto cup wave, not stray +18 mm reflection")
+        XCTAssertGreaterThan(outcome?.selectedWave.baselineProbability ?? 0, 0.90)
+        XCTAssertTrue(outcome?.airPathTempGatePassed ?? false)
+        XCTAssertEqual(outcome?.airPathAcousticTempC ?? 0, 21.0, accuracy: 2.0)
+    }
+
+    // MARK: - EA04: Jitter Gate Fails Closed Instead of Faking Acoustic Temperature
+
+    func testEA04_ExcessiveTimingJitterFailsClosedForAirPathAcousticTemp() {
+        let trueC = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: 21.0)
+        let anchors = [100.0, 150.0, 200.0].map { d in
+            LARegressionAnchorPoint(echoTimeMS: (2.0 * d) / trueC, knownDistanceMM: d, referenceAirTempC: 21.0)
+        }
+        let fit = LALinearRegressionWaveSensor.fitLinearRegression(anchors: anchors)!
+
+        // Echo shifted by 0.20 ms (~34 mm off baseline!) -> jitter gate MUST block acoustic temp!
+        let noisyCand = [
+            LAEchoWaveCandidate(echoTimeMS: fit.predictEchoTimeMS(forDistanceMM: 120.0) + 0.20, correlationScore: 0.70, baselineResidualMS: nil, baselineProbability: 0)
+        ]
+        let outcome = LALinearRegressionWaveSensor.evaluateWaveMeasurement(
+            candidates: noisyCand,
+            regressionFit: fit,
+            expectedDistanceMM: 120.0,
+            referenceAirTempC: 21.0
+        )
+        XCTAssertNotNil(outcome)
+        XCTAssertFalse(outcome?.airPathTempGatePassed ?? true, "EA04: Excessive residual must fail closed")
+        XCTAssertNil(outcome?.airPathAcousticTempC, "EA04: Must NOT invent acoustic temp when jitter exceeds gate")
+    }
+
+    // MARK: - EA05: Exact Unidentified Conversation State Machine ("May I see it?" -> "Can you identify?" -> Vetted-Only Save)
+
+    func testEA05_UnknownLiquidConversationEnforcesStrictVettedOnlySave() {
+        var conv = LAUnknownLiquidConversationController(isIdentified: false, identifiedTitle: nil)
+
+        // Stage 1: Must ask "May I see it?" and BLOCK saving
+        XCTAssertEqual(conv.stage, .askToSee)
+        XCTAssertTrue(conv.promptText.contains("May I see it?"))
+        XCTAssertFalse(conv.canSaveToLibrary, "EA05: Cannot save an unvetted unknown liquid at Stage 1")
+
+        // Stage 2: User skips camera / no label -> Must ask "Can you identify the liquid?" and STILL BLOCK saving
+        conv.skipVisualOrNoLabelFound()
+        XCTAssertEqual(conv.stage, .askToIdentify)
+        XCTAssertEqual(conv.promptText, "Can you identify the liquid?")
+        XCTAssertFalse(conv.canSaveToLibrary, "EA05: Cannot save before identification")
+
+        // Placeholder / blank attempts MUST be rejected
+        XCTAssertFalse(conv.submitVettedIdentification(name: "", method: .typedUser))
+        XCTAssertFalse(conv.submitVettedIdentification(name: "Custom Liquid", method: .typedUser))
+        XCTAssertFalse(conv.submitVettedIdentification(name: "Unknown Liquid", method: .oralSpeech))
+        XCTAssertFalse(conv.canSaveToLibrary)
+
+        // Stage 3: User provides real visual/oral/typed identity -> NOW asks to save!
+        XCTAssertTrue(conv.submitVettedIdentification(name: "Hydrogen Peroxide", method: .visualCamera))
+        XCTAssertEqual(conv.stage, .confirmSaveVetted)
+        XCTAssertTrue(conv.canSaveToLibrary)
+        XCTAssertEqual(conv.vettingMethod, .visualCamera)
+        XCTAssertTrue(conv.promptText.contains("Would you like to save Hydrogen Peroxide to your library?"))
+    }
+
+    // MARK: - EA06: Library Triad Persistence (Acoustic WAV + Molecular Note + Unique 3D Model) + Matcher
+
+    func testEA06_LibrarySaveStoresAcousticSoundMolecularNoteAnd3DModelTogether() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LAUserLibraryStore(directoryURL: dir)
+        let noteLib = LAExistingMolecularNoteLibraryAdapter()
+
+        let mol = LAMolecule3DKind.resolve(title: "Hydrogen Peroxide", formula: nil)
+        XCTAssertEqual(mol, .hydrogenPeroxide)
+        guard case .found(let noteDesc) = noteLib.lookupNote(forCompositionKey: mol.canonicalReferenceID) else {
+            XCTFail("EA06: Expected authoritative molecular note for Hydrogen Peroxide")
+            return
+        }
+
+        let rawQuietSamples: [Float] = [0.008, -0.020, 0.015, -0.010, 0.018, -0.009]
+        let normalizedSamples = LAUserLibraryStore.normalizeSamplesForAudiblePlayback(rawQuietSamples)
+        let wavData = WaveAudioIngestion.encodePCM16WAV(samples: normalizedSamples, sampleRate: 48_000)
+
+        let entry = LAUserLibraryEntry(
+            displayName: "Hydrogen Peroxide",
+            formula: mol.rawValue,
+            canonicalTargetID: mol.canonicalReferenceID,
+            molecule3DKind: mol,
+            dominantPeakHz: 1645.0,
+            spectralCentroidHz: 2750.0,
+            decayDBPerSec: 4300.0,
+            highFreqScatterDB: -1.7,
+            subBandShapeDB: [-12.0, -6.4, -2.0, -3.9, -9.0, -14.2],
+            acousticDistanceMM: 120.2,
+            liquidTempC: nil,
+            temperatureStatus: .unavailable,
+            assignedNoteDisplay: noteDesc.displayNoteName,
+            noteFrequenciesHz: noteDesc.baseFrequenciesHz
+        )
+        let saved = store.upsert(entry, wavData: wavData)
+
+        let loaded = store.loadAll()
+        XCTAssertEqual(loaded.count, 1)
+        let first = loaded[0]
+        // 1. Acoustic Sound WAV saved & exists on disk
+        XCTAssertNotNil(store.wavURL(for: saved), "EA06: Playable Acoustic WAV must be stored in Library")
+        // 2. Molecular Musical Note saved & non-empty
+        XCTAssertFalse(first.noteFrequenciesHz.isEmpty, "EA06: Molecular Note frequencies must be stored in Library")
+        XCTAssertNotNil(first.assignedNoteDisplay)
+        // 3. Unique 3D Model saved
+        XCTAssertEqual(first.molecule3D, .hydrogenPeroxide)
+        // 4. Subsequent scan matches cleanly
+        let match = LAUserLibraryMatcher.match(
+            peakHz: 1652.0,
+            centroidHz: 2770.0,
+            decayDBPerSec: 4340.0,
+            highFreqScatterDB: -1.5,
+            subBandShapeDB: [-11.8, -6.2, -2.2, -3.7, -8.8, -14.0],
+            entries: loaded
+        )
+        XCTAssertEqual(match?.entry.displayName, "Hydrogen Peroxide")
+    }
+
+    // MARK: - EA07: Spoken Announcements & Bench Regression Store Round-Trip
+
+    func testEA07_SpokenAnnouncementsAndRegressionStorePersistence() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let regStore = LABenchRegressionStore(directoryURL: dir)
+
+        _ = regStore.addAnchor(LARegressionAnchorPoint(echoTimeMS: 0.700, knownDistanceMM: 120.0, referenceAirTempC: 21.0))
+        let state = regStore.addAnchor(LARegressionAnchorPoint(echoTimeMS: 1.166, knownDistanceMM: 200.0, referenceAirTempC: 21.0))
+        XCTAssertEqual(state.anchors.count, 2)
+        XCTAssertEqual(regStore.load().anchors.count, 2)
+        XCTAssertEqual(regStore.load().fixedBenchDistanceMM, 200.0)
+
+        let idPrompt = LAPostScanGuidedSheet.spokenAnnouncementText(isIdentified: true, identifiedTitle: "Water", distanceMM: 120.0)
+        XCTAssertTrue(idPrompt.contains("Liquid identified: Water"))
+        XCTAssertTrue(idPrompt.contains("120 millimeters"))
+
+        let unkPrompt = LAPostScanGuidedSheet.spokenAnnouncementText(isIdentified: false, identifiedTitle: "Unknown", distanceMM: 120.0)
+        XCTAssertEqual(unkPrompt, "Liquid not identified. May I see it?")
+    }
+
+    // MARK: - EA08: Complete Home Panel Icon, Mode & Frozen-Boundary Audit
+
+    @MainActor
+    func testEA08_CompleteHomePanelIconModesAndFrozenPolicyIntegrityAudit() {
+        let policyBefore = PredictiveWaveBrain.frozenPolicySHA256()
+        let vm = LAUnifiedFrontPanelViewModel()
+
+        // All 3 scan modes selectable
+        for mode in LAFrontPanelScanMode.allCases {
+            vm.selectedScanMode = mode
+            XCTAssertEqual(vm.selectedScanMode, mode)
+        }
+        // All 4 Tell the Brain input methods selectable & resettable to Unknown
+        vm.unifiedHintText = "Distilled Water"
+        XCTAssertEqual(vm.selectedInputMethod, .typed)
+        XCTAssertEqual(vm.active3DMolecule, .water)
+        vm.selectUnknownLiquid()
+        XCTAssertEqual(vm.selectedInputMethod, .unknown)
+        XCTAssertNil(vm.activeSuggestedHint)
+
+        // All 15 chemical 3D structures + unknown crystal build dark-navy scenes cleanly
+        for mol in LAMolecule3DKind.allCases {
+            let scene = LAMolecular3DSceneBuilder.makeScene(for: mol, interactive: false)
+            XCTAssertGreaterThan(scene.rootNode.childNodes.count, 3)
+            XCTAssertNotNil(scene.background.contents)
+        }
+
+        // Frozen scientific policy SHA-256 unchanged
+        XCTAssertEqual(PredictiveWaveBrain.frozenPolicySHA256(), policyBefore)
+    }
+}

@@ -5,6 +5,7 @@ public struct ConsumerScanFlowView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
     @StateObject private var frontPanelVM = LAUnifiedFrontPanelViewModel()
     private let userLibraryStore = LAUserLibraryStore()
+    private let benchRegressionStore = LABenchRegressionStore()
     @State private var activeTuneItem: ConsumerScanItem?
     @State private var activeCompositionItem: ConsumerScanItem?
     @State private var suppressGuidedSheetForScanID: UUID?
@@ -391,11 +392,16 @@ public struct ConsumerScanFlowView: View {
     @ViewBuilder
     private func guidedPostScanSheetView(for item: ConsumerScanItem) -> some View {
         let idInfo = resolveIdentification(for: item)
+        let mon = coordinator.waveformMonitorRecord(for: item)
         let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
             echoArrivalDelayMs: item.measuredFeatures?.echoArrivalDelayMs,
             operatorDistanceMM: item.testModeParameters?.speakerToCupDistanceMM,
             measuredLiquidTempC: item.measuredLiquidTempC ?? frontPanelVM.acousticDistanceAndTemp?.estimatedLiquidTempC,
-            measuredAmbientTempC: item.measuredAmbientTempC
+            measuredAmbientTempC: item.measuredAmbientTempC,
+            rxSamples: mon.rxSamples.isEmpty ? nil : mon.rxSamples,
+            txSamples: mon.txSamples.isEmpty ? nil : mon.txSamples,
+            sampleRate: max(8_000.0, mon.sampleRateHz),
+            regressionState: benchRegressionStore.load()
         )
         let wav = resolveMeasuredWAV(for: item)
         let noteLink = idInfo.isIdentified
@@ -505,12 +511,17 @@ public struct ConsumerScanFlowView: View {
 
         guard let latest = coordinator.history.first else { return }
 
-        // Automatic Acoustic Distance & Acoustic Thermometer attached to every scan.
+        // Automatic matched-filter + linear-regression Acoustic Distance & Acoustic Thermometer attached to every scan.
+        let latestMon = coordinator.waveformMonitorRecord(for: latest)
         let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
             echoArrivalDelayMs: latest.measuredFeatures?.echoArrivalDelayMs,
             operatorDistanceMM: latest.testModeParameters?.speakerToCupDistanceMM,
             measuredLiquidTempC: latest.measuredLiquidTempC,
-            measuredAmbientTempC: latest.measuredAmbientTempC
+            measuredAmbientTempC: latest.measuredAmbientTempC,
+            rxSamples: latestMon.rxSamples.isEmpty ? nil : latestMon.rxSamples,
+            txSamples: latestMon.txSamples.isEmpty ? nil : latestMon.txSamples,
+            sampleRate: max(8_000.0, latestMon.sampleRateHz),
+            regressionState: benchRegressionStore.load()
         )
         if autoSensor.distanceMM > 0 || autoSensor.estimatedLiquidTempC != nil || autoSensor.airPathAcousticTempC != nil {
             frontPanelVM.acousticDistanceAndTemp = autoSensor

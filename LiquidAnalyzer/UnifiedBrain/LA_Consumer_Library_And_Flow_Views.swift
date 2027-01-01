@@ -15,51 +15,84 @@ import SwiftUI
 public enum LAAcousticSensorAutoEstimator {
     /// Speed of sound in dry air (m/s) as a function of air temperature (°C).
     public static func speedOfSoundAirMPerS(tempC: Double) -> Double {
-        331.3 + 0.606 * tempC
+        LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tempC)
     }
 
-    /// Computes automatic Acoustic Distance (mm) and transparent Acoustic Thermometer status
-    /// from any completed live scan's echo time-of-flight and optional qualified liquid temperature.
+    /// Computes automatic Acoustic Distance (mm) and coupled Air-Path Acoustic Thermometer status
+    /// using matched-filter sub-sample echo detection + OLS Linear Regression baseline wave selection
+    /// whenever RX (and optional TX) waveforms are available, while keeping Liquid Temp strictly gated.
     public static func estimateFromScan(
         echoArrivalDelayMs: Double?,
         operatorDistanceMM: Double?,
         measuredLiquidTempC: Double?,
-        measuredAmbientTempC: Double?
+        measuredAmbientTempC: Double?,
+        rxSamples: [Float]? = nil,
+        txSamples: [Float]? = nil,
+        sampleRate: Double = 48_000,
+        regressionState: LABenchRegressionStore.State? = nil
     ) -> LAAcousticDistanceAndTempReading {
         let refAirTempC = measuredAmbientTempC ?? 20.0
-        let cAir = speedOfSoundAirMPerS(tempC: refAirTempC)
+        let expectedDist = operatorDistanceMM ?? regressionState?.fixedBenchDistanceMM
+        let regFit = regressionState.flatMap { LALinearRegressionWaveSensor.fitLinearRegression(anchors: $0.anchors, defaultAirTempC: refAirTempC) }
 
-        // Derive acoustic distance from echo arrival TOF when valid (> 0.05 ms), else fallback to fixture distance.
-        let distanceMM: Double
-        let distanceUncMM: Double
-        let distSource: String
-        if let tof = echoArrivalDelayMs, tof.isFinite, tof > 0.05 {
-            // Round-trip acoustic TOF: d = 0.5 * c_air * t_s (convert m -> mm via * 1000, ms -> s via / 1000 => 0.5 * c_air * tof_ms)
-            let rawEchoMM = 0.5 * cAir * tof
-            if let opDist = operatorDistanceMM, opDist.isFinite, opDist > 0 {
-                // Keep acoustic TOF estimate bounded and clearly tagged alongside fixture geometry.
-                distanceMM = rawEchoMM
-                distanceUncMM = max(1.5, abs(rawEchoMM - opDist) * 0.15)
-                distSource = String(format: "Auto Acoustic Echo (TOF %.2f ms)", tof)
-            } else {
-                distanceMM = rawEchoMM
-                distanceUncMM = max(2.0, rawEchoMM * 0.03)
-                distSource = String(format: "Auto Acoustic Echo (TOF %.2f ms)", tof)
+        var distanceMM: Double = 0.0
+        var distanceUncMM: Double = 0.0
+        var distSource: String = "Unavailable"
+        var derivedAirTempC: Double? = nil
+
+        // Prefer matched-filter sub-sample echo detection + linear-regression baseline wave selection when waveforms exist.
+        if let rx = rxSamples, rx.count >= 256 {
+            let candidates = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+                rxSamples: rx,
+                txSamples: txSamples,
+                sampleRate: sampleRate
+            )
+            if let regOutcome = LALinearRegressionWaveSensor.evaluateWaveMeasurement(
+                candidates: candidates,
+                regressionFit: regFit,
+                expectedDistanceMM: expectedDist,
+                referenceAirTempC: refAirTempC
+            ) {
+                distanceMM = regOutcome.acousticDistanceMM
+                distanceUncMM = regOutcome.distanceUncertaintyMM
+                distSource = regOutcome.provenanceLabel
+                if regOutcome.airPathTempGatePassed {
+                    derivedAirTempC = regOutcome.airPathAcousticTempC
+                }
             }
-        } else if let opDist = operatorDistanceMM, opDist.isFinite, opDist > 0 {
-            distanceMM = opDist
-            distanceUncMM = 1.0
-            distSource = "Fixture Geometry"
-        } else {
-            distanceMM = 0.0
-            distanceUncMM = 0.0
-            distSource = "Unavailable"
+        }
+
+        // Fallback to extracted echoArrivalDelayMs (with regression fit if available) or fixture geometry.
+        if distanceMM <= 0 {
+            let cAir = speedOfSoundAirMPerS(tempC: refAirTempC)
+            if let tof = echoArrivalDelayMs, tof.isFinite, tof > 0.05 {
+                if let fit = regFit {
+                    distanceMM = max(5.0, fit.predictDistanceMM(forEchoTimeMS: tof))
+                    distanceUncMM = max(0.5, fit.residualStdErrorMM)
+                    distSource = String(format: "Linear Regression Echo (TOF %.2f ms • R²=%.3f)", tof, fit.rSquared)
+                } else {
+                    let rawEchoMM = 0.5 * cAir * tof
+                    distanceMM = rawEchoMM
+                    distanceUncMM = max(1.5, rawEchoMM * 0.025)
+                    distSource = String(format: "Auto Acoustic Echo (TOF %.2f ms)", tof)
+                }
+                if let knownD = expectedDist, knownD >= 20.0 {
+                    derivedAirTempC = LALinearRegressionWaveSensor.airTempFromKnownDistance(
+                        echoTimeMS: tof,
+                        hardwareLatencyMS: regFit?.hardwareLatencyMS ?? 0.0,
+                        knownDistanceMM: knownD
+                    )
+                }
+            } else if let opDist = operatorDistanceMM, opDist.isFinite, opDist > 0 {
+                distanceMM = opDist
+                distanceUncMM = 1.0
+                distSource = "Fixture Geometry"
+            }
         }
 
         // Air-path acoustic temperature reference (explicitly separated from liquid temperature).
-        let airPathTempC: Double? = (measuredAmbientTempC != nil && measuredAmbientTempC!.isFinite)
-            ? measuredAmbientTempC
-            : nil
+        let airPathTempC: Double? = derivedAirTempC
+            ?? ((measuredAmbientTempC != nil && measuredAmbientTempC!.isFinite) ? measuredAmbientTempC : nil)
 
         // Strict scientific rule: liquid temperature is populated ONLY from a qualified liquid measurement/estimator.
         if let liqC = measuredLiquidTempC, liqC.isFinite {
@@ -89,12 +122,15 @@ public enum LAAcousticSensorAutoEstimator {
         )
     }
 
-    /// Computes a standalone acoustic distance & air-path acoustic temperature reading from a live probe capture.
+    /// Computes a standalone acoustic distance & coupled air-path acoustic temperature reading
+    /// using matched-filter sub-sample echo detection and optional linear regression baseline.
     public static func analyzeStandalonePing(
         samples: [Float],
         sampleRate: Double,
         referenceKnownDistanceMM: Double?,
-        referenceAirTempC: Double = 21.0
+        referenceAirTempC: Double = 21.0,
+        txSamples: [Float]? = nil,
+        regressionState: LABenchRegressionStore.State? = nil
     ) -> LAAcousticDistanceAndTempReading {
         guard !samples.isEmpty, sampleRate > 8_000 else {
             return LAAcousticDistanceAndTempReading(
@@ -106,17 +142,40 @@ public enum LAAcousticSensorAutoEstimator {
             )
         }
 
-        // Find primary direct burst peak and strongest delayed echo peak (0.3 ms .. 8.0 ms after direct peak).
+        let expectedD = referenceKnownDistanceMM ?? regressionState?.fixedBenchDistanceMM
+        let regFit = regressionState.flatMap { LALinearRegressionWaveSensor.fitLinearRegression(anchors: $0.anchors, defaultAirTempC: referenceAirTempC) }
+
+        let candidates = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+            rxSamples: samples,
+            txSamples: txSamples,
+            sampleRate: sampleRate
+        )
+        if let outcome = LALinearRegressionWaveSensor.evaluateWaveMeasurement(
+            candidates: candidates,
+            regressionFit: regFit,
+            expectedDistanceMM: expectedD,
+            referenceAirTempC: referenceAirTempC
+        ) {
+            return LAAcousticDistanceAndTempReading(
+                distanceMM: outcome.acousticDistanceMM,
+                distanceUncertaintyMM: outcome.distanceUncertaintyMM,
+                estimatedLiquidTempC: nil,
+                estimatedLiquidTempUncertaintyC: nil,
+                temperatureStatus: .unavailable,
+                isValidatedLiquidTempEstimator: false,
+                isAirPathOnly: true,
+                airPathAcousticTempC: outcome.airPathTempGatePassed ? outcome.airPathAcousticTempC : nil,
+                provenanceLabel: outcome.provenanceLabel
+            )
+        }
+
+        // Fallback if synthetic pulse is shorter than matched-filter window: direct-to-echo sub-sample search.
         var directIdx = 0
         var directAmp: Float = 0
         for i in 0..<samples.count {
             let a = abs(samples[i])
-            if a > directAmp {
-                directAmp = a
-                directIdx = i
-            }
+            if a > directAmp { directAmp = a; directIdx = i }
         }
-
         let minOffset = max(12, Int((0.0003 * sampleRate).rounded()))
         let maxOffset = min(samples.count - 1 - directIdx, Int((0.0080 * sampleRate).rounded()))
         var echoOffset = minOffset
@@ -124,37 +183,23 @@ public enum LAAcousticSensorAutoEstimator {
         if maxOffset > minOffset {
             for off in minOffset...maxOffset {
                 let a = abs(samples[directIdx + off])
-                if a > echoAmp {
-                    echoAmp = a
-                    echoOffset = off
-                }
+                if a > echoAmp { echoAmp = a; echoOffset = off }
             }
         }
-
         let tofMs = Double(echoOffset) * 1_000.0 / sampleRate
-        let cAir = speedOfSoundAirMPerS(tempC: referenceAirTempC)
-        let measuredDistMM = max(5.0, 0.5 * cAir * tofMs)
-
-        // If the user provided a known calibration reflector distance, derive air-path acoustic speed -> air-path temp.
-        var derivedAirTempC: Double? = nil
-        if let knownD = referenceKnownDistanceMM, knownD.isFinite, knownD >= 20.0, tofMs > 0.15 {
-            let inferredC = (2.0 * knownD) / tofMs // m/s since mm/ms == m/s
-            let tAir = (inferredC - 331.3) / 0.606
-            if tAir.isFinite, tAir >= -10.0, tAir <= 55.0 {
-                derivedAirTempC = tAir
-            }
-        }
+        let measuredDistMM = max(5.0, LALinearRegressionWaveSensor.distanceFromTemperature(echoTimeMS: tofMs, airTempC: referenceAirTempC))
+        let solvedAirT = expectedD.flatMap { LALinearRegressionWaveSensor.airTempFromKnownDistance(echoTimeMS: tofMs, knownDistanceMM: $0) }
 
         return LAAcousticDistanceAndTempReading(
             distanceMM: measuredDistMM,
-            distanceUncertaintyMM: max(1.2, measuredDistMM * 0.025),
+            distanceUncertaintyMM: max(1.2, measuredDistMM * 0.02),
             estimatedLiquidTempC: nil,
             estimatedLiquidTempUncertaintyC: nil,
             temperatureStatus: .unavailable,
             isValidatedLiquidTempEstimator: false,
             isAirPathOnly: true,
-            airPathAcousticTempC: derivedAirTempC ?? referenceAirTempC,
-            provenanceLabel: String(format: "Standalone Acoustic Ping (TOF %.2f ms • Air-Path Only)", tofMs)
+            airPathAcousticTempC: solvedAirT,
+            provenanceLabel: String(format: "Standalone Acoustic Ping (TOF %.3f ms • Air-Path Only)", tofMs)
         )
     }
 }
@@ -713,16 +758,24 @@ public struct LAMyLiquidLibraryView: View {
 
                 HStack(spacing: 6) {
                     if let url = wavURL {
-                        smallActionPill(title: "Sound", icon: "waveform", tint: Color(red: 0.18, green: 0.68, blue: 0.98)) {
+                        smallActionPill(title: "Acoustic ✓", icon: "waveform", tint: Color(red: 0.18, green: 0.68, blue: 0.98)) {
                             playWAV(url: url, label: "\(entry.displayName) Acoustic Sound")
                         }
+                    } else {
+                        smallActionPill(title: "Acoustic —", icon: "waveform", tint: .gray) {}
                     }
                     if !entry.noteFrequenciesHz.isEmpty {
-                        smallActionPill(title: entry.assignedNoteDisplay ?? "Note", icon: "music.note", tint: Color(red: 0.62, green: 0.42, blue: 1.0)) {
+                        smallActionPill(title: "Note: \(entry.assignedNoteDisplay ?? "Play")", icon: "music.note", tint: Color(red: 0.62, green: 0.42, blue: 1.0)) {
                             playFrequencies(entry.noteFrequenciesHz, label: "\(entry.displayName) Musical Note")
                         }
+                    } else if case .found(let desc) = noteLibrary.lookupNote(forCompositionKey: mol.canonicalReferenceID) {
+                        smallActionPill(title: "Note: \(desc.displayNoteName)", icon: "music.note", tint: Color(red: 0.62, green: 0.42, blue: 1.0)) {
+                            playFrequencies(desc.baseFrequenciesHz, label: "\(entry.displayName) Musical Note")
+                        }
+                    } else {
+                        smallActionPill(title: "Note Pending", icon: "music.note", tint: .gray) {}
                     }
-                    smallActionPill(title: "3D", icon: "cube.transparent", tint: Color(red: 0.20, green: 0.82, blue: 0.98)) {
+                    smallActionPill(title: "3D ✓", icon: "cube.transparent", tint: Color(red: 0.20, green: 0.82, blue: 0.98)) {
                         selected3DMolecule = mol
                     }
                 }
@@ -850,7 +903,82 @@ public struct LAMyLiquidLibraryView: View {
     }
 }
 
-// MARK: - 4. Guided Post-Scan Decision Page (Unknown Liquid -> Visual/Voice/Type -> Save / Train / Reject; Identified -> Ask to Add to Library)
+// MARK: - 4. Strict Vetted Post-Scan Conversation ("May I see it?" -> "Can you identify the liquid?" -> Vetted-Only Save)
+
+public enum LAUnknownGuidedStage: String, Equatable, Sendable {
+    case askToSee = "ASK_TO_SEE"
+    case askToIdentify = "ASK_TO_IDENTIFY"
+    case confirmSaveVetted = "CONFIRM_SAVE_VETTED"
+}
+
+public enum LAVettingMethod: String, Equatable, Sendable {
+    case acousticMatch = "Acoustic Match"
+    case visualCamera = "Visual (Camera / Label)"
+    case oralSpeech = "Oral (Voice)"
+    case typedUser = "Typed Identification"
+}
+
+/// Deterministic, unit-testable state machine enforcing Gerald's exact guided protocol:
+/// Unidentified -> "May I see it?" -> "Can you identify the liquid?" -> Vetted-Only Save (NEVER saves unknown!).
+public struct LAUnknownLiquidConversationController: Equatable, Sendable {
+    public private(set) var stage: LAUnknownGuidedStage
+    public private(set) var vettedName: String?
+    public private(set) var vettingMethod: LAVettingMethod?
+
+    public init(isIdentified: Bool, identifiedTitle: String?) {
+        if isIdentified, let t = identifiedTitle, !LAUserLibraryStore.isPlaceholderJunkName(t) {
+            self.stage = .confirmSaveVetted
+            self.vettedName = t
+            self.vettingMethod = .acousticMatch
+        } else {
+            self.stage = .askToSee
+            self.vettedName = nil
+            self.vettingMethod = nil
+        }
+    }
+
+    public var canSaveToLibrary: Bool {
+        stage == .confirmSaveVetted
+            && vettingMethod != nil
+            && vettedName != nil
+            && !LAUserLibraryStore.isPlaceholderJunkName(vettedName ?? "")
+    }
+
+    public var promptText: String {
+        switch stage {
+        case .askToSee:
+            return "Liquid not identified. May I see it?"
+        case .askToIdentify:
+            return "Can you identify the liquid?"
+        case .confirmSaveVetted:
+            let name = vettedName ?? ""
+            return "Liquid identified as \(name). Would you like to save \(name) to your library?"
+        }
+    }
+
+    public mutating func skipVisualOrNoLabelFound() {
+        guard stage == .askToSee else { return }
+        stage = .askToIdentify
+    }
+
+    @discardableResult
+    public mutating func submitVettedIdentification(name: String, method: LAVettingMethod) -> Bool {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !LAUserLibraryStore.isPlaceholderJunkName(clean) else {
+            return false
+        }
+        vettedName = clean
+        vettingMethod = method
+        stage = .confirmSaveVetted
+        return true
+    }
+
+    public mutating func resetToIdentify() {
+        vettedName = nil
+        vettingMethod = nil
+        stage = .askToIdentify
+    }
+}
 
 public enum LAPostScanActionChoice: Equatable, Sendable {
     case saveToLibrary(name: String, molecule: LAMolecule3DKind)
@@ -874,6 +1002,7 @@ public struct LAPostScanGuidedSheet: View {
     public let onChoice: (LAPostScanActionChoice) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var conversation: LAUnknownLiquidConversationController
     @State private var nameInput: String
     @State private var showCameraScanner: Bool = false
     @State private var isListeningVoice: Bool = false
@@ -910,12 +1039,8 @@ public struct LAPostScanGuidedSheet: View {
         self.onSpeakAnnouncement = onSpeakAnnouncement
         self.onStopAnnouncement = onStopAnnouncement
         self.onChoice = onChoice
+        self._conversation = State(initialValue: LAUnknownLiquidConversationController(isIdentified: isIdentified, identifiedTitle: identifiedTitle))
         self._nameInput = State(initialValue: isIdentified ? identifiedTitle : initialSuggestedName)
-    }
-
-    private var canSaveToLibrary: Bool {
-        let candidate = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !LAUserLibraryStore.isPlaceholderJunkName(candidate)
     }
 
     public static func spokenAnnouncementText(isIdentified: Bool, identifiedTitle: String, distanceMM: Double) -> String {
@@ -925,10 +1050,13 @@ public struct LAPostScanGuidedSheet: View {
             }
             return "Liquid identified: \(identifiedTitle). Would you like to save it to your library?"
         }
-        return "Liquid not identified. Scan a label, speak or type its name to save it, train the app, or reject it."
+        return "Liquid not identified. May I see it?"
     }
 
     private var previewMolecule: LAMolecule3DKind {
+        if let vetted = conversation.vettedName, !vetted.isEmpty {
+            return LAMolecule3DKind.resolve(title: vetted, formula: isIdentified ? identifiedFormula : nil)
+        }
         let trimmed = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return LAMolecule3DKind.resolve(title: trimmed, formula: isIdentified ? identifiedFormula : nil)
@@ -956,18 +1084,14 @@ public struct LAPostScanGuidedSheet: View {
                     // Top header bar
                     HStack {
                         Label(
-                            isIdentified ? "Liquid Identified" : "Liquid Not Identified",
-                            systemImage: isIdentified ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
+                            conversation.canSaveToLibrary ? "Liquid Identified" : "Liquid Not Identified",
+                            systemImage: conversation.canSaveToLibrary ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
                         )
                         .font(.title3.weight(.heavy))
-                        .foregroundStyle(isIdentified ? Color(red: 0.16, green: 0.88, blue: 0.52) : Color(red: 0.98, green: 0.62, blue: 0.22))
+                        .foregroundStyle(conversation.canSaveToLibrary ? Color(red: 0.16, green: 0.88, blue: 0.52) : Color(red: 0.98, green: 0.62, blue: 0.22))
                         Spacer()
                         Button {
-                            onSpeakAnnouncement(Self.spokenAnnouncementText(
-                                isIdentified: isIdentified,
-                                identifiedTitle: identifiedTitle,
-                                distanceMM: autoDistanceAndTemp.distanceMM
-                            ))
+                            onSpeakAnnouncement(conversation.promptText)
                         } label: {
                             Image(systemName: "speaker.wave.2.fill")
                                 .font(.caption.weight(.bold))
@@ -996,12 +1120,18 @@ public struct LAPostScanGuidedSheet: View {
                             .onTapGesture { show3DFullSheet = true }
 
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(isIdentified ? identifiedTitle : (nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unknown Liquid" : nameInput))
+                            Text(conversation.vettedName ?? "Liquid Not Identified")
                                 .font(.headline.weight(.heavy))
                                 .foregroundStyle(.white)
-                            Text(previewMolecule == .unknown ? "Unique 3D model assigns once named" : "\(previewMolecule.displayName) (\(previewMolecule.rawValue))")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color(red: 0.20, green: 0.82, blue: 0.98))
+                            if let method = conversation.vettingMethod {
+                                Text("Vetted via: \(method.rawValue)")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.16, green: 0.88, blue: 0.52))
+                            } else {
+                                Text("Cannot save to Library until identified")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                            }
 
                             Divider().background(Color.white.opacity(0.15))
 
@@ -1061,74 +1191,193 @@ public struct LAPostScanGuidedSheet: View {
                         .opacity((previewMolecule == .unknown && authoritativeNote == nil) ? 0.5 : 1.0)
                     }
 
-                    // Visual / Voice / Type Prompt Section
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(
-                            isIdentified
-                                ? "Want to save this liquid & its acoustic signature to your Library?"
-                                : "I couldn't identify this liquid yet. Help me by scanning its label, speaking its name, or typing it below:"
-                        )
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
+                    // STAGE-DRIVEN CONVERSATION CARD
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(conversation.promptText)
+                            .font(.headline.weight(.heavy))
+                            .foregroundStyle(.white)
 
-                        if !isIdentified {
+                        switch conversation.stage {
+                        case .askToSee:
+                            Text("Step 1 of 2: Show the bottle label or barcode so Eyes can try to identify it.")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.78))
+
+                            Button {
+                                onStopAnnouncement()
+                                showCameraScanner = true
+                            } label: {
+                                Label("Yes — Show Camera (Scan Label / Barcode)", systemImage: "camera.viewfinder")
+                                    .font(.headline.weight(.heavy))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(red: 0.12, green: 0.52, blue: 0.88)))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                conversation.skipVisualOrNoLabelFound()
+                                onSpeakAnnouncement(conversation.promptText)
+                            } label: {
+                                Label("No Label / Skip Camera → Identify Manually", systemImage: "arrow.right.circle.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+
+                        case .askToIdentify:
+                            Text("Step 2 of 2: Speak or type the liquid name to vet it. Unknown liquids cannot be saved.")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.78))
+
                             HStack(spacing: 8) {
-                                Button {
-                                    showCameraScanner = true
-                                } label: {
-                                    Label("Scan Label", systemImage: "barcode.viewfinder")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 10)
-                                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color(red: 0.12, green: 0.42, blue: 0.68)))
-                                }
-                                .buttonStyle(.plain)
-
                                 Button {
                                     captureVoiceName()
                                 } label: {
                                     Label(isListeningVoice ? "Listening..." : "Speak Name", systemImage: "mic.fill")
-                                        .font(.caption.weight(.bold))
+                                        .font(.subheadline.weight(.bold))
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 10)
+                                        .padding(.vertical, 11)
                                         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color(red: 0.36, green: 0.22, blue: 0.66)))
                                 }
                                 .buttonStyle(.plain)
+
+                                Button {
+                                    showCameraScanner = true
+                                } label: {
+                                    Label("Scan Label", systemImage: "barcode.viewfinder")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color(red: 0.12, green: 0.42, blue: 0.68)))
+                                }
+                                .buttonStyle(.plain)
                             }
-                        }
 
-                        TextField("Enter or confirm liquid name (e.g., Distilled Water, Hydrogen Peroxide)...", text: $nameInput)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color(red: 0.08, green: 0.12, blue: 0.20))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.95)))
+                            TextField("Type liquid name (e.g., Distilled Water, Hydrogen Peroxide)...", text: $nameInput)
+                                .textFieldStyle(.plain)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Color(red: 0.08, green: 0.12, blue: 0.20))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 11)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.95)))
 
-                        if !isIdentified {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(quickPicks) { mol in
                                         Button {
                                             nameInput = mol.displayName
+                                            if conversation.submitVettedIdentification(name: mol.displayName, method: .typedUser) {
+                                                onSpeakAnnouncement(conversation.promptText)
+                                            }
                                         } label: {
                                             Text(mol.displayName)
                                                 .font(.caption2.weight(.bold))
                                                 .foregroundStyle(.white)
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 6)
-                                                .background(
-                                                    Capsule().fill(
-                                                        previewMolecule == mol
-                                                            ? Color(red: 0.20, green: 0.82, blue: 0.98).opacity(0.45)
-                                                            : Color.white.opacity(0.10)
-                                                    )
-                                                )
+                                                .background(Capsule().fill(Color.white.opacity(0.12)))
                                         }
                                         .buttonStyle(.plain)
                                     }
+                                }
+                            }
+
+                            Button {
+                                if conversation.submitVettedIdentification(name: nameInput, method: .typedUser) {
+                                    helperBanner = nil
+                                    onSpeakAnnouncement(conversation.promptText)
+                                } else {
+                                    helperBanner = "Please enter a valid liquid name — unknown liquids cannot be saved."
+                                }
+                            } label: {
+                                Label("Confirm Identification", systemImage: "checkmark.circle.fill")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(red: 0.14, green: 0.62, blue: 0.92)))
+                            }
+                            .buttonStyle(.plain)
+
+                        case .confirmSaveVetted:
+                            if let vetted = conversation.vettedName {
+                                Text("Saves all 3 together in My Library: Acoustic Signature + Molecular Note + 3D \(previewMolecule.rawValue) Model.")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.82))
+
+                                Button {
+                                    audioPlayer?.stop()
+                                    onStopAnnouncement()
+                                    onChoice(.saveToLibrary(name: vetted, molecule: previewMolecule))
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "plus.circle.fill")
+                                            .font(.title3.weight(.bold))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Yes — Save '\(vetted)' to My Library")
+                                                .font(.headline.weight(.heavy))
+                                            Text("Saves Acoustic Sound, Musical Note & 3D Model together")
+                                                .font(.caption2)
+                                                .opacity(0.9)
+                                        }
+                                        Spacer()
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 13)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(LinearGradient(
+                                                colors: [Color(red: 0.08, green: 0.78, blue: 0.44), Color(red: 0.04, green: 0.54, blue: 0.34)],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            ))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    audioPlayer?.stop()
+                                    onStopAnnouncement()
+                                    onChoice(.trainApp20x(suggestedName: vetted))
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "graduationcap.fill")
+                                            .font(.title3.weight(.bold))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Train '\(vetted)' (20× Scientific Validation)")
+                                                .font(.subheadline.weight(.heavy))
+                                            Text("Capture 20 sweeps for full preregistered Compiler validation")
+                                                .font(.caption2)
+                                                .opacity(0.85)
+                                        }
+                                        Spacer()
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(Color(red: 0.32, green: 0.20, blue: 0.62))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                if !isIdentified {
+                                    Button("Change Liquid Name") {
+                                        conversation.resetToIdentify()
+                                    }
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Color(red: 0.20, green: 0.82, blue: 0.98))
                                 }
                             }
                         }
@@ -1145,118 +1394,47 @@ public struct LAPostScanGuidedSheet: View {
                             .fill(Color.white.opacity(0.05))
                     )
 
-                    // Clear Decision Action Buttons: Add to Library | Train App (20x) | Reject
-                    VStack(spacing: 10) {
+                    // Always-available Reject / Discard & Full Report row
+                    HStack(spacing: 10) {
                         Button {
-                            let cleanName = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !LAUserLibraryStore.isPlaceholderJunkName(cleanName) else {
-                                helperBanner = "Please enter, speak, scan, or tap a liquid name above before saving."
-                                return
-                            }
                             audioPlayer?.stop()
                             onStopAnnouncement()
-                            onChoice(.saveToLibrary(name: cleanName, molecule: LAMolecule3DKind.resolve(title: cleanName, formula: isIdentified ? identifiedFormula : nil)))
+                            onChoice(.rejectScan)
                             dismiss()
                         } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "plus.circle.fill")
-                                    .font(.title3.weight(.bold))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(isIdentified ? "Yes — Save to My Library" : (canSaveToLibrary ? "Save '\(nameInput.trimmingCharacters(in: .whitespacesAndNewlines))' to Library" : "Enter a Liquid Name Above to Save"))
-                                        .font(.headline.weight(.heavy))
-                                    Text("Auto-saves acoustic signature, 3D model, distance & temp")
-                                        .font(.caption2)
-                                        .opacity(0.9)
-                                }
-                                Spacer()
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 13)
-                            .background(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .fill(LinearGradient(
-                                        colors: canSaveToLibrary
-                                            ? [Color(red: 0.08, green: 0.78, blue: 0.44), Color(red: 0.04, green: 0.54, blue: 0.34)]
-                                            : [Color.gray.opacity(0.45), Color.gray.opacity(0.32)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    ))
-                            )
+                            Label("Reject / Discard", systemImage: "xmark.circle.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.red.opacity(0.28))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                .stroke(Color.red.opacity(0.65), lineWidth: 1)
+                                        )
+                                )
                         }
                         .buttonStyle(.plain)
 
                         Button {
-                            let cleanName = nameInput.trimmingCharacters(in: .whitespacesAndNewlines)
                             audioPlayer?.stop()
-                            onChoice(.trainApp20x(suggestedName: cleanName.isEmpty ? nil : cleanName))
+                            onStopAnnouncement()
+                            onChoice(.viewTechnicalReport)
                             dismiss()
                         } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "graduationcap.fill")
-                                    .font(.title3.weight(.bold))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("Train the App (20× Scientific Validation)")
-                                        .font(.subheadline.weight(.heavy))
-                                    Text("Capture 20 sweeps for full preregistered Compiler validation")
-                                        .font(.caption2)
-                                        .opacity(0.85)
-                                }
-                                Spacer()
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .fill(Color(red: 0.32, green: 0.20, blue: 0.62))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .stroke(Color(red: 0.62, green: 0.44, blue: 1.0).opacity(0.7), lineWidth: 1)
-                                    )
-                            )
+                            Label("Full Report", systemImage: "doc.text.magnifyingglass")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.white.opacity(0.10))
+                                )
                         }
                         .buttonStyle(.plain)
-
-                        HStack(spacing: 10) {
-                            Button {
-                                audioPlayer?.stop()
-                                onChoice(.rejectScan)
-                                dismiss()
-                            } label: {
-                                Label("Reject / Discard", systemImage: "xmark.circle.fill")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(Color.red.opacity(0.28))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                    .stroke(Color.red.opacity(0.65), lineWidth: 1)
-                                            )
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                audioPlayer?.stop()
-                                onChoice(.viewTechnicalReport)
-                                dismiss()
-                            } label: {
-                                Label("Full Report", systemImage: "doc.text.magnifyingglass")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(Color.white.opacity(0.10))
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
                     }
                 }
                 .padding(16)
@@ -1264,10 +1442,15 @@ public struct LAPostScanGuidedSheet: View {
         }
         .sheet(isPresented: $showCameraScanner) {
             LALabelAndBarcodeScannerSheet { result in
-                let label = result.suggestedLiquidHint ?? result.rawText
-                if !label.isEmpty {
+                let label = (result.suggestedLiquidHint ?? result.rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !label.isEmpty, conversation.submitVettedIdentification(name: label, method: .visualCamera) {
                     nameInput = label
                     helperBanner = "Eyes read label: \"\(label)\""
+                    onSpeakAnnouncement(conversation.promptText)
+                } else {
+                    conversation.skipVisualOrNoLabelFound()
+                    helperBanner = "Label unreadable — can you identify the liquid?"
+                    onSpeakAnnouncement(conversation.promptText)
                 }
             }
         }
@@ -1305,13 +1488,15 @@ public struct LAPostScanGuidedSheet: View {
 
     private func captureVoiceName() {
         #if os(iOS)
+        onStopAnnouncement()
         isListeningVoice = true
         Task { @MainActor in
             do {
                 let spoken = try await LAAppleSpeechInput().transcribeOnce().trimmingCharacters(in: .whitespacesAndNewlines)
-                if !spoken.isEmpty {
+                if !spoken.isEmpty, conversation.submitVettedIdentification(name: spoken, method: .oralSpeech) {
                     nameInput = spoken
                     helperBanner = "Heard \"\(spoken)\""
+                    onSpeakAnnouncement(conversation.promptText)
                 } else {
                     helperBanner = "No speech detected — try typing or tapping a quick pick."
                 }
@@ -1393,7 +1578,10 @@ public struct LAIndependentAcousticDistanceSheet: View {
 
     @State private var isRunningPing: Bool = false
     @State private var referenceAirTempText: String = "21.0"
+    @State private var knownDistanceText: String = "120.0"
+    @State private var regressionState: LABenchRegressionStore.State = LABenchRegressionStore().load()
     @State private var statusText: String?
+    private let regressionStore = LABenchRegressionStore()
     #if os(iOS)
     private let probe = IOSActiveAcousticProbe()
     #endif
@@ -1469,6 +1657,22 @@ public struct LAIndependentAcousticDistanceSheet: View {
                 )
 
                 HStack {
+                    Text("Known Bench Distance (mm)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    TextField("120.0", text: $knownDistanceText)
+                        .multilineTextAlignment(.trailing)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(width: 84)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.95)))
+                }
+                .padding(.horizontal, 4)
+
+                HStack {
                     Text("Reference Room Temp (°C)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.85))
@@ -1484,8 +1688,39 @@ public struct LAIndependentAcousticDistanceSheet: View {
                 }
                 .padding(.horizontal, 4)
 
+                // Linear Regression Baseline Status + 1-Tap Anchor
+                let fit = LALinearRegressionWaveSensor.fitLinearRegression(anchors: regressionState.anchors)
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Linear Regression Baseline: \(regressionState.anchors.count) anchor(s)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                        if let f = fit {
+                            Text(String(format: "R² = %.3f • SE = ±%.1f mm • Latency = %.2f ms", f.rSquared, f.residualStdErrorMM, f.hardwareLatencyMS))
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color(red: 0.16, green: 0.88, blue: 0.52))
+                        } else {
+                            Text("Tap 'Calibrate Anchor' at 1–2 known distances to lock wave regression")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                    }
+                    Spacer()
+                    Button("Calibrate Anchor") {
+                        runIndependentPing(recordAnchor: true)
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color(red: 0.34, green: 0.22, blue: 0.72)))
+                    .disabled(isRunningPing)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+
                 Button {
-                    runIndependentPing()
+                    runIndependentPing(recordAnchor: false)
                 } label: {
                     HStack(spacing: 10) {
                         if isRunningPing {
@@ -1538,22 +1773,37 @@ public struct LAIndependentAcousticDistanceSheet: View {
         }
     }
 
-    private func runIndependentPing() {
+    private func runIndependentPing(recordAnchor: Bool = false) {
         #if os(iOS)
         isRunningPing = true
-        statusText = "Emitting standalone acoustic chirp..."
+        statusText = recordAnchor ? "Recording regression anchor ping..." : "Emitting matched-filter acoustic chirp..."
         let refT = Double(referenceAirTempText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 21.0
-        probe.capture(signal: .shortChirp()) { result in
+        let knownD = Double(knownDistanceText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let chirp = ProbeSignal.shortChirp()
+        probe.capture(signal: chirp) { result in
             Task { @MainActor in
                 switch result {
                 case .success(let capture):
+                    if recordAnchor, let kd = knownD, kd >= 20.0 {
+                        let cands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+                            rxSamples: capture.samples,
+                            txSamples: chirp.samples,
+                            sampleRate: capture.sampleRate
+                        )
+                        if let best = cands.first {
+                            regressionState = regressionStore.addAnchor(
+                                LARegressionAnchorPoint(echoTimeMS: best.echoTimeMS, knownDistanceMM: kd, referenceAirTempC: refT)
+                            )
+                        }
+                    }
                     let reading = LAAcousticSensorAutoEstimator.analyzeStandalonePing(
                         samples: capture.samples,
                         sampleRate: capture.sampleRate,
-                        referenceKnownDistanceMM: nil,
-                        referenceAirTempC: refT
+                        referenceKnownDistanceMM: knownD,
+                        referenceAirTempC: refT,
+                        txSamples: chirp.samples,
+                        regressionState: regressionState
                     )
-                    // Preserve any existing qualified liquid temperature if user already entered one.
                     let prior = viewModel.acousticDistanceAndTemp
                     let merged = LAAcousticDistanceAndTempReading(
                         distanceMM: reading.distanceMM,
@@ -1567,8 +1817,10 @@ public struct LAIndependentAcousticDistanceSheet: View {
                         provenanceLabel: reading.provenanceLabel
                     )
                     viewModel.acousticDistanceAndTemp = merged
-                    viewModel.statusBanner = String(format: "Standalone Acoustic Distance: %.1f mm (±%.1f mm)", merged.distanceMM, merged.distanceUncertaintyMM)
-                    statusText = String(format: "Measured %.1f mm (±%.1f mm) cleanly!", merged.distanceMM, merged.distanceUncertaintyMM)
+                    viewModel.statusBanner = String(format: "Acoustic Distance: %.1f mm (±%.1f mm)", merged.distanceMM, merged.distanceUncertaintyMM)
+                    statusText = recordAnchor
+                        ? String(format: "Anchor saved at %.1f mm! Reading: %.1f mm (±%.1f mm)", knownD ?? 0, merged.distanceMM, merged.distanceUncertaintyMM)
+                        : String(format: "Measured %.1f mm (±%.1f mm)%@", merged.distanceMM, merged.distanceUncertaintyMM, merged.airPathAcousticTempC.map { String(format: " • Air Temp %.1f °C", $0) } ?? "")
                 case .failure(let err):
                     statusText = "Probe error: \(err.localizedDescription). Make sure Bluetooth audio is OFF and microphone access is allowed."
                 }

@@ -1886,16 +1886,20 @@ public struct LAAcousticThermometerSheet: View {
     private func runStandaloneThermalPing() {
         #if os(iOS)
         isRunningPing = true
-        pingStatusText = "Running standalone acoustic ping..."
+        pingStatusText = "Running matched-filter acoustic ping..."
         let knownD = Double(knownDistanceMMText.trimmingCharacters(in: .whitespacesAndNewlines))
-        probe.capture(signal: .shortChirp()) { result in
+        let chirp = ProbeSignal.shortChirp()
+        let regState = LABenchRegressionStore().load()
+        probe.capture(signal: chirp) { result in
             Task { @MainActor in
                 switch result {
                 case .success(let capture):
                     let reading = LAAcousticSensorAutoEstimator.analyzeStandalonePing(
                         samples: capture.samples,
                         sampleRate: capture.sampleRate,
-                        referenceKnownDistanceMM: knownD
+                        referenceKnownDistanceMM: knownD,
+                        txSamples: chirp.samples,
+                        regressionState: regState
                     )
                     let prior = viewModel.acousticDistanceAndTemp
                     let merged = LAAcousticDistanceAndTempReading(
@@ -1911,9 +1915,9 @@ public struct LAAcousticThermometerSheet: View {
                     )
                     viewModel.acousticDistanceAndTemp = merged
                     if let airT = merged.airPathAcousticTempC {
-                        pingStatusText = String(format: "Standalone ping complete: Distance %.1f mm • Air-Path Acoustic Temp %.1f °C (Liquid Temp stays separate).", merged.distanceMM, airT)
+                        pingStatusText = String(format: "Matched-filter ping: Distance %.1f mm • Air-Path Acoustic Temp %.1f °C (Liquid Temp stays separate).", merged.distanceMM, airT)
                     } else {
-                        pingStatusText = String(format: "Standalone ping complete: Distance %.1f mm.", merged.distanceMM)
+                        pingStatusText = String(format: "Matched-filter ping: Distance %.1f mm • %@", merged.distanceMM, merged.provenanceLabel)
                     }
                 case .failure(let err):
                     pingStatusText = "Ping failed: \(err.localizedDescription)."
