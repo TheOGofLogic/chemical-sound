@@ -1076,16 +1076,38 @@ private struct CompilerValidateSignatureSheet: View {
     @State private var errorMessage: String?
 
     private var availableBatches: [RecordedBatchOption] {
+        let trainRecordingIDs = Set(
+            coordinator.compilerStore
+                .fetchAcquisitions(ids: signature.trainingAcquisitionIDs)
+                .map(\.rawRecordingID)
+        )
         var options: [RecordedBatchOption] = []
         var seen: Set<String> = []
         for item in coordinator.history {
             if let bID = item.batchRunID, !bID.isEmpty, !seen.contains(bID) {
                 seen.insert(bID)
                 let members = coordinator.history.filter { $0.batchRunID == bID }
+                let overlapsTraining = members.contains { trainRecordingIDs.contains($0.id) }
+                if overlapsTraining { continue }
+                let passedCount = members.filter { m in
+                    guard let feat = m.measuredFeatures else { return false }
+                    let vec = AcousticFeatureVector.from(features: feat)
+                    let qual = AcquisitionQualitySnapshot.from(scanItem: m)
+                    return AcquisitionQualityGate.evaluate(features: vec, quality: qual).decision == .accepted
+                }.count
+                let fillStr = members.first?.testModeParameters.map {
+                    $0.fillVolumeML > 0 ? String(format: "%.0f mL", $0.fillVolumeML) : "Empty"
+                } ?? ""
+                let shortTime = String(bID.suffix(6))
+                let summaryParts = [
+                    shortTime.count == 6 ? "\(shortTime.prefix(2)):\(shortTime.dropFirst(2).prefix(2))" : bID,
+                    fillStr,
+                    "\(passedCount)/\(members.count) passed"
+                ].filter { !$0.isEmpty }
                 options.append(
                     RecordedBatchOption(
                         id: bID,
-                        label: "\(bID) (\(members.count) scans)",
+                        label: "\(summaryParts.joined(separator: " • ")) (\(bID))",
                         items: members
                     )
                 )

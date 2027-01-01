@@ -4,8 +4,10 @@ import SwiftUI
 public struct ConsumerScanFlowView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
     @StateObject private var frontPanelVM = LAUnifiedFrontPanelViewModel()
+    private let userLibraryStore = LAUserLibraryStore()
     @State private var activeTuneItem: ConsumerScanItem?
     @State private var activeCompositionItem: ConsumerScanItem?
+    @State private var suppressGuidedSheetForScanID: UUID?
     private enum ActiveScanSheet: Identifiable {
         case calibration(ConsumerScanItem)
         case libraryPairing([ConsumerScanItem])
@@ -14,7 +16,10 @@ public struct ConsumerScanFlowView: View {
         case quickTrain
         case waveformMonitor(ConsumerScanItem?)
         case selfMeasureDistance
+        case standaloneAcousticDistance
         case labelBarcodeScanner
+        case myLibrary
+        case guidedPostScan(ConsumerScanItem)
 
         var id: String {
             switch self {
@@ -25,7 +30,10 @@ public struct ConsumerScanFlowView: View {
             case .quickTrain: return "quick-train"
             case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
             case .selfMeasureDistance: return "self-measure-distance"
+            case .standaloneAcousticDistance: return "standalone-acoustic-distance"
             case .labelBarcodeScanner: return "label-barcode-scanner"
+            case .myLibrary: return "my-library"
+            case .guidedPostScan(let item): return "guided-post-scan-\(item.id.uuidString)"
             }
         }
     }
@@ -96,8 +104,18 @@ public struct ConsumerScanFlowView: View {
         .onChange(of: coordinator.history) { _, _ in
             syncFrontPanelFromCoordinator()
         }
-        .onChange(of: coordinator.flowStep) { _, _ in
+        .onChange(of: coordinator.flowStep) { oldStep, newStep in
             syncFrontPanelFromCoordinator()
+            // Seamless step-by-step consumer flow after a single scan completes:
+            // update Home Panel with auto Acoustic Distance + Thermometer, then present the guided
+            // Identified ("Add to Library?") or Unknown ("Scan Label / Speak / Type -> Save / Train / Reject") page.
+            if case .scanning = oldStep,
+               case .result(let item) = newStep,
+               (item.batchTotalCount ?? 1) <= 1,
+               suppressGuidedSheetForScanID != item.id {
+                coordinator.returnToHome()
+                activeSheet = .guidedPostScan(item)
+            }
         }
         .onChange(of: coordinator.isComparatorWizardPresented) { _, presented in
             if presented {
@@ -150,19 +168,36 @@ public struct ConsumerScanFlowView: View {
                 )
             case .selfMeasureDistance:
                 SelfMeasureCalibrationLabView()
+            case .standaloneAcousticDistance:
+                LAIndependentAcousticDistanceSheet(
+                    viewModel: frontPanelVM,
+                    onOpenFullCalibrationLab: {
+                        activeSheet = .selfMeasureDistance
+                    }
+                )
             case .labelBarcodeScanner:
                 LALabelAndBarcodeScannerSheet { result in
                     frontPanelVM.applyLabelScanResult(result)
                 }
+            case .myLibrary:
+                LAMyLiquidLibraryView(
+                    coordinator: coordinator,
+                    userLibraryStore: userLibraryStore,
+                    onRefreshCount: {
+                        syncFrontPanelFromCoordinator()
+                    }
+                )
+            case .guidedPostScan(let scanItem):
+                guidedPostScanSheetView(for: scanItem)
             }
         }
     }
 
-    // MARK: - 0. Sonic-Bat Simple Pure Acoustic Home Screen (No Camera, No Pre-Scan Presets)
+    // MARK: - 0. Active Liquid Library Count (User-Saved + Calibrated + Validated Compiler)
 
     private var activeLiquidLibraryCount: Int {
         let geom = coordinator.selectedGeometryCondition.rawValue
-        let liquidIDs = Set(
+        let protoIDs = Set(
             coordinator.calibratedPrototypes.compactMap { proto -> String? in
                 let matchesGeom = (proto.geometryCondition?.isEmpty != false) || proto.geometryCondition == geom
                 guard matchesGeom,
@@ -170,13 +205,23 @@ public struct ConsumerScanFlowView: View {
                       proto.targetID != CalibratedAcousticPrototype.solidSurfaceTargetID else {
                     return nil
                 }
-                return proto.targetID
+                return proto.targetID.lowercased()
             }
         )
-        return liquidIDs.count
+        let compilerIDs = Set(
+            coordinator.compilerSignatures
+                .filter { $0.status == .validated && $0.isActive }
+                .map { $0.chemicalRecordID.lowercased() }
+        )
+        let userIDs = Set(
+            userLibraryStore.loadAll().map {
+                ($0.canonicalTargetID ?? $0.displayName).lowercased()
+            }
+        )
+        return protoIDs.union(compilerIDs).union(userIDs).count
     }
 
-    // MARK: - 0. Live Scan Tab Main Panel (Build 58 — Copilot Layout + 3D SceneKit + Distance & Acoustic Thermometer)
+    // MARK: - 0. Live Scan Tab Main Panel (Build 59 — Seamless Consumer Guided Flow + My Library + Auto Distance & Temp)
 
     private var homeDashboardScreen: some View {
         LAUnifiedFrontPanelView(
@@ -195,7 +240,7 @@ public struct ConsumerScanFlowView: View {
             },
             onTriggerDistanceAndTemp: {
                 frontPanelVM.stopAudioPlayback()
-                activeSheet = .selfMeasureDistance
+                activeSheet = .standaloneAcousticDistance
             },
             onTriggerVoiceHint: {
                 #if os(iOS)
@@ -234,11 +279,15 @@ public struct ConsumerScanFlowView: View {
             },
             onAddToLibrary: {
                 frontPanelVM.stopAudioPlayback()
-                activeSheet = .quickTrain
+                if let latest = coordinator.history.first {
+                    activeSheet = .guidedPostScan(latest)
+                } else {
+                    activeSheet = .quickTrain
+                }
             },
             onOpenLibrary: {
                 frontPanelVM.stopAudioPlayback()
-                coordinator.selectedTab = .library
+                activeSheet = .myLibrary
             },
             onOpenLearn: {
                 frontPanelVM.stopAudioPlayback()
@@ -255,39 +304,34 @@ public struct ConsumerScanFlowView: View {
         )
     }
 
-    private func syncFrontPanelFromCoordinator() {
-        frontPanelVM.validatedLibraryCount = activeLiquidLibraryCount
-        frontPanelVM.isScanning = (coordinator.flowStep == .scanning)
-
-        guard let latest = coordinator.history.first else { return }
-
-        // Resolve stored measured acoustic waveform WAV URL from preserved monitor samples if available.
-        var measuredWAVURL: URL? = nil
-        let mon = coordinator.waveformMonitorRecord(for: latest)
-        if !mon.rxSamples.isEmpty {
-            let wavData = WaveAudioIngestion.encodePCM16WAV(
-                samples: mon.rxSamples,
-                sampleRate: Int(max(8_000.0, mon.sampleRateHz).rounded())
-            )
-            let tmpURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("LA_MeasuredScan_\(latest.id.uuidString).wav")
-            if (try? wavData.write(to: tmpURL, options: .atomic)) != nil {
-                measuredWAVURL = tmpURL
-            }
+    private func resolveMeasuredWAV(for item: ConsumerScanItem) -> (url: URL?, data: Data?) {
+        let mon = coordinator.waveformMonitorRecord(for: item)
+        guard !mon.rxSamples.isEmpty else { return (nil, nil) }
+        let wavData = WaveAudioIngestion.encodePCM16WAV(
+            samples: mon.rxSamples,
+            sampleRate: Int(max(8_000.0, mon.sampleRateHz).rounded())
+        )
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LA_MeasuredScan_\(item.id.uuidString).wav")
+        if (try? wavData.write(to: tmpURL, options: .atomic)) != nil {
+            return (tmpURL, wavData)
         }
+        return (nil, wavData)
+    }
 
-        // Strictly use qualified liquid temperature only — NEVER ambient room air temperature.
-        let liquidTempC = latest.measuredLiquidTempC
-        let tempStatus: LALiquidTemperatureStatus = (liquidTempC != nil) ? .measured : .unavailable
+    private func resolveNoteLink(title: String, compositionKey: String, scanItem: ConsumerScanItem?) -> LANoteLinkRecord? {
+        let noteLibrary = LAExistingMolecularNoteLibraryAdapter()
+        let mol = LAMolecule3DKind.resolve(title: title, formula: compositionKey)
+        let candidateKeys: [String] = [
+            compositionKey,
+            title,
+            mol.canonicalReferenceID
+        ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-        if latest.status == .referenceMatch {
-            let noteLibrary = LAExistingMolecularNoteLibraryAdapter()
-            let lookupKey = latest.formulaDisplay.isEmpty ? latest.title : latest.formulaDisplay
-            let noteLink: LANoteLinkRecord?
-            switch noteLibrary.lookupNote(forCompositionKey: lookupKey) {
-            case .found(let desc):
-                noteLink = LANoteLinkRecord(
-                    substanceID: latest.title,
+        for key in candidateKeys {
+            if case .found(let desc) = noteLibrary.lookupNote(forCompositionKey: key) {
+                return LANoteLinkRecord(
+                    substanceID: title,
                     existingNoteID: desc.existingNoteID,
                     noteLibraryVersion: desc.noteLibraryVersion,
                     compositionKey: desc.compositionKey,
@@ -296,31 +340,178 @@ public struct ConsumerScanFlowView: View {
                     isActive: true,
                     generatedFromClaimedIdentity: false
                 )
-            case .unavailable:
-                if let profile = ReferenceLiquidProfile.matchingProfile(for: latest),
-                   case .found(let desc) = noteLibrary.lookupNote(forCompositionKey: profile.id) {
-                    noteLink = LANoteLinkRecord(
-                        substanceID: latest.title,
-                        existingNoteID: desc.existingNoteID,
-                        noteLibraryVersion: desc.noteLibraryVersion,
-                        compositionKey: desc.compositionKey,
-                        displayNoteName: desc.displayNoteName,
-                        authoritativeFrequenciesHz: desc.baseFrequenciesHz,
-                        isActive: true,
-                        generatedFromClaimedIdentity: false
-                    )
-                } else {
-                    noteLink = nil
+            }
+        }
+        if let item = scanItem,
+           let profile = ReferenceLiquidProfile.matchingProfile(for: item),
+           case .found(let desc) = noteLibrary.lookupNote(forCompositionKey: profile.id) {
+            return LANoteLinkRecord(
+                substanceID: title,
+                existingNoteID: desc.existingNoteID,
+                noteLibraryVersion: desc.noteLibraryVersion,
+                compositionKey: desc.compositionKey,
+                displayNoteName: desc.displayNoteName,
+                authoritativeFrequenciesHz: desc.baseFrequenciesHz,
+                isActive: true,
+                generatedFromClaimedIdentity: false
+            )
+        }
+        return nil
+    }
+
+    private func resolveIdentification(for item: ConsumerScanItem) -> (isIdentified: Bool, title: String, formula: String) {
+        // 1. Check validated Acoustic Compiler Library first
+        let compilerResult = coordinator.classifyWithCompiler(scanItem: item)
+        if let acceptedID = compilerResult.acceptedChemicalRecordID,
+           let rec = coordinator.compilerStore.chemicalRecord(id: acceptedID) {
+            return (true, rec.commonName, rec.formula ?? rec.id)
+        }
+        // 2. Check active calibrated reference match
+        if item.status == .referenceMatch {
+            let formula = item.formulaDisplay.isEmpty ? item.title : item.formulaDisplay
+            return (true, item.title, formula)
+        }
+        return (false, item.topCandidateName ?? "Unknown Liquid", "")
+    }
+
+    @ViewBuilder
+    private func guidedPostScanSheetView(for item: ConsumerScanItem) -> some View {
+        let idInfo = resolveIdentification(for: item)
+        let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
+            echoArrivalDelayMs: item.measuredFeatures?.echoArrivalDelayMs,
+            operatorDistanceMM: item.testModeParameters?.speakerToCupDistanceMM,
+            measuredLiquidTempC: item.measuredLiquidTempC ?? frontPanelVM.acousticDistanceAndTemp?.estimatedLiquidTempC,
+            measuredAmbientTempC: item.measuredAmbientTempC
+        )
+        let wav = resolveMeasuredWAV(for: item)
+        let noteLink = idInfo.isIdentified
+            ? resolveNoteLink(title: idInfo.title, compositionKey: idInfo.formula, scanItem: item)
+            : nil
+
+        LAPostScanGuidedSheet(
+            scanItem: item,
+            isIdentified: idInfo.isIdentified,
+            identifiedTitle: idInfo.title,
+            identifiedFormula: idInfo.formula,
+            autoDistanceAndTemp: autoSensor,
+            initialSuggestedName: frontPanelVM.activeSuggestedHint ?? "",
+            measuredWAVURL: wav.url,
+            authoritativeNote: noteLink,
+            onChoice: { choice in
+                switch choice {
+                case .saveToLibrary(let chosenName, let molecule):
+                    saveScanToUserLibrary(item: item, name: chosenName, molecule: molecule, autoSensor: autoSensor, wavData: wav.data)
+                case .trainApp20x(let suggestedName):
+                    if let s = suggestedName, !s.isEmpty {
+                        frontPanelVM.selectedInputMethod = .typed
+                        frontPanelVM.typedLiquidHint = s
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        activeSheet = .quickTrain
+                    }
+                case .rejectScan:
+                    frontPanelVM.statusBanner = "Unknown scan rejected — not added to Library."
+                case .viewTechnicalReport:
+                    suppressGuidedSheetForScanID = item.id
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        coordinator.flowStep = .result(item)
+                    }
+                case .closeOnly:
+                    break
                 }
             }
+        )
+    }
 
+    private func saveScanToUserLibrary(
+        item: ConsumerScanItem,
+        name: String,
+        molecule: LAMolecule3DKind,
+        autoSensor: LAAcousticDistanceAndTempReading,
+        wavData: Data?
+    ) {
+        let resolvedMol = molecule == .unknown ? LAMolecule3DKind.resolve(title: name, formula: nil) : molecule
+        let canonicalID: String? = (resolvedMol != .unknown) ? resolvedMol.canonicalReferenceID : nil
+        let noteLink = resolveNoteLink(title: name, compositionKey: canonicalID ?? name, scanItem: item)
+
+        let entry = LAUserLibraryEntry(
+            displayName: name,
+            formula: resolvedMol != .unknown ? resolvedMol.rawValue : "Custom",
+            canonicalTargetID: canonicalID,
+            molecule3DKind: resolvedMol,
+            dominantPeakHz: item.measuredPeakHz,
+            decayDBPerSec: item.measuredDecayDBPerSec,
+            acousticDistanceMM: autoSensor.distanceMM > 0 ? autoSensor.distanceMM : nil,
+            liquidTempC: autoSensor.estimatedLiquidTempC,
+            temperatureStatus: autoSensor.temperatureStatus,
+            assignedNoteDisplay: noteLink?.displayNoteName,
+            noteFrequenciesHz: noteLink?.authoritativeFrequenciesHz ?? [],
+            rawWavSHA256: item.rawWavSHA256,
+            sourceStatusLabel: "User-Added (User Discretion)"
+        )
+        _ = userLibraryStore.upsert(entry, wavData: wavData)
+
+        // Also teach calibrated prototype when mapped to a permitted canonical reference so next 1 Scan matches immediately.
+        if let targetID = canonicalID {
+            let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: targetID)
+            if !holdout.isExcluded {
+                coordinator.teachCalibratedStandard(from: item, targetID: targetID)
+            }
+        }
+
+        // Update Home Panel immediately with saved chemical, unique 3D model, acoustic signature & note.
+        let wavURL = userLibraryStore.wavURL(for: entry) ?? resolveMeasuredWAV(for: item).url
+        frontPanelVM.validatedLibraryCount = activeLiquidLibraryCount
+        frontPanelVM.acousticDistanceAndTemp = autoSensor
+        frontPanelVM.applySecureOutcome(
+            .liquidIdentified(
+                substanceID: name,
+                compositionKey: entry.formula,
+                sessionID: item.measurementSessionID ?? item.id.uuidString,
+                challengeTokenDigest: item.rawWavSHA256 ?? "",
+                modelVersion: "Build-59-User-Library",
+                downstreamNoteLink: noteLink,
+                traceDigestSHA256: item.rawWavSHA256 ?? ""
+            ),
+            measuredWAVURL: wavURL,
+            estimatedLiquidTempC: autoSensor.estimatedLiquidTempC,
+            estimatedLiquidTempUncertaintyC: autoSensor.estimatedLiquidTempUncertaintyC,
+            temperatureStatus: autoSensor.temperatureStatus
+        )
+        frontPanelVM.statusBanner = "Saved '\(name)' to My Library (Signature + 3D Model)."
+    }
+
+    private func syncFrontPanelFromCoordinator() {
+        frontPanelVM.validatedLibraryCount = activeLiquidLibraryCount
+        frontPanelVM.isScanning = (coordinator.flowStep == .scanning)
+
+        guard let latest = coordinator.history.first else { return }
+
+        // Automatic Acoustic Distance & Acoustic Thermometer attached to every scan.
+        let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
+            echoArrivalDelayMs: latest.measuredFeatures?.echoArrivalDelayMs,
+            operatorDistanceMM: latest.testModeParameters?.speakerToCupDistanceMM,
+            measuredLiquidTempC: latest.measuredLiquidTempC,
+            measuredAmbientTempC: latest.measuredAmbientTempC
+        )
+        if autoSensor.distanceMM > 0 || autoSensor.estimatedLiquidTempC != nil || autoSensor.airPathAcousticTempC != nil {
+            frontPanelVM.acousticDistanceAndTemp = autoSensor
+        }
+
+        let measuredWAVURL = resolveMeasuredWAV(for: latest).url
+        let liquidTempC = autoSensor.estimatedLiquidTempC
+        let tempStatus = autoSensor.temperatureStatus
+        let idInfo = resolveIdentification(for: latest)
+
+        if idInfo.isIdentified {
+            let noteLink = resolveNoteLink(title: idInfo.title, compositionKey: idInfo.formula, scanItem: latest)
             frontPanelVM.applySecureOutcome(
                 .liquidIdentified(
-                    substanceID: latest.title,
-                    compositionKey: lookupKey,
+                    substanceID: idInfo.title,
+                    compositionKey: idInfo.formula,
                     sessionID: latest.measurementSessionID ?? latest.id.uuidString,
                     challengeTokenDigest: latest.rawWavSHA256 ?? "",
-                    modelVersion: "Build-57-Live-Scan",
+                    modelVersion: "Build-59-Live-Scan",
                     downstreamNoteLink: noteLink,
                     traceDigestSHA256: latest.rawWavSHA256 ?? ""
                 ),
@@ -965,9 +1156,17 @@ public struct ConsumerScanFlowView: View {
                     VStack(spacing: 0) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Acoustic Response Report")
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(.white)
+                                HStack(spacing: 8) {
+                                    Text("Acoustic Response Report")
+                                        .font(.title3.weight(.bold))
+                                        .foregroundStyle(.white)
+                                    Text("✓ Auto-Saved")
+                                        .font(.caption2.weight(.heavy))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(Color.white.opacity(0.24)))
+                                }
                                 Text("Scan #\(response.scanNumber) • \(response.measurementGeometry)")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.white.opacity(0.86))

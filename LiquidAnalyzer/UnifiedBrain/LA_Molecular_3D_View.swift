@@ -9,11 +9,11 @@ import AppKit
 private typealias LASCNFloat = CGFloat
 #endif
 
-// LA-FRONT-PANEL-3D-001 | Real Interactive SceneKit 3D Molecular Structure Renderer
+// LA-FRONT-PANEL-3D-001 | Real Interactive SceneKit 3D Molecular Structure Renderer (Build 59)
 // Renders glossy, physically lit, smoothly rotating 3D ball-and-stick molecular models
-// directly inside the Liquid Analyzer Results & Actions card and full-screen 3D View sheet.
-// Clearly labeled as molecular structure reference — spatial 3D acoustic tomography remains
-// a separate multi-path research track (LA-ACOUSTIC-3D-001).
+// directly inside the Liquid Analyzer Results & Actions card, My Liquid Library, and Full-Screen 3D Viewer.
+// Every chemical in the library has its own unique 3D geometry, and Unknown Liquid displays a distinct
+// neutral geometric acoustic crystal so an unidentified sample never falsely shows H2O.
 
 public enum LAMolecule3DKind: String, CaseIterable, Identifiable, Sendable {
     case water = "H₂O"
@@ -21,11 +21,24 @@ public enum LAMolecule3DKind: String, CaseIterable, Identifiable, Sendable {
     case saline = "H₂O + NaCl"
     case vinegar = "CH₃COOH"
     case alcohol = "C₃H₈O"
+    case ethanol = "C₂H₅OH"
     case sucrose = "C₁₂H₂₂O₁₁"
     case oil = "Triglyceride"
     case milk = "H₂O + Lipids"
+    case coffee = "C₈H₁₀N₄O₂"
+    case tea = "C₁₅H₁₄O₆"
+    case citrus = "C₆H₈O₇"
+    case seltzer = "H₂CO₃ / CO₂"
+    case cola = "H₃PO₄ + CO₂"
+    case surfactant = "C₁₂H₂₅SO₄Na"
+    case unknown = "?"
 
     public var id: String { rawValue }
+
+    /// Library chemical catalog entries (excludes `.unknown` placeholder).
+    public static var chemicalCatalogCases: [LAMolecule3DKind] {
+        allCases.filter { $0 != .unknown }
+    }
 
     public var displayName: String {
         switch self {
@@ -34,9 +47,38 @@ public enum LAMolecule3DKind: String, CaseIterable, Identifiable, Sendable {
         case .saline: return "Saline Solution"
         case .vinegar: return "Acetic Acid (Vinegar)"
         case .alcohol: return "Isopropyl Alcohol"
-        case .sucrose: return "Sucrose Solution"
+        case .ethanol: return "Ethanol / Wine"
+        case .sucrose: return "Sucrose / Syrup"
         case .oil: return "Vegetable Oil"
         case .milk: return "Milk Emulsion"
+        case .coffee: return "Coffee (Caffeine)"
+        case .tea: return "Tea (Polyphenol)"
+        case .citrus: return "Citrus (Citric Acid)"
+        case .seltzer: return "Carbonated Seltzer"
+        case .cola: return "Cola (Phosphoric + CO₂)"
+        case .surfactant: return "Surfactant / Soap"
+        case .unknown: return "Unknown Liquid"
+        }
+    }
+
+    public var canonicalReferenceID: String {
+        switch self {
+        case .water: return "H2O_DIST"
+        case .hydrogenPeroxide: return "H2O2_AQ"
+        case .saline: return "NACL_AQ"
+        case .vinegar: return "VIN_WHITE"
+        case .alcohol: return "ISOPROPYL_ALC"
+        case .ethanol: return "WINE_RED"
+        case .sucrose: return "SUC_AQ"
+        case .oil: return "OIL_VEG"
+        case .milk: return "MILK_DAIRY"
+        case .coffee: return "COFFEE_DARK"
+        case .tea: return "TEA_AMBER"
+        case .citrus: return "CITRUS_JUICE"
+        case .seltzer: return "SELTZER_CARBONATED"
+        case .cola: return "COLA_CARBONATED"
+        case .surfactant: return "AQUA_SURFACTANT"
+        case .unknown: return "UNKNOWN"
         }
     }
 
@@ -47,22 +89,42 @@ public enum LAMolecule3DKind: String, CaseIterable, Identifiable, Sendable {
         case .saline: return "Hydrated Na⁺ / Cl⁻ ionic pair with polar H₂O shell"
         case .vinegar: return "Methyl group bonded to planar carboxyl (–COOH)"
         case .alcohol: return "Tetrahedral C₃ backbone with polar –OH hydroxyl"
-        case .sucrose: return "Pyranose carbohydrate ring with hydroxyl branches"
-        case .oil: return "Hydrocarbon chain esterified on glycerol backbone"
-        case .milk: return "Aqueous H₂O matrix with colloidal lipid/lactose phase"
+        case .ethanol: return "Two-carbon ethyl backbone with polar –OH hydroxyl"
+        case .sucrose: return "Linked pyranose-furanose disaccharide carbohydrate rings"
+        case .oil: return "Glycerol ester head with three long fatty-acid hydrocarbon chains"
+        case .milk: return "Aqueous H₂O matrix with colloidal casein/lipid micelle cluster"
+        case .coffee: return "Purine xanthine bicyclic ring (C, N, O) with three methyl groups"
+        case .tea: return "Bicyclic flavonoid catechin ring with phenolic –OH groups"
+        case .citrus: return "Tricarboxylic branched organic acid with central hydroxyl"
+        case .seltzer: return "Dissolved linear CO₂ equilibrium with planar H₂CO₃"
+        case .cola: return "Tetrahedral phosphoric acid (H₃PO₄) with dissolved CO₂"
+        case .surfactant: return "Amphiphilic sulfate head group with hydrophobic alkyl chain"
+        case .unknown: return "Unidentified acoustic sample — identify, save to library, or train"
         }
     }
 
     public static func resolve(title: String?, formula: String?) -> LAMolecule3DKind {
-        let key = "\(title ?? "") \(formula ?? "")".lowercased()
+        let key = "\(title ?? "") \(formula ?? "")".trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if key.isEmpty || key.contains("unknown") || key.contains("provisional") || key.contains("empty") || key.contains("ready to scan") {
+            return .unknown
+        }
         if key.contains("peroxide") || key.contains("h2o2") || key.contains("h₂o₂") { return .hydrogenPeroxide }
         if key.contains("saline") || key.contains("salt") || key.contains("nacl") { return .saline }
-        if key.contains("vinegar") || key.contains("acetic") || key.contains("ch3cooh") { return .vinegar }
-        if key.contains("alcohol") || key.contains("isopropyl") || key.contains("ethanol") || key.contains("c3h8o") { return .alcohol }
-        if key.contains("syrup") || key.contains("sucrose") || key.contains("sugar") || key.contains("c12h22o11") { return .sucrose }
-        if key.contains("oil") || key.contains("lipid") || key.contains("triglyceride") { return .oil }
-        if key.contains("milk") { return .milk }
-        return .water
+        if key.contains("vinegar") || key.contains("acetic") || key.contains("ch3cooh") || key.contains("ch₃cooh") { return .vinegar }
+        if key.contains("isopropyl") || key.contains("rubbing") || key.contains("c3h8o") || key.contains("c₃h₈o") { return .alcohol }
+        if key.contains("wine") || key.contains("ethanol") || key.contains("vodka") || key.contains("c2h5oh") || key.contains("c₂h₅oh") { return .ethanol }
+        if key.contains("alcohol") { return .alcohol }
+        if key.contains("syrup") || key.contains("sucrose") || key.contains("sugar") || key.contains("honey") || key.contains("c12h22o11") { return .sucrose }
+        if key.contains("oil") || key.contains("lipid") || key.contains("triglyceride") || key.contains("olive") || key.contains("canola") || key.contains("soy") { return .oil }
+        if key.contains("milk") || key.contains("dairy") || key.contains("cream") { return .milk }
+        if key.contains("coffee") || key.contains("espresso") || key.contains("caffeine") { return .coffee }
+        if key.contains("tea") || key.contains("polyphenol") || key.contains("matcha") { return .tea }
+        if key.contains("citrus") || key.contains("lemon") || key.contains("orange") || key.contains("lime") || key.contains("juice") || key.contains("citric") { return .citrus }
+        if key.contains("cola") || key.contains("soda") || key.contains("pepsi") || key.contains("coke") || key.contains("phosphoric") { return .cola }
+        if key.contains("seltzer") || key.contains("sparkling") || key.contains("carbonated") || key.contains("club") || key.contains("co2") || key.contains("co₂") { return .seltzer }
+        if key.contains("soap") || key.contains("detergent") || key.contains("surfactant") || key.contains("dish") { return .surfactant }
+        if key.contains("water") || key.contains("h2o") || key.contains("h₂o") || key.contains("distilled") || key.contains("deionized") { return .water }
+        return .unknown
     }
 }
 
@@ -88,22 +150,27 @@ public enum LAMolecular3DSceneBuilder {
     private typealias PlatformColor = NSColor
     #endif
 
+    /// Deep dark navy matching the Liquid Analyzer dark glass UI (eliminates white iOS SceneKit surface box).
+    public static var darkNavyBackground: Any {
+        PlatformColor(red: 0.04, green: 0.09, blue: 0.19, alpha: 1.0)
+    }
+
     public static func makeScene(for kind: LAMolecule3DKind, interactive: Bool = false) -> SCNScene {
         let scene = SCNScene()
-        scene.background.contents = PlatformColor.clear
+        scene.background.contents = darkNavyBackground
 
         // Camera
         let cameraNode = SCNNode()
         cameraNode.camera = SCNCamera()
         cameraNode.camera?.fieldOfView = interactive ? 40 : 38
-        cameraNode.position = SCNVector3(0, 0, interactive ? 4.8 : 3.9)
+        cameraNode.position = SCNVector3(0, 0, interactive ? 5.2 : 4.2)
         scene.rootNode.addChildNode(cameraNode)
 
         // Key light (warm studio specular)
         let keyLight = SCNNode()
         keyLight.light = SCNLight()
         keyLight.light?.type = .omni
-        keyLight.light?.intensity = 1_300
+        keyLight.light?.intensity = 1_450
         keyLight.position = SCNVector3(3.5, 4.5, 5.5)
         scene.rootNode.addChildNode(keyLight)
 
@@ -111,7 +178,7 @@ public enum LAMolecular3DSceneBuilder {
         let rimLight = SCNNode()
         rimLight.light = SCNLight()
         rimLight.light?.type = .omni
-        rimLight.light?.intensity = 700
+        rimLight.light?.intensity = 820
         rimLight.light?.color = PlatformColor(red: 0.35, green: 0.85, blue: 1.0, alpha: 1.0)
         rimLight.position = SCNVector3(-4.0, -2.5, 3.0)
         scene.rootNode.addChildNode(rimLight)
@@ -120,8 +187,8 @@ public enum LAMolecular3DSceneBuilder {
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
-        ambient.light?.intensity = 320
-        ambient.light?.color = PlatformColor(white: 0.85, alpha: 1.0)
+        ambient.light?.intensity = 380
+        ambient.light?.color = PlatformColor(white: 0.88, alpha: 1.0)
         scene.rootNode.addChildNode(ambient)
 
         // Build molecular assembly
@@ -134,8 +201,8 @@ public enum LAMolecular3DSceneBuilder {
             let mat = SCNMaterial()
             mat.lightingModel = .physicallyBased
             mat.diffuse.contents = PlatformColor(red: atom.r, green: atom.g, blue: atom.b, alpha: 1.0)
-            mat.metalness.contents = 0.12
-            mat.roughness.contents = 0.18
+            mat.metalness.contents = 0.14
+            mat.roughness.contents = 0.16
             sphere.materials = [mat]
 
             let node = SCNNode(geometry: sphere)
@@ -150,14 +217,14 @@ public enum LAMolecular3DSceneBuilder {
             let bondNode = makeCylinderBond(
                 from: SCNVector3(a.x, a.y, a.z),
                 to: SCNVector3(b.x, b.y, b.z),
-                radius: 0.11
+                radius: kind == .unknown ? 0.08 : 0.10
             )
             rootMolecule.addChildNode(bondNode)
         }
 
         // Gentle continuous 3D rotation
         let spin = SCNAction.repeatForever(
-            SCNAction.rotateBy(x: 0.25, y: CGFloat.pi * 2.0, z: 0.08, duration: 9.0)
+            SCNAction.rotateBy(x: 0.22, y: CGFloat.pi * 2.0, z: 0.06, duration: 9.0)
         )
         rootMolecule.runAction(spin)
         scene.rootNode.addChildNode(rootMolecule)
@@ -174,9 +241,9 @@ public enum LAMolecular3DSceneBuilder {
         cyl.radialSegmentCount = 24
         let mat = SCNMaterial()
         mat.lightingModel = .physicallyBased
-        mat.diffuse.contents = PlatformColor(red: 0.78, green: 0.84, blue: 0.92, alpha: 1.0)
-        mat.metalness.contents = 0.25
-        mat.roughness.contents = 0.28
+        mat.diffuse.contents = PlatformColor(red: 0.78, green: 0.86, blue: 0.96, alpha: 1.0)
+        mat.metalness.contents = 0.28
+        mat.roughness.contents = 0.25
         cyl.materials = [mat]
 
         let node = SCNNode(geometry: cyl)
@@ -186,12 +253,10 @@ public enum LAMolecular3DSceneBuilder {
             LASCNFloat((Double(from.z) + Double(to.z)) * 0.5)
         )
 
-        // Align cylinder local Y axis (0, 1, 0) with normalized vector (to - from)
         let safeDist = max(dist, 1e-5)
         let dirX = dx / safeDist
         let dirY = dy / safeDist
         let dirZ = dz / safeDist
-        // cross((0,1,0), dir) = (dirZ, 0, -dirX)
         let crossX = dirZ
         let crossY = 0.0
         let crossZ = -dirX
@@ -212,52 +277,51 @@ public enum LAMolecular3DSceneBuilder {
     }
 
     private static func geometry(for kind: LAMolecule3DKind) -> ([LAAtomSpec], [LABondSpec]) {
-        // Atom colors: O = crimson red, H = pearl white, C = graphite gray, Na = violet, Cl = emerald
+        // CPK-inspired colors: O = red, H = pearl white, C = slate gray, N = royal blue, Na = violet, Cl = green, P = orange, S = gold
         switch kind {
         case .water:
-            // True 104.5 deg bent H2O
             let halfAngle: Float = (104.5 * .pi / 180.0) * 0.5
             let bondLen: Float = 1.05
             return (
                 [
-                    LAAtomSpec(x: 0, y: 0.35, z: 0, radius: 0.52, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: -bondLen * sin(halfAngle), y: 0.35 - bondLen * cos(halfAngle), z: 0, radius: 0.34, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: bondLen * sin(halfAngle), y: 0.35 - bondLen * cos(halfAngle), z: 0, radius: 0.34, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: 0, y: 0.35, z: 0, radius: 0.54, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -bondLen * sin(halfAngle), y: 0.35 - bondLen * cos(halfAngle), z: 0, radius: 0.35, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: bondLen * sin(halfAngle), y: 0.35 - bondLen * cos(halfAngle), z: 0, radius: 0.35, r: 0.96, g: 0.98, b: 1.0)
                 ],
                 [LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2)]
             )
         case .hydrogenPeroxide:
             return (
                 [
-                    LAAtomSpec(x: -0.58, y: 0.08, z: 0.0, radius: 0.46, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: 0.58, y: -0.08, z: 0.0, radius: 0.46, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: -0.95, y: 0.80, z: 0.38, radius: 0.30, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: 0.95, y: -0.80, z: -0.38, radius: 0.30, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: -0.58, y: 0.08, z: 0.0, radius: 0.48, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.58, y: -0.08, z: 0.0, radius: 0.48, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -0.98, y: 0.84, z: 0.42, radius: 0.31, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: 0.98, y: -0.84, z: -0.42, radius: 0.31, r: 0.96, g: 0.98, b: 1.0)
                 ],
                 [LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2), LABondSpec(from: 1, to: 3)]
             )
         case .saline:
             return (
                 [
-                    LAAtomSpec(x: -0.68, y: 0.18, z: 0.0, radius: 0.46, r: 0.56, g: 0.36, b: 0.96), // Na+
-                    LAAtomSpec(x: 0.68, y: -0.18, z: 0.0, radius: 0.54, r: 0.14, g: 0.82, b: 0.42),  // Cl-
-                    LAAtomSpec(x: -0.95, y: -0.80, z: 0.42, radius: 0.30, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: -1.35, y: -1.05, z: 0.65, radius: 0.20, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: -0.62, y: -1.12, z: 0.72, radius: 0.20, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: -0.68, y: 0.22, z: 0.0, radius: 0.46, r: 0.60, g: 0.38, b: 0.98), // Na+
+                    LAAtomSpec(x: 0.68, y: -0.18, z: 0.0, radius: 0.56, r: 0.14, g: 0.84, b: 0.44),  // Cl-
+                    LAAtomSpec(x: -0.92, y: -0.84, z: 0.42, radius: 0.32, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -1.34, y: -1.08, z: 0.66, radius: 0.22, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -0.58, y: -1.16, z: 0.72, radius: 0.22, r: 0.96, g: 0.98, b: 1.0)
                 ],
                 [LABondSpec(from: 0, to: 1), LABondSpec(from: 2, to: 3), LABondSpec(from: 2, to: 4)]
             )
         case .vinegar:
             return (
                 [
-                    LAAtomSpec(x: -0.78, y: 0.0, z: 0.0, radius: 0.38, r: 0.30, g: 0.34, b: 0.42), // C1
-                    LAAtomSpec(x: 0.35, y: 0.0, z: 0.0, radius: 0.38, r: 0.30, g: 0.34, b: 0.42),  // C2
-                    LAAtomSpec(x: 0.90, y: 0.82, z: 0.0, radius: 0.40, r: 0.92, g: 0.14, b: 0.12), // =O
-                    LAAtomSpec(x: 0.90, y: -0.82, z: 0.0, radius: 0.40, r: 0.92, g: 0.14, b: 0.12), // -O
-                    LAAtomSpec(x: 1.55, y: -0.62, z: 0.20, radius: 0.24, r: 0.95, g: 0.97, b: 1.0), // H
-                    LAAtomSpec(x: -1.25, y: 0.65, z: 0.30, radius: 0.24, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: -1.25, y: -0.65, z: 0.30, radius: 0.24, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: -1.10, y: 0.0, z: -0.72, radius: 0.24, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: -0.82, y: 0.0, z: 0.0, radius: 0.38, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.34, y: 0.0, z: 0.0, radius: 0.38, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.92, y: 0.84, z: 0.0, radius: 0.42, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.92, y: -0.84, z: 0.0, radius: 0.42, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 1.56, y: -0.64, z: 0.20, radius: 0.25, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.28, y: 0.66, z: 0.30, radius: 0.25, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.28, y: -0.66, z: 0.30, radius: 0.25, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.14, y: 0.0, z: -0.74, radius: 0.25, r: 0.96, g: 0.98, b: 1.0)
                 ],
                 [
                     LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 1, to: 3),
@@ -267,37 +331,208 @@ public enum LAMolecular3DSceneBuilder {
         case .alcohol:
             return (
                 [
-                    LAAtomSpec(x: -0.95, y: -0.25, z: 0.0, radius: 0.36, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.0, y: 0.32, z: 0.0, radius: 0.38, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.95, y: -0.25, z: 0.0, radius: 0.36, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.0, y: 1.25, z: 0.25, radius: 0.40, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: 0.55, y: 1.60, z: 0.45, radius: 0.24, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: -0.96, y: -0.28, z: 0.0, radius: 0.38, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.0, y: 0.32, z: 0.0, radius: 0.40, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.96, y: -0.28, z: 0.0, radius: 0.38, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.0, y: 1.24, z: 0.26, radius: 0.42, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.56, y: 1.58, z: 0.46, radius: 0.26, r: 0.96, g: 0.98, b: 1.0)
                 ],
                 [LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 1, to: 3), LABondSpec(from: 3, to: 4)]
             )
-        case .sucrose, .oil, .milk:
+        case .ethanol:
             return (
                 [
-                    LAAtomSpec(x: -0.95, y: 0.35, z: 0.15, radius: 0.34, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.0, y: 0.85, z: -0.15, radius: 0.34, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.95, y: 0.35, z: 0.15, radius: 0.38, r: 0.92, g: 0.14, b: 0.12),
-                    LAAtomSpec(x: 0.95, y: -0.55, z: -0.15, radius: 0.34, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.0, y: -0.95, z: 0.15, radius: 0.34, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: -0.95, y: -0.55, z: -0.15, radius: 0.34, r: 0.30, g: 0.34, b: 0.42),
-                    LAAtomSpec(x: 0.0, y: 1.55, z: -0.25, radius: 0.24, r: 0.95, g: 0.97, b: 1.0),
-                    LAAtomSpec(x: 0.0, y: -1.62, z: 0.28, radius: 0.24, r: 0.95, g: 0.97, b: 1.0)
+                    LAAtomSpec(x: -0.96, y: -0.18, z: 0.0, radius: 0.40, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.10, y: 0.28, z: 0.0, radius: 0.40, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 1.08, y: -0.18, z: 0.18, radius: 0.44, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 1.58, y: 0.42, z: 0.32, radius: 0.26, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.48, y: 0.44, z: 0.34, radius: 0.25, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.36, y: -0.82, z: 0.34, radius: 0.25, r: 0.96, g: 0.98, b: 1.0),
+                    LAAtomSpec(x: -1.16, y: -0.22, z: -0.78, radius: 0.25, r: 0.96, g: 0.98, b: 1.0)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 2, to: 3),
+                    LABondSpec(from: 0, to: 4), LABondSpec(from: 0, to: 5), LABondSpec(from: 0, to: 6)
+                ]
+            )
+        case .sucrose:
+            // Linked pyranose + furanose double ring with oxygen bridge
+            return (
+                [
+                    LAAtomSpec(x: -1.35, y: 0.40, z: 0.12, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: -0.70, y: 0.85, z: -0.12, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: -0.15, y: 0.35, z: 0.12, radius: 0.34, r: 0.94, g: 0.16, b: 0.14), // O bridge
+                    LAAtomSpec(x: -0.70, y: -0.55, z: -0.12, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: -1.35, y: -0.35, z: 0.12, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.65, y: 0.60, z: -0.15, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 1.35, y: 0.15, z: 0.15, radius: 0.34, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 1.15, y: -0.65, z: -0.12, radius: 0.30, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.40, y: -0.55, z: 0.15, radius: 0.30, r: 0.34, g: 0.39, b: 0.48)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 2, to: 3),
+                    LABondSpec(from: 3, to: 4), LABondSpec(from: 4, to: 0),
+                    LABondSpec(from: 2, to: 5), LABondSpec(from: 5, to: 6), LABondSpec(from: 6, to: 7),
+                    LABondSpec(from: 7, to: 8), LABondSpec(from: 8, to: 5)
+                ]
+            )
+        case .oil:
+            // Distinct glycerol ester backbone + 3 golden-tinted hydrocarbon fatty chains
+            return (
+                [
+                    LAAtomSpec(x: -1.05, y: 0.72, z: 0.0, radius: 0.34, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -1.05, y: 0.0, z: 0.0, radius: 0.34, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -1.05, y: -0.72, z: 0.0, radius: 0.34, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -0.15, y: 0.88, z: 0.20, radius: 0.30, r: 0.88, g: 0.70, b: 0.20),
+                    LAAtomSpec(x: 0.75, y: 0.72, z: -0.18, radius: 0.30, r: 0.88, g: 0.70, b: 0.20),
+                    LAAtomSpec(x: -0.15, y: 0.0, z: -0.22, radius: 0.30, r: 0.88, g: 0.70, b: 0.20),
+                    LAAtomSpec(x: 0.75, y: 0.0, z: 0.22, radius: 0.30, r: 0.88, g: 0.70, b: 0.20),
+                    LAAtomSpec(x: -0.15, y: -0.88, z: 0.20, radius: 0.30, r: 0.88, g: 0.70, b: 0.20),
+                    LAAtomSpec(x: 0.75, y: -0.72, z: -0.18, radius: 0.30, r: 0.88, g: 0.70, b: 0.20)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2),
+                    LABondSpec(from: 0, to: 3), LABondSpec(from: 3, to: 4),
+                    LABondSpec(from: 1, to: 5), LABondSpec(from: 5, to: 6),
+                    LABondSpec(from: 2, to: 7), LABondSpec(from: 7, to: 8)
+                ]
+            )
+        case .milk:
+            // Creamy pearl lipid/casein micelle core surrounded by polar water shell
+            return (
+                [
+                    LAAtomSpec(x: 0.0, y: 0.0, z: 0.0, radius: 0.56, r: 0.96, g: 0.95, b: 0.88),
+                    LAAtomSpec(x: 1.05, y: 0.48, z: 0.18, radius: 0.32, r: 0.28, g: 0.78, b: 0.98),
+                    LAAtomSpec(x: -1.05, y: 0.42, z: -0.22, radius: 0.32, r: 0.28, g: 0.78, b: 0.98),
+                    LAAtomSpec(x: 0.15, y: -1.08, z: 0.30, radius: 0.32, r: 0.28, g: 0.78, b: 0.98),
+                    LAAtomSpec(x: -0.28, y: 0.96, z: 0.55, radius: 0.30, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.45, y: -0.25, z: -1.02, radius: 0.30, r: 0.94, g: 0.16, b: 0.14)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2),
+                    LABondSpec(from: 0, to: 3), LABondSpec(from: 0, to: 4), LABondSpec(from: 0, to: 5)
+                ]
+            )
+        case .coffee:
+            // Caffeine fused 6+5 purine ring with royal-blue Nitrogen + red Oxygen carbonyls
+            return (
+                [
+                    LAAtomSpec(x: -0.95, y: 0.50, z: 0.0, radius: 0.34, r: 0.20, g: 0.46, b: 0.98), // N1
+                    LAAtomSpec(x: -0.18, y: 0.92, z: 0.0, radius: 0.32, r: 0.34, g: 0.39, b: 0.48), // C2
+                    LAAtomSpec(x: 0.58, y: 0.48, z: 0.0, radius: 0.32, r: 0.34, g: 0.39, b: 0.48),  // C3
+                    LAAtomSpec(x: 0.58, y: -0.45, z: 0.0, radius: 0.32, r: 0.34, g: 0.39, b: 0.48), // C4
+                    LAAtomSpec(x: -0.18, y: -0.90, z: 0.0, radius: 0.34, r: 0.20, g: 0.46, b: 0.98), // N5
+                    LAAtomSpec(x: -0.95, y: -0.45, z: 0.0, radius: 0.32, r: 0.34, g: 0.39, b: 0.48), // C6
+                    LAAtomSpec(x: 1.32, y: 0.0, z: 0.12, radius: 0.34, r: 0.20, g: 0.46, b: 0.98),  // N7
+                    LAAtomSpec(x: -0.18, y: 1.62, z: 0.15, radius: 0.34, r: 0.94, g: 0.16, b: 0.14), // =O
+                    LAAtomSpec(x: -1.62, y: -0.82, z: -0.12, radius: 0.34, r: 0.94, g: 0.16, b: 0.14) // =O
                 ],
                 [
                     LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 2, to: 3),
                     LABondSpec(from: 3, to: 4), LABondSpec(from: 4, to: 5), LABondSpec(from: 5, to: 0),
-                    LABondSpec(from: 1, to: 6), LABondSpec(from: 4, to: 7)
+                    LABondSpec(from: 2, to: 6), LABondSpec(from: 3, to: 6),
+                    LABondSpec(from: 1, to: 7), LABondSpec(from: 5, to: 8)
+                ]
+            )
+        case .tea:
+            // Amber polyphenol flavonoid ring
+            return (
+                [
+                    LAAtomSpec(x: -1.05, y: 0.45, z: 0.0, radius: 0.32, r: 0.85, g: 0.52, b: 0.18),
+                    LAAtomSpec(x: -0.25, y: 0.88, z: 0.10, radius: 0.32, r: 0.85, g: 0.52, b: 0.18),
+                    LAAtomSpec(x: 0.55, y: 0.45, z: 0.0, radius: 0.34, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.55, y: -0.45, z: -0.10, radius: 0.32, r: 0.85, g: 0.52, b: 0.18),
+                    LAAtomSpec(x: -0.25, y: -0.88, z: 0.0, radius: 0.32, r: 0.85, g: 0.52, b: 0.18),
+                    LAAtomSpec(x: -1.05, y: -0.45, z: 0.10, radius: 0.32, r: 0.85, g: 0.52, b: 0.18),
+                    LAAtomSpec(x: 1.35, y: -0.78, z: 0.18, radius: 0.34, r: 0.94, g: 0.16, b: 0.14)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 1, to: 2), LABondSpec(from: 2, to: 3),
+                    LABondSpec(from: 3, to: 4), LABondSpec(from: 4, to: 5), LABondSpec(from: 5, to: 0),
+                    LABondSpec(from: 3, to: 6)
+                ]
+            )
+        case .citrus:
+            // Citric acid 3-carboxyl branched star
+            return (
+                [
+                    LAAtomSpec(x: 0.0, y: 0.0, z: 0.0, radius: 0.40, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.0, y: 1.05, z: 0.15, radius: 0.38, r: 0.98, g: 0.72, b: 0.12),
+                    LAAtomSpec(x: -0.98, y: -0.56, z: 0.22, radius: 0.38, r: 0.98, g: 0.72, b: 0.12),
+                    LAAtomSpec(x: 0.98, y: -0.56, z: -0.22, radius: 0.38, r: 0.98, g: 0.72, b: 0.12),
+                    LAAtomSpec(x: 0.0, y: 0.0, z: -0.96, radius: 0.36, r: 0.94, g: 0.16, b: 0.14)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2),
+                    LABondSpec(from: 0, to: 3), LABondSpec(from: 0, to: 4)
+                ]
+            )
+        case .seltzer:
+            // Linear CO2 paired with sparkling cyan bubble spheres
+            return (
+                [
+                    LAAtomSpec(x: 0.0, y: 0.22, z: 0.0, radius: 0.40, r: 0.34, g: 0.39, b: 0.48), // C
+                    LAAtomSpec(x: -1.08, y: 0.22, z: 0.0, radius: 0.44, r: 0.94, g: 0.16, b: 0.14), // O
+                    LAAtomSpec(x: 1.08, y: 0.22, z: 0.0, radius: 0.44, r: 0.94, g: 0.16, b: 0.14), // O
+                    LAAtomSpec(x: -0.45, y: -0.82, z: 0.45, radius: 0.26, r: 0.28, g: 0.88, b: 1.0),
+                    LAAtomSpec(x: 0.55, y: -0.70, z: -0.40, radius: 0.22, r: 0.28, g: 0.88, b: 1.0)
+                ],
+                [LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2)]
+            )
+        case .cola:
+            // Tetrahedral H3PO4 (orange phosphorus center + 4 red oxygens)
+            return (
+                [
+                    LAAtomSpec(x: 0.0, y: 0.0, z: 0.0, radius: 0.48, r: 0.98, g: 0.52, b: 0.10), // P
+                    LAAtomSpec(x: 0.0, y: 1.05, z: 0.0, radius: 0.38, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -0.96, y: -0.44, z: 0.48, radius: 0.38, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.96, y: -0.44, z: 0.48, radius: 0.38, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: 0.0, y: -0.44, z: -0.96, radius: 0.38, r: 0.94, g: 0.16, b: 0.14)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2),
+                    LABondSpec(from: 0, to: 3), LABondSpec(from: 0, to: 4)
+                ]
+            )
+        case .surfactant:
+            // Yellow sulfate head + amphiphilic chain
+            return (
+                [
+                    LAAtomSpec(x: -0.95, y: 0.0, z: 0.0, radius: 0.48, r: 0.96, g: 0.84, b: 0.16), // S
+                    LAAtomSpec(x: -1.45, y: 0.72, z: 0.25, radius: 0.32, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -1.45, y: -0.72, z: -0.25, radius: 0.32, r: 0.94, g: 0.16, b: 0.14),
+                    LAAtomSpec(x: -0.05, y: 0.25, z: 0.0, radius: 0.32, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 0.72, y: -0.25, z: 0.18, radius: 0.32, r: 0.34, g: 0.39, b: 0.48),
+                    LAAtomSpec(x: 1.45, y: 0.22, z: -0.18, radius: 0.32, r: 0.34, g: 0.39, b: 0.48)
+                ],
+                [
+                    LABondSpec(from: 0, to: 1), LABondSpec(from: 0, to: 2), LABondSpec(from: 0, to: 3),
+                    LABondSpec(from: 3, to: 4), LABondSpec(from: 4, to: 5)
+                ]
+            )
+        case .unknown:
+            // Sleek cyan/amber geometric acoustic octahedron (distinct from any chemical molecule)
+            return (
+                [
+                    LAAtomSpec(x: 0.0, y: 0.0, z: 0.0, radius: 0.42, r: 0.96, g: 0.72, b: 0.18),
+                    LAAtomSpec(x: 0.0, y: 1.05, z: 0.0, radius: 0.24, r: 0.20, g: 0.82, b: 0.98),
+                    LAAtomSpec(x: 0.0, y: -1.05, z: 0.0, radius: 0.24, r: 0.20, g: 0.82, b: 0.98),
+                    LAAtomSpec(x: 1.05, y: 0.0, z: 0.0, radius: 0.24, r: 0.20, g: 0.82, b: 0.98),
+                    LAAtomSpec(x: -1.05, y: 0.0, z: 0.0, radius: 0.24, r: 0.20, g: 0.82, b: 0.98),
+                    LAAtomSpec(x: 0.0, y: 0.0, z: 1.05, radius: 0.24, r: 0.20, g: 0.82, b: 0.98),
+                    LAAtomSpec(x: 0.0, y: 0.0, z: -1.05, radius: 0.24, r: 0.20, g: 0.82, b: 0.98)
+                ],
+                [
+                    LABondSpec(from: 1, to: 3), LABondSpec(from: 1, to: 4), LABondSpec(from: 1, to: 5), LABondSpec(from: 1, to: 6),
+                    LABondSpec(from: 2, to: 3), LABondSpec(from: 2, to: 4), LABondSpec(from: 2, to: 5), LABondSpec(from: 2, to: 6),
+                    LABondSpec(from: 3, to: 5), LABondSpec(from: 5, to: 4), LABondSpec(from: 4, to: 6), LABondSpec(from: 6, to: 3)
                 ]
             )
         }
     }
 }
 
-/// Embedded live rotating 3D SceneKit molecular graphic for Card 4 & Full-Screen 3D Viewer.
+/// Embedded live rotating 3D SceneKit molecular graphic for Card 4, Library Cards & Full-Screen 3D Viewer.
 public struct LAMolecular3DSceneView: View {
     public let molecule: LAMolecule3DKind
     public let allowsCameraControl: Bool
@@ -314,7 +549,9 @@ public struct LAMolecular3DSceneView: View {
                 ? [.allowsCameraControl, .autoenablesDefaultLighting]
                 : [.autoenablesDefaultLighting]
         )
-        .background(Color.clear)
+        .id(molecule.id)
+        .background(Color(red: 0.04, green: 0.09, blue: 0.19))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -328,7 +565,6 @@ public struct LAGlossyBeakerGraphicView: View {
 
     public var body: some View {
         ZStack {
-            // Subtle radial blue glow behind beaker
             Circle()
                 .fill(
                     RadialGradient(
@@ -342,7 +578,6 @@ public struct LAGlossyBeakerGraphicView: View {
                     )
                 )
 
-            // Beaker body & glowing liquid
             Canvas { context, size in
                 let w = size.width
                 let h = size.height
@@ -352,7 +587,6 @@ public struct LAGlossyBeakerGraphicView: View {
                 let botY: CGFloat = h * 0.88
                 let liquidY: CGFloat = h * 0.42
 
-                // Liquid fill
                 var liquidPath = Path()
                 let liqLeftX = topInset + (botInset - topInset) * ((liquidY - topY) / (botY - topY))
                 liquidPath.move(to: CGPoint(x: liqLeftX, y: liquidY))
@@ -376,7 +610,6 @@ public struct LAGlossyBeakerGraphicView: View {
                     )
                 )
 
-                // Liquid meniscus ellipse
                 let meniscusRect = CGRect(
                     x: liqLeftX,
                     y: liquidY - 4.5,
@@ -393,7 +626,6 @@ public struct LAGlossyBeakerGraphicView: View {
                     lineWidth: 1.0
                 )
 
-                // Outer glass cylinder walls
                 var glassPath = Path()
                 glassPath.move(to: CGPoint(x: topInset, y: topY))
                 glassPath.addLine(to: CGPoint(x: botInset, y: botY - 4))
@@ -408,7 +640,6 @@ public struct LAGlossyBeakerGraphicView: View {
                     lineWidth: 1.6
                 )
 
-                // Top glass rim ellipse
                 let rimRect = CGRect(x: topInset - 1, y: topY - 4.5, width: w - 2 * (topInset - 1), height: 9)
                 context.stroke(
                     Path(ellipseIn: rimRect),
@@ -416,7 +647,6 @@ public struct LAGlossyBeakerGraphicView: View {
                     lineWidth: 1.6
                 )
 
-                // Specular glass highlight streak on left wall
                 var hlPath = Path()
                 hlPath.move(to: CGPoint(x: topInset + 5, y: topY + 6))
                 hlPath.addLine(to: CGPoint(x: botInset + 4, y: botY - 12))
@@ -432,7 +662,7 @@ public struct LAMolecular3DViewerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     public init(initialMolecule: LAMolecule3DKind) {
-        self._selectedMolecule = State(initialValue: initialMolecule)
+        self._selectedMolecule = State(initialValue: initialMolecule == .unknown ? .water : initialMolecule)
     }
 
     public var body: some View {
@@ -469,17 +699,12 @@ public struct LAMolecular3DViewerSheet: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
 
-                // Interactive drag-to-rotate + pinch-to-zoom SceneKit 3D Viewport
                 LAMolecular3DSceneView(molecule: selectedMolecule, allowsCameraControl: true)
                     .frame(maxWidth: .infinity)
                     .frame(height: 320)
-                    .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(Color(red: 0.20, green: 0.82, blue: 0.98).opacity(0.45), lineWidth: 1.2)
-                            )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color(red: 0.20, green: 0.82, blue: 0.98).opacity(0.45), lineWidth: 1.2)
                     )
                     .padding(.horizontal, 16)
 
@@ -493,10 +718,9 @@ public struct LAMolecular3DViewerSheet: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 20)
 
-                // Reference Molecule Selector Strip
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(LAMolecule3DKind.allCases) { mol in
+                        ForEach(LAMolecule3DKind.chemicalCatalogCases) { mol in
                             let active = mol == selectedMolecule
                             Button {
                                 selectedMolecule = mol
@@ -522,7 +746,7 @@ public struct LAMolecular3DViewerSheet: View {
                     .padding(.horizontal, 16)
                 }
 
-                Text("Reference molecular visualization linked to composition identity. Spatial 3D acoustic tomography (LA-ACOUSTIC-3D-001) remains a separate multi-path research track.")
+                Text("Each identified liquid maps to its own molecular structure reference. Spatial 3D acoustic tomography (LA-ACOUSTIC-3D-001) remains a separate multi-path research track.")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.55))
                     .multilineTextAlignment(.center)

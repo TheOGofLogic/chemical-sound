@@ -1045,4 +1045,97 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         XCTAssertEqual(vm.acousticDistanceAndTemp?.estimatedLiquidTempC ?? 0, 21.3, accuracy: 1e-6)
         XCTAssertEqual(vm.acousticDistanceAndTemp?.temperatureStatus, .measured)
     }
+
+    @MainActor
+    func testFP09_Unique3DMoleculesForEveryChemicalAndDistinctUnknownCrystal() {
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Unknown Liquid", formula: nil), .unknown)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Espresso Coffee", formula: nil), .coffee)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Green Tea", formula: nil), .tea)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Lemon Juice", formula: nil), .citrus)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Sparkling Seltzer", formula: nil), .seltzer)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Cola Soda", formula: nil), .cola)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Dish Soap", formula: nil), .surfactant)
+        XCTAssertEqual(LAMolecule3DKind.resolve(title: "Red Wine", formula: nil), .ethanol)
+        XCTAssertEqual(LAMolecule3DKind.chemicalCatalogCases.count, 15)
+
+        // Unknown outcome with no hint must show `.unknown` crystal, never falsely H2O.
+        let vm = LAUnifiedFrontPanelViewModel()
+        vm.applySecureOutcome(
+            .provisionalOrUnknown(
+                proposedCandidate: nil,
+                acquisitionMode: .liveActiveProbe,
+                physicalIdentityStatus: .unverified,
+                reason: "NO_VALIDATED_MATCH",
+                enrolledInClassifier: false
+            ),
+            measuredWAVURL: nil,
+            estimatedLiquidTempC: nil,
+            estimatedLiquidTempUncertaintyC: nil,
+            temperatureStatus: .unavailable
+        )
+        XCTAssertEqual(vm.active3DMolecule, .unknown)
+    }
+
+    func testFP10_AutoAndStandaloneAcousticDistanceThermometerAndUserLibraryStore() throws {
+        // 1. Automatic distance + strict air-vs-liquid temperature separation from scan TOF
+        let autoDry = LAAcousticSensorAutoEstimator.estimateFromScan(
+            echoArrivalDelayMs: 0.90,
+            operatorDistanceMM: 150.0,
+            measuredLiquidTempC: nil,
+            measuredAmbientTempC: 21.5
+        )
+        XCTAssertGreaterThan(autoDry.distanceMM, 140.0)
+        XCTAssertLessThan(autoDry.distanceMM, 170.0)
+        XCTAssertNil(autoDry.estimatedLiquidTempC)
+        XCTAssertEqual(autoDry.temperatureStatus, .unavailable)
+        XCTAssertEqual(autoDry.airPathAcousticTempC ?? 0, 21.5, accuracy: 1e-6)
+
+        let autoLiquid = LAAcousticSensorAutoEstimator.estimateFromScan(
+            echoArrivalDelayMs: 0.90,
+            operatorDistanceMM: 150.0,
+            measuredLiquidTempC: 18.5,
+            measuredAmbientTempC: 21.5
+        )
+        XCTAssertEqual(autoLiquid.estimatedLiquidTempC ?? 0, 18.5, accuracy: 1e-6)
+        XCTAssertEqual(autoLiquid.temperatureStatus, .measured)
+
+        // 2. Standalone ping estimator without scanning a liquid
+        var synthPing = [Float](repeating: 0.0, count: 4_800)
+        synthPing[200] = 0.95
+        synthPing[200 + 48] = 0.42 // 1.0 ms echo at 48 kHz -> ~172 mm
+        let pingReading = LAAcousticSensorAutoEstimator.analyzeStandalonePing(
+            samples: synthPing,
+            sampleRate: 48_000,
+            referenceKnownDistanceMM: 172.0,
+            referenceAirTempC: 21.0
+        )
+        XCTAssertGreaterThan(pingReading.distanceMM, 150.0)
+        XCTAssertLessThan(pingReading.distanceMM, 195.0)
+        XCTAssertNil(pingReading.estimatedLiquidTempC)
+        XCTAssertEqual(pingReading.temperatureStatus, .unavailable)
+
+        // 3. My Liquid Library persistence + automatic acoustic WAV attachment + delete
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LAUserLibraryStore(directoryURL: dir)
+        let dummyWAV = WaveAudioIngestion.encodePCM16WAV(samples: [0.1, -0.2, 0.3, -0.1], sampleRate: 48_000)
+        let entry = LAUserLibraryEntry(
+            displayName: "Distilled Water",
+            formula: "H₂O",
+            canonicalTargetID: "H2O_DIST",
+            molecule3DKind: .water,
+            dominantPeakHz: 1647.7,
+            decayDBPerSec: 4343.0,
+            acousticDistanceMM: autoLiquid.distanceMM,
+            liquidTempC: 18.5,
+            temperatureStatus: .measured,
+            assignedNoteDisplay: "C4",
+            noteFrequenciesHz: [261.63]
+        )
+        let saved = store.upsert(entry, wavData: dummyWAV)
+        XCTAssertEqual(store.loadAll().count, 1)
+        XCTAssertNotNil(store.wavURL(for: saved))
+        store.delete(id: saved.id)
+        XCTAssertEqual(store.loadAll().count, 0)
+    }
 }

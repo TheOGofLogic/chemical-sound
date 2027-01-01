@@ -99,6 +99,7 @@ public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
     public let temperatureStatus: LALiquidTemperatureStatus
     public let isValidatedLiquidTempEstimator: Bool
     public let isAirPathOnly: Bool
+    public let airPathAcousticTempC: Double?
     public let provenanceLabel: String
     public let measuredAt: Date
 
@@ -110,6 +111,7 @@ public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
         temperatureStatus: LALiquidTemperatureStatus = .unavailable,
         isValidatedLiquidTempEstimator: Bool = false,
         isAirPathOnly: Bool = true,
+        airPathAcousticTempC: Double? = nil,
         provenanceLabel: String = "Air-Path Acoustic Distance (Liquid Temperature Unavailable)",
         measuredAt: Date = Date()
     ) {
@@ -117,6 +119,7 @@ public struct LAAcousticDistanceAndTempReading: Equatable, Sendable {
         self.distanceUncertaintyMM = distanceUncertaintyMM
         self.isValidatedLiquidTempEstimator = isValidatedLiquidTempEstimator
         self.isAirPathOnly = isAirPathOnly
+        self.airPathAcousticTempC = airPathAcousticTempC
         self.provenanceLabel = provenanceLabel
         self.measuredAt = measuredAt
 
@@ -270,7 +273,15 @@ public final class LAUnifiedFrontPanelViewModel: ObservableObject {
 
     public var active3DMolecule: LAMolecule3DKind {
         if let res = latestResult {
-            return res.resolvedMolecule3D
+            switch res.outcome {
+            case .liquidIdentified, .signatureMatch, .noteMatch:
+                return res.resolvedMolecule3D
+            case .provisionalOrUnknown:
+                if let hint = activeSuggestedHint {
+                    return LAMolecule3DKind.resolve(title: hint, formula: nil)
+                }
+                return .unknown
+            }
         }
         if let hint = activeSuggestedHint {
             return LAMolecule3DKind.resolve(title: hint, formula: nil)
@@ -659,8 +670,22 @@ public struct LAUnifiedFrontPanelView: View {
     private var cardFillBottom: Color { Color(red: 0.04, green: 0.10, blue: 0.21).opacity(0.95) }
 
     public var body: some View {
-        ZStack {
-            // Deep oceanic futuristic lab gradient matching Copilot's backdrop
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                headerBar
+                topNavigationStrip
+                tellTheBrainCard
+                chooseScanModeCard
+                acousticDistanceAndThermometerBar
+                analyzeTheLiquidCard
+                resultsAndActionsCard
+                bottomStatusBar
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 98)
+        }
+        .background(
             LinearGradient(
                 colors: [
                     Color(red: 0.02, green: 0.07, blue: 0.16),
@@ -671,23 +696,7 @@ public struct LAUnifiedFrontPanelView: View {
                 endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    headerBar
-                    topNavigationStrip
-                    tellTheBrainCard
-                    chooseScanModeCard
-                    acousticDistanceAndThermometerBar
-                    analyzeTheLiquidCard
-                    resultsAndActionsCard
-                    bottomStatusBar
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 22)
-            }
-        }
+        )
         .sheet(isPresented: $viewModel.show3DReferenceSheet) {
             LAMolecular3DViewerSheet(initialMolecule: viewModel.active3DMolecule)
         }
@@ -1163,12 +1172,24 @@ public struct LAUnifiedFrontPanelView: View {
                                 .font(.system(size: 12, weight: .heavy).monospacedDigit())
                                 .foregroundStyle(glowAmber)
                                 .lineLimit(1)
-                        } else {
-                            Text("Liquid Temp: Unavailable")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(glowAmber.opacity(0.90))
+                        } else if let t = viewModel.latestResult?.estimatedLiquidTempC,
+                                  let st = viewModel.latestResult?.temperatureStatus,
+                                  st != .unavailable {
+                            Text(String(format: "%.1f °C (%@)", t, st.rawValue))
+                                .font(.system(size: 12, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(glowAmber)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.80)
+                        } else if let airT = viewModel.acousticDistanceAndTemp?.airPathAcousticTempC {
+                            Text(String(format: "Air %.1f °C • Liq Unavail.", airT))
+                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(glowAmber.opacity(0.92))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        } else {
+                            Text("Tap to Measure")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(glowAmber.opacity(0.92))
+                                .lineLimit(1)
                         }
                     }
                     Spacer(minLength: 2)
@@ -1398,8 +1419,55 @@ public struct LAUnifiedFrontPanelView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            // Bottom 3 Action Buttons Row (Exact Copilot Colors & Labels)
-            HStack(spacing: 7) {
+            // Prominent Larger "Add to Library" Hero Button (User Discretion — 1 Tap After Any Scan)
+            Button(action: onAddToLibrary) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.18))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Add to Library")
+                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text("Save Liquid, Acoustic Signature & 3D Model (User Discretion)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.90))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [
+                                Color(red: 0.34, green: 0.22, blue: 0.72),
+                                Color(red: 0.16, green: 0.38, blue: 0.78)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(glowCyan.opacity(0.85), lineWidth: 1.6)
+                        )
+                        .shadow(color: glowPurple.opacity(0.45), radius: 8, y: 2)
+                )
+            }
+            .buttonStyle(.plain)
+
+            // Secondary Action Buttons Row
+            HStack(spacing: 8) {
                 bottomActionButton(
                     title: "Confirm & Save",
                     subtitle: "Store with Evidence",
@@ -1415,14 +1483,6 @@ public struct LAUnifiedFrontPanelView: View {
                     gradient: [Color(red: 0.24, green: 0.16, blue: 0.52), Color(red: 0.15, green: 0.10, blue: 0.36)],
                     border: glowPurple.opacity(0.85),
                     action: onViewScanData
-                )
-                bottomActionButton(
-                    title: "Add to Library",
-                    subtitle: "New / Train Result",
-                    icon: "plus",
-                    gradient: [Color(red: 0.24, green: 0.16, blue: 0.52), Color(red: 0.15, green: 0.10, blue: 0.36)],
-                    border: glowPurple.opacity(0.85),
-                    action: onAddToLibrary
                 )
             }
         }
@@ -1709,6 +1769,12 @@ public struct LAAcousticThermometerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var probeTempText: String = "21.0"
     @State private var probeUncText: String = "0.2"
+    @State private var knownDistanceMMText: String = "150.0"
+    @State private var isRunningPing: Bool = false
+    @State private var pingStatusText: String?
+    #if os(iOS)
+    private let probe = IOSActiveAcousticProbe()
+    #endif
 
     public init(viewModel: LAUnifiedFrontPanelViewModel) {
         self.viewModel = viewModel
@@ -1717,18 +1783,53 @@ public struct LAAcousticThermometerSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
-                Section("Current Liquid Temperature Status") {
+                Section("Current Temperature Status") {
                     let status = viewModel.acousticDistanceAndTemp?.temperatureStatus ?? .unavailable
-                    LabeledContent("Temperature Status", value: status.rawValue)
+                    LabeledContent("Liquid Temp Status", value: status.rawValue)
                     if let t = viewModel.acousticDistanceAndTemp?.estimatedLiquidTempC, status != .unavailable {
                         let unc = viewModel.acousticDistanceAndTemp?.estimatedLiquidTempUncertaintyC ?? 0.2
                         LabeledContent("Estimated Liquid Temp", value: String(format: "%.1f °C (±%.1f °C)", t, unc))
                     } else {
                         LabeledContent("Estimated Liquid Temp", value: "Unavailable")
                     }
-                    Text("Air-path acoustic distance does not establish liquid temperature. Ambient room air temperature is strictly excluded from liquid temperature readouts.")
+                    if let airT = viewModel.acousticDistanceAndTemp?.airPathAcousticTempC {
+                        LabeledContent("Air-Path Acoustic Temp", value: String(format: "%.1f °C (Air Path)", airT))
+                    }
+                    if let d = viewModel.acousticDistanceAndTemp, d.distanceMM > 0 {
+                        LabeledContent("Acoustic Distance", value: String(format: "%.1f mm (±%.1f mm)", d.distanceMM, d.distanceUncertaintyMM))
+                    }
+                    Text("Runs automatically with every scan or independently below. Air-path acoustic temperature is displayed separately and never mislabeled as liquid temperature.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                Section("Standalone Acoustic Ping (No Liquid Scan Needed)") {
+                    HStack {
+                        Text("Known Reflector Distance (mm)")
+                        Spacer()
+                        TextField("150.0", text: $knownDistanceMMText)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                    Button {
+                        runStandaloneThermalPing()
+                    } label: {
+                        HStack {
+                            if isRunningPing { ProgressView().padding(.trailing, 6) }
+                            Label(
+                                isRunningPing ? "Running Acoustic Ping..." : "Measure Acoustic Thermometer & Distance Now",
+                                systemImage: "thermometer.medium"
+                            )
+                            .font(.subheadline.weight(.bold))
+                        }
+                    }
+                    .disabled(isRunningPing)
+
+                    if let pingMsg = pingStatusText {
+                        Text(pingMsg)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Record Qualified Direct Liquid Thermometer") {
@@ -1760,7 +1861,7 @@ public struct LAAcousticThermometerSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("Clear to Unavailable", role: .destructive) {
+                    Button("Clear Liquid Temp to Unavailable", role: .destructive) {
                         viewModel.recordQualifiedLiquidTemperature(
                             tempC: nil,
                             uncertaintyC: nil,
@@ -1778,5 +1879,48 @@ public struct LAAcousticThermometerSheet: View {
                 }
             }
         }
+    }
+
+    private func runStandaloneThermalPing() {
+        #if os(iOS)
+        isRunningPing = true
+        pingStatusText = "Running standalone acoustic ping..."
+        let knownD = Double(knownDistanceMMText.trimmingCharacters(in: .whitespacesAndNewlines))
+        probe.capture(signal: .shortChirp()) { result in
+            Task { @MainActor in
+                switch result {
+                case .success(let capture):
+                    let reading = LAAcousticSensorAutoEstimator.analyzeStandalonePing(
+                        samples: capture.samples,
+                        sampleRate: capture.sampleRate,
+                        referenceKnownDistanceMM: knownD
+                    )
+                    let prior = viewModel.acousticDistanceAndTemp
+                    let merged = LAAcousticDistanceAndTempReading(
+                        distanceMM: reading.distanceMM,
+                        distanceUncertaintyMM: reading.distanceUncertaintyMM,
+                        estimatedLiquidTempC: prior?.estimatedLiquidTempC,
+                        estimatedLiquidTempUncertaintyC: prior?.estimatedLiquidTempUncertaintyC,
+                        temperatureStatus: prior?.temperatureStatus ?? .unavailable,
+                        isValidatedLiquidTempEstimator: prior?.isValidatedLiquidTempEstimator ?? false,
+                        isAirPathOnly: (prior?.estimatedLiquidTempC == nil),
+                        airPathAcousticTempC: reading.airPathAcousticTempC,
+                        provenanceLabel: reading.provenanceLabel
+                    )
+                    viewModel.acousticDistanceAndTemp = merged
+                    if let airT = merged.airPathAcousticTempC {
+                        pingStatusText = String(format: "Standalone ping complete: Distance %.1f mm • Air-Path Acoustic Temp %.1f °C (Liquid Temp stays separate).", merged.distanceMM, airT)
+                    } else {
+                        pingStatusText = String(format: "Standalone ping complete: Distance %.1f mm.", merged.distanceMM)
+                    }
+                case .failure(let err):
+                    pingStatusText = "Ping failed: \(err.localizedDescription)."
+                }
+                isRunningPing = false
+            }
+        }
+        #else
+        pingStatusText = "Live acoustic ping requires iPhone speaker & microphone."
+        #endif
     }
 }
