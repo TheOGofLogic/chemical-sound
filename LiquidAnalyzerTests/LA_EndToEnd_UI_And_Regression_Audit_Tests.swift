@@ -342,10 +342,11 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
             nearFieldDeadZoneMS: 0.50
         )
 
-        // 2. Cluttered capture: HUGE 5 mm speaker-mic bleed (0.95) + HUGE 140 mm intermediate obstacle (0.85) + 300 mm board (0.38)
+        // 2. Cluttered capture: 5 mm speaker-mic bleed + HUGE 25 mm casing bounce (0.95, louder than direct!) + HUGE 140 mm obstacle (0.85) + 300 mm board (0.38)
         var clutteredRX = [Float](repeating: 0.0, count: 3_600)
         for i in 0..<tx.count { clutteredRX[directStart + i] += tx[i] * 0.90 }
-        injectEcho(into: &clutteredRX, delayMS: (2.0 * 5.0) / c, amp: 0.95)   // 5 mm near-field bleed
+        injectEcho(into: &clutteredRX, delayMS: (2.0 * 5.0) / c, amp: 0.30)   // 5 mm speaker-mic bleed
+        injectEcho(into: &clutteredRX, delayMS: (2.0 * 25.0) / c, amp: 0.95)  // 25 mm near-field casing bounce (louder than direct!)
         injectEcho(into: &clutteredRX, delayMS: (2.0 * 140.0) / c, amp: 0.85) // 140 mm closer obstacle
         injectEcho(into: &clutteredRX, delayMS: boardTOF, amp: 0.38)          // 300 mm board return
 

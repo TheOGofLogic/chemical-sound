@@ -329,9 +329,10 @@ public enum LALinearRegressionWaveSensor {
             }
             template = Array(tx[txStart..<(txStart + usable)])
             let searchLimit = min(rxSamples.count - usable, Int((0.06 * sampleRate).rounded()) + usable)
-            // Step 1: Locate direct-path arrival via signed cross-correlation
+            // Step 1: Locate LEADING-EDGE direct-path launch (earliest strong peak >= 70% of max corr)
+            // so a strong ~5 mm near-field bounce 1-2 samples later never pulls launch timing late!
             let directCorr = signedNormalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
-            directLagIndex = argmaxAbs(directCorr)
+            directLagIndex = earliestLeadingPeakIndex(directCorr, relativeThreshold: 0.70)
 
             // Step 2: Direct-path cancellation + near-field dead-zone blanking (zeroes speaker-mic bleed & close obstacles)
             var residualRX = rxSamples
@@ -693,6 +694,27 @@ public enum LALinearRegressionWaveSensor {
             }
         }
         return bestIdx
+    }
+
+    /// Finds the earliest local maximum whose magnitude is at least `relativeThreshold` of the global max,
+    /// locking onto the true direct-path launch instead of a stronger 5 mm near-field bounce 1–2 samples later.
+    private static func earliestLeadingPeakIndex(_ arr: [Double], relativeThreshold: Double = 0.70) -> Int {
+        guard !arr.isEmpty else { return 0 }
+        let peakIdx = argmaxAbs(arr)
+        let globalMax = abs(arr[peakIdx])
+        guard globalMax > 1e-6 else { return peakIdx }
+        let floor = globalMax * relativeThreshold
+        for i in 0..<arr.count {
+            let v = abs(arr[i])
+            if v >= floor {
+                let left = i > 0 ? abs(arr[i - 1]) : -1.0
+                let right = (i + 1) < arr.count ? abs(arr[i + 1]) : -1.0
+                if v >= left && v >= right {
+                    return i
+                }
+            }
+        }
+        return peakIdx
     }
 
     private static func extractEchoPeaks(
