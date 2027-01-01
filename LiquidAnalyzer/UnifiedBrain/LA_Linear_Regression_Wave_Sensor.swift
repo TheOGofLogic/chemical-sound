@@ -13,20 +13,87 @@ import Foundation
 public struct LAEchoWaveCandidate: Codable, Equatable, Sendable {
     public let echoTimeMS: Double
     public let correlationScore: Double
+    public let echoAmplitudeRMS: Double
     public let baselineResidualMS: Double?
     public let baselineProbability: Double
 
     public init(
         echoTimeMS: Double,
         correlationScore: Double,
+        echoAmplitudeRMS: Double = 0.0,
         baselineResidualMS: Double?,
         baselineProbability: Double
     ) {
         self.echoTimeMS = echoTimeMS
         self.correlationScore = correlationScore
+        self.echoAmplitudeRMS = echoAmplitudeRMS
         self.baselineResidualMS = baselineResidualMS
         self.baselineProbability = baselineProbability
     }
+}
+
+/// Calibrated empty-path reflector signature (e.g., 8.5" x 11" board at 300 mm).
+/// Enables Gate-Before-Select hard ToF masking [t_0*(1-tol), t_0*(1+tol)], near-field dead-zone blanking,
+/// occlusion detection, and specular amplitude/SNR verification so a random object at 300 mm cannot masquerade as the board.
+public struct LAReflectorBaselineSignature: Codable, Equatable, Sendable {
+    public let knownDistanceMM: Double
+    public let referenceAirTempC: Double
+    public let hardwareLatencyMS: Double
+    public let baselineEchoTimeMS: Double
+    public let baselineCorrelationScore: Double
+    public let baselineEchoAmplitudeRMS: Double
+    public let gateRelativeTolerance: Double
+    public let nearFieldDeadZoneMS: Double
+    public let recordedAt: Date
+
+    public init(
+        knownDistanceMM: Double,
+        referenceAirTempC: Double,
+        hardwareLatencyMS: Double = 0.0,
+        baselineEchoTimeMS: Double,
+        baselineCorrelationScore: Double,
+        baselineEchoAmplitudeRMS: Double,
+        gateRelativeTolerance: Double = 0.02,
+        nearFieldDeadZoneMS: Double = 0.35,
+        recordedAt: Date = Date()
+    ) {
+        self.knownDistanceMM = knownDistanceMM
+        self.referenceAirTempC = referenceAirTempC
+        self.hardwareLatencyMS = hardwareLatencyMS
+        self.baselineEchoTimeMS = baselineEchoTimeMS
+        self.baselineCorrelationScore = baselineCorrelationScore
+        self.baselineEchoAmplitudeRMS = baselineEchoAmplitudeRMS
+        self.gateRelativeTolerance = max(0.005, min(0.15, gateRelativeTolerance))
+        self.nearFieldDeadZoneMS = max(0.25, nearFieldDeadZoneMS)
+        self.recordedAt = recordedAt
+    }
+
+    /// Expected round-trip time window [t_min, t_max] from dry-air ambient speed c(T_amb) and known board distance d.
+    public func hardTimeGateWindowMS(ambientTempC: Double? = nil) -> (expectedMS: Double, minMS: Double, maxMS: Double) {
+        let tAmb = ambientTempC ?? referenceAirTempC
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let roundTripMS = (2.0 * knownDistanceMM) / c
+        let expected = hardwareLatencyMS + roundTripMS
+        let minMS = hardwareLatencyMS + roundTripMS * (1.0 - gateRelativeTolerance)
+        let maxMS = hardwareLatencyMS + roundTripMS * (1.0 + gateRelativeTolerance)
+        return (expected, minMS, maxMS)
+    }
+}
+
+public enum LAReflectorGateStatus: String, Codable, Equatable, Sendable {
+    case verifiedReflectorMatch = "VERIFIED_REFLECTOR_MATCH"
+    case ungatedMeasurement = "UNGATED_MEASUREMENT"
+    case occludedOrNoReturnInGate = "OCCLUDED_OR_NO_RETURN_IN_GATE"
+    case reflectorSignatureMismatch = "REFLECTOR_SIGNATURE_MISMATCH"
+}
+
+public struct LAGatedReflectorOutcome: Equatable, Sendable {
+    public let status: LAReflectorGateStatus
+    public let reason: String
+    public let hardGateMinMS: Double
+    public let hardGateMaxMS: Double
+    public let rejectedOutsideGateCount: Int
+    public let measurement: LARegressionMeasurementOutcome?
 }
 
 public struct LARegressionAnchorPoint: Codable, Equatable, Identifiable, Sendable {
@@ -224,17 +291,26 @@ public enum LALinearRegressionWaveSensor {
         )
     }
 
-    /// Finds top echo wave candidates using matched-filter cross-correlation (RX vs TX or direct-burst template)
+    /// Finds top echo wave candidates using direct-path cancellation + matched-filter cross-correlation
     /// refined to sub-sample precision via 3-point parabolic peak interpolation.
+    /// Applies explicit near-field dead-zone blanking (`nearFieldDeadZoneMS`) BEFORE peak search so
+    /// speaker-to-mic bleed (~5 mm) and close casing ringing are completely ignored.
     public static func detectSubSampleEchoCandidates(
         rxSamples: [Float],
         txSamples: [Float]? = nil,
         sampleRate: Double,
         minDelayMS: Double = 0.25,
         maxDelayMS: Double = 10.0,
+        nearFieldDeadZoneMS: Double = 0.35,
+        hardTimeGateMS: (minMS: Double, maxMS: Double)? = nil,
         maxCandidates: Int = 6
     ) -> [LAEchoWaveCandidate] {
         guard rxSamples.count >= 256, sampleRate >= 8_000 else { return [] }
+
+        // Gate-before-select: enforce near-field dead-zone blanking AND optional hard [t_min, t_max] window BEFORE searching!
+        let effectiveMinDelayMS = max(minDelayMS, nearFieldDeadZoneMS, hardTimeGateMS?.minMS ?? 0.0)
+        let effectiveMaxDelayMS = min(maxDelayMS, hardTimeGateMS?.maxMS ?? maxDelayMS)
+        guard effectiveMaxDelayMS > effectiveMinDelayMS else { return [] }
 
         // Build matched-filter template: use short prefix of TX chirp if supplied, else direct-path burst around RX peak.
         let templateLen = min(256, rxSamples.count / 4)
@@ -243,7 +319,6 @@ public enum LALinearRegressionWaveSensor {
 
         if let tx = txSamples, tx.count >= 64 {
             let usable = min(templateLen, tx.count)
-            // Locate active start of TX
             var txStart = 0
             let txMax = tx.map { abs($0) }.max() ?? 0
             if txMax > 1e-5 {
@@ -258,7 +333,7 @@ public enum LALinearRegressionWaveSensor {
             let directCorr = signedNormalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
             directLagIndex = argmaxAbs(directCorr)
 
-            // Step 2: Direct-path cancellation (subtract scaled TX replica from RX) so echo peaks have zero direct-lobe bias
+            // Step 2: Direct-path cancellation + near-field dead-zone blanking (zeroes speaker-mic bleed & close obstacles)
             var residualRX = rxSamples
             if directLagIndex >= 0 && directLagIndex + usable <= residualRX.count {
                 var dot = 0.0
@@ -281,14 +356,15 @@ public enum LALinearRegressionWaveSensor {
             let absEchoCorr = echoCorr.map { abs($0) }
             return extractEchoPeaks(
                 corr: absEchoCorr,
+                rxSamples: residualRX,
+                windowLen: usable,
                 directLag: directLagIndex,
                 sampleRate: sampleRate,
-                minDelayMS: minDelayMS,
-                maxDelayMS: maxDelayMS,
+                minDelayMS: effectiveMinDelayMS,
+                maxDelayMS: effectiveMaxDelayMS,
                 maxCandidates: maxCandidates
             )
         } else {
-            // Self-template matched filter from the direct-path burst in RX
             var peakIdx = 0
             var peakVal: Float = 0
             for i in 0..<rxSamples.count {
@@ -300,17 +376,137 @@ public enum LALinearRegressionWaveSensor {
             let end = min(rxSamples.count, start + max(32, half * 2))
             guard end - start >= 16 else { return [] }
             template = Array(rxSamples[start..<end])
-            let maxLag = min(rxSamples.count - template.count, peakIdx + Int(((maxDelayMS + 1.0) / 1_000.0 * sampleRate).rounded()))
+            let maxLag = min(rxSamples.count - template.count, peakIdx + Int(((effectiveMaxDelayMS + 1.0) / 1_000.0 * sampleRate).rounded()))
             let corr = normalizedCrossCorrelation(rx: rxSamples, template: template, startLag: start, maxLag: max(start + 1, maxLag))
             return extractEchoPeaks(
                 corr: corr,
+                rxSamples: rxSamples,
+                windowLen: template.count,
                 directLag: 0,
                 sampleRate: sampleRate,
-                minDelayMS: minDelayMS,
-                maxDelayMS: maxDelayMS,
+                minDelayMS: effectiveMinDelayMS,
+                maxDelayMS: effectiveMaxDelayMS,
                 maxCandidates: maxCandidates
             )
         }
+    }
+
+    /// Strict Gate-Before-Select reflector evaluation for a known empty-path board baseline (e.g. 8.5" x 11" board at 300 mm):
+    ///   1. Blanks out the near-field dead zone (speaker-mic bleed / ~5 mm ringing).
+    ///   2. Hard-masks ALL echo candidates outside [t_0*(1-tol), t_0*(1+tol)] BEFORE selection or regression (drops ~140 mm obstacles).
+    ///   3. Detects shadowing/occlusion if no clean return survives inside the hard time gate.
+    ///   4. Verifies amplitude & correlation stability against the calibrated reflector baseline so a random small object at 300 mm cannot masquerade as the board.
+    public static func evaluateGatedReflectorMeasurement(
+        rxSamples: [Float],
+        txSamples: [Float]?,
+        sampleRate: Double,
+        reflectorBaseline: LAReflectorBaselineSignature,
+        regressionFit: LALinearRegressionFit? = nil,
+        ambientTempC: Double? = nil
+    ) -> LAGatedReflectorOutcome {
+        let tAmb = ambientTempC ?? reflectorBaseline.referenceAirTempC
+        let gate = reflectorBaseline.hardTimeGateWindowMS(ambientTempC: tAmb)
+
+        // Diagnostics only: count total raw candidates outside the gate (e.g. 5 mm bleed or 140 mm obstacle)
+        let ungated = detectSubSampleEchoCandidates(
+            rxSamples: rxSamples,
+            txSamples: txSamples,
+            sampleRate: sampleRate,
+            minDelayMS: 0.02,
+            maxDelayMS: max(10.0, gate.maxMS + 2.0),
+            nearFieldDeadZoneMS: 0.02,
+            hardTimeGateMS: nil,
+            maxCandidates: 12
+        )
+
+        // TRUE GATE-BEFORE-SELECT: blank near-field dead zone AND hard-mask [gate.minMS, gate.maxMS] BEFORE peak selection!
+        let gatedCandidates = detectSubSampleEchoCandidates(
+            rxSamples: rxSamples,
+            txSamples: txSamples,
+            sampleRate: sampleRate,
+            minDelayMS: gate.minMS,
+            maxDelayMS: gate.maxMS,
+            nearFieldDeadZoneMS: max(reflectorBaseline.nearFieldDeadZoneMS, gate.minMS),
+            hardTimeGateMS: (minMS: gate.minMS, maxMS: gate.maxMS),
+            maxCandidates: 6
+        )
+        let rejectedOutside = max(0, ungated.count - gatedCandidates.count)
+
+        guard !gatedCandidates.isEmpty,
+              let outcome = evaluateWaveMeasurement(
+                  candidates: gatedCandidates,
+                  regressionFit: regressionFit,
+                  expectedDistanceMM: reflectorBaseline.knownDistanceMM,
+                  referenceAirTempC: tAmb
+              ) else {
+            return LAGatedReflectorOutcome(
+                status: .occludedOrNoReturnInGate,
+                reason: String(
+                    format: "No clean reflector return inside hard ToF gate [%.3f, %.3f] ms (%.1f–%.1f mm). Path may be occluded or shadowed (%d out-of-gate echoes dropped).",
+                    gate.minMS,
+                    gate.maxMS,
+                    reflectorBaseline.knownDistanceMM * (1.0 - reflectorBaseline.gateRelativeTolerance),
+                    reflectorBaseline.knownDistanceMM * (1.0 + reflectorBaseline.gateRelativeTolerance),
+                    rejectedOutside
+                ),
+                hardGateMinMS: gate.minMS,
+                hardGateMaxMS: gate.maxMS,
+                rejectedOutsideGateCount: rejectedOutside,
+                measurement: nil
+            )
+        }
+
+        // Baseline Signature Verification (amplitude & specular correlation stability vs empty-path board capture)
+        let selected = outcome.selectedWave
+        if reflectorBaseline.baselineEchoAmplitudeRMS > 1e-6 {
+            let ampRatio = selected.echoAmplitudeRMS / reflectorBaseline.baselineEchoAmplitudeRMS
+            if ampRatio < 0.50 || ampRatio > 1.85 {
+                return LAGatedReflectorOutcome(
+                    status: .reflectorSignatureMismatch,
+                    reason: String(
+                        format: "Echo inside gate [%.3f, %.3f] ms failed reflector amplitude signature check (ratio %.2f× vs calibrated board baseline; expected 0.50–1.85×). Small/foreign object or partial occlusion suspected.",
+                        gate.minMS,
+                        gate.maxMS,
+                        ampRatio
+                    ),
+                    hardGateMinMS: gate.minMS,
+                    hardGateMaxMS: gate.maxMS,
+                    rejectedOutsideGateCount: rejectedOutside,
+                    measurement: nil
+                )
+            }
+        }
+        if reflectorBaseline.baselineCorrelationScore > 0.10 {
+            let corrRatio = selected.correlationScore / reflectorBaseline.baselineCorrelationScore
+            if corrRatio < 0.65 {
+                return LAGatedReflectorOutcome(
+                    status: .reflectorSignatureMismatch,
+                    reason: String(
+                        format: "Echo inside gate failed reflector waveform correlation signature (%.2f vs baseline %.2f).",
+                        selected.correlationScore,
+                        reflectorBaseline.baselineCorrelationScore
+                    ),
+                    hardGateMinMS: gate.minMS,
+                    hardGateMaxMS: gate.maxMS,
+                    rejectedOutsideGateCount: rejectedOutside,
+                    measurement: nil
+                )
+            }
+        }
+
+        return LAGatedReflectorOutcome(
+            status: .verifiedReflectorMatch,
+            reason: String(
+                format: "Verified reflector return inside [%.3f, %.3f] ms (%d out-of-gate echoes dropped before selection).",
+                gate.minMS,
+                gate.maxMS,
+                rejectedOutside
+            ),
+            hardGateMinMS: gate.minMS,
+            hardGateMaxMS: gate.maxMS,
+            rejectedOutsideGateCount: rejectedOutside,
+            measurement: outcome
+        )
     }
 
     /// Selects the candidate wave with highest Gaussian statistical probability next to the regression baseline
@@ -344,6 +540,7 @@ public enum LALinearRegressionWaveSensor {
                 return LAEchoWaveCandidate(
                     echoTimeMS: cand.echoTimeMS,
                     correlationScore: cand.correlationScore,
+                    echoAmplitudeRMS: cand.echoAmplitudeRMS,
                     baselineResidualMS: resid,
                     baselineProbability: prob
                 )
@@ -351,6 +548,7 @@ public enum LALinearRegressionWaveSensor {
                 return LAEchoWaveCandidate(
                     echoTimeMS: cand.echoTimeMS,
                     correlationScore: cand.correlationScore,
+                    echoAmplitudeRMS: cand.echoAmplitudeRMS,
                     baselineResidualMS: nil,
                     baselineProbability: min(1.0, max(0.0, cand.correlationScore))
                 )
@@ -489,19 +687,22 @@ public enum LALinearRegressionWaveSensor {
 
     private static func extractEchoPeaks(
         corr: [Double],
+        rxSamples: [Float],
+        windowLen: Int,
         directLag: Int,
         sampleRate: Double,
         minDelayMS: Double,
         maxDelayMS: Double,
         maxCandidates: Int
     ) -> [LAEchoWaveCandidate] {
-        let minOff = max(4, Int((minDelayMS / 1_000.0 * sampleRate).rounded()))
+        let minOff = max(2, Int((minDelayMS / 1_000.0 * sampleRate).rounded()))
         let maxOff = min(corr.count - 2 - directLag, Int((maxDelayMS / 1_000.0 * sampleRate).rounded()))
-        guard maxOff > minOff + 2 else { return [] }
+        guard maxOff > minOff else { return [] }
 
         var rawPeaks: [(idx: Int, val: Double)] = []
-        for off in (minOff + 1)..<maxOff {
+        for off in minOff...maxOff {
             let idx = directLag + off
+            guard idx >= 1 && idx + 1 < corr.count else { continue }
             let y0 = corr[idx]
             if y0 >= corr[idx - 1], y0 >= corr[idx + 1], y0 > 0.08 {
                 rawPeaks.append((idx: idx, val: y0))
@@ -521,10 +722,21 @@ public enum LALinearRegressionWaveSensor {
             let delta = abs(denom) > 1e-12 ? max(-0.5, min(0.5, 0.5 * (ym - yp) / denom)) : 0.0
             let refinedOffset = Double(p.idx - directLag) + delta
             let echoMS = refinedOffset * 1_000.0 / sampleRate
+            // Compute local echo RMS amplitude over window for reflector baseline signature verification
+            let rmsStart = max(0, p.idx)
+            let rmsEnd = min(rxSamples.count, rmsStart + max(16, windowLen))
+            var sq = 0.0
+            let count = max(1, rmsEnd - rmsStart)
+            for k in rmsStart..<rmsEnd {
+                let v = Double(rxSamples[k])
+                sq += v * v
+            }
+            let ampRMS = sqrt(sq / Double(count))
             kept.append(
                 LAEchoWaveCandidate(
                     echoTimeMS: echoMS,
                     correlationScore: min(1.0, y0),
+                    echoAmplitudeRMS: ampRMS,
                     baselineResidualMS: nil,
                     baselineProbability: min(1.0, y0)
                 )
@@ -545,10 +757,16 @@ public final class LABenchRegressionStore: @unchecked Sendable {
     public struct State: Codable, Equatable, Sendable {
         public var anchors: [LARegressionAnchorPoint]
         public var fixedBenchDistanceMM: Double?
+        public var reflectorBaseline: LAReflectorBaselineSignature?
 
-        public init(anchors: [LARegressionAnchorPoint] = [], fixedBenchDistanceMM: Double? = nil) {
+        public init(
+            anchors: [LARegressionAnchorPoint] = [],
+            fixedBenchDistanceMM: Double? = nil,
+            reflectorBaseline: LAReflectorBaselineSignature? = nil
+        ) {
             self.anchors = anchors
             self.fixedBenchDistanceMM = fixedBenchDistanceMM
+            self.reflectorBaseline = reflectorBaseline
         }
     }
 

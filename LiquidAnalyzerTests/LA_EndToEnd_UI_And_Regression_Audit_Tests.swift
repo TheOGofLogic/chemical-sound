@@ -296,4 +296,196 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
         // Frozen scientific policy SHA-256 unchanged
         XCTAssertEqual(PredictiveWaveBrain.frozenPolicySHA256(), policyBefore)
     }
+
+    // MARK: - EA09: Near-Field Dead-Zone Blanking (5 mm) + Gate-Before-Select Drops 140 mm Obstacle & Locks 300 mm Board
+
+    func testEA09_GateBeforeSelectAndNearFieldDeadZoneDrop5mmBleedAnd140mmObstacle() {
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 160)
+        let tAmb = 21.0
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb) // 344.026 m/s
+        let boardD = 300.0
+        let boardTOF = (2.0 * boardD) / c // ~1.7441 ms
+        let directStart = 120
+
+        func injectEcho(into rx: inout [Float], delayMS: Double, amp: Float) {
+            let shift = delayMS / 1_000.0 * sr
+            let intShift = Int(floor(shift))
+            let frac = Float(shift - Double(intShift))
+            for i in 1..<tx.count {
+                let idx = directStart + intShift + i
+                if idx < rx.count {
+                    rx[idx] += (tx[i] * (1.0 - frac) + tx[i - 1] * frac) * amp
+                }
+            }
+        }
+
+        // 1. Calibrate clean empty-path 8.5" x 11" board baseline at 300 mm
+        var cleanRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { cleanRX[directStart + i] += tx[i] * 0.90 }
+        injectEcho(into: &cleanRX, delayMS: boardTOF, amp: 0.38)
+        let calCands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+            rxSamples: cleanRX,
+            txSamples: tx,
+            sampleRate: sr,
+            nearFieldDeadZoneMS: 0.50
+        )
+        XCTAssertFalse(calCands.isEmpty)
+        let boardBaseline = LAReflectorBaselineSignature(
+            knownDistanceMM: boardD,
+            referenceAirTempC: tAmb,
+            hardwareLatencyMS: 0.0,
+            baselineEchoTimeMS: calCands[0].echoTimeMS,
+            baselineCorrelationScore: calCands[0].correlationScore,
+            baselineEchoAmplitudeRMS: calCands[0].echoAmplitudeRMS,
+            gateRelativeTolerance: 0.02,
+            nearFieldDeadZoneMS: 0.50
+        )
+
+        // 2. Cluttered capture: HUGE 5 mm speaker-mic bleed (0.95) + HUGE 140 mm intermediate obstacle (0.85) + 300 mm board (0.38)
+        var clutteredRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { clutteredRX[directStart + i] += tx[i] * 0.90 }
+        injectEcho(into: &clutteredRX, delayMS: (2.0 * 5.0) / c, amp: 0.95)   // 5 mm near-field bleed
+        injectEcho(into: &clutteredRX, delayMS: (2.0 * 140.0) / c, amp: 0.85) // 140 mm closer obstacle
+        injectEcho(into: &clutteredRX, delayMS: boardTOF, amp: 0.38)          // 300 mm board return
+
+        let gated = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+            rxSamples: clutteredRX,
+            txSamples: tx,
+            sampleRate: sr,
+            reflectorBaseline: boardBaseline,
+            ambientTempC: tAmb
+        )
+        XCTAssertEqual(gated.status, .verifiedReflectorMatch, "EA09: Must drop 5 mm & 140 mm BEFORE selection and lock 300 mm board")
+        XCTAssertGreaterThan(gated.rejectedOutsideGateCount, 0, "EA09: Out-of-gate echoes must be dropped before selection")
+        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
+    }
+
+    // MARK: - EA10: Shadowing / Occlusion Fails Closed (Never Leaks 5 mm or 140 mm)
+
+    func testEA10_OccludedBoardPathFailsClosedWithoutLeakingCloserObstacle() {
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 160)
+        let tAmb = 21.0
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let boardD = 300.0
+        let boardTOF = (2.0 * boardD) / c
+        let directStart = 120
+
+        let boardBaseline = LAReflectorBaselineSignature(
+            knownDistanceMM: boardD,
+            referenceAirTempC: tAmb,
+            hardwareLatencyMS: 0.0,
+            baselineEchoTimeMS: boardTOF,
+            baselineCorrelationScore: 0.90,
+            baselineEchoAmplitudeRMS: 0.14,
+            gateRelativeTolerance: 0.02,
+            nearFieldDeadZoneMS: 0.50
+        )
+
+        // Closer 140 mm obstacle completely shadows the 300 mm board (zero energy in [294, 306] mm)
+        var occludedRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { occludedRX[directStart + i] += tx[i] * 0.90 }
+        let obsShift = Int(((2.0 * 140.0) / c / 1_000.0 * sr).rounded())
+        for i in 0..<tx.count { occludedRX[directStart + obsShift + i] += tx[i] * 0.85 }
+
+        let gated = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+            rxSamples: occludedRX,
+            txSamples: tx,
+            sampleRate: sr,
+            reflectorBaseline: boardBaseline,
+            ambientTempC: tAmb
+        )
+        XCTAssertEqual(gated.status, .occludedOrNoReturnInGate, "EA10: Occluded board must fail closed")
+        XCTAssertNil(gated.measurement, "EA10: Must NEVER return 140 mm obstacle when 300 mm board is occluded")
+    }
+
+    // MARK: - EA11: Baseline Signature Rejects Weak/Small Foreign Object at Exact 300 mm
+
+    func testEA11_ReflectorSignatureRejectsWeakForeignObjectAt300mm() {
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 160)
+        let tAmb = 21.0
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let boardD = 300.0
+        let boardTOF = (2.0 * boardD) / c
+        let directStart = 120
+        let boardShift = Int((boardTOF / 1_000.0 * sr).rounded())
+
+        // Calibrate strong 8.5" x 11" specular board return (amp = 0.42)
+        var boardRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { boardRX[directStart + i] += tx[i] * 0.90 }
+        for i in 0..<tx.count { boardRX[directStart + boardShift + i] += tx[i] * 0.42 }
+        let calCands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+            rxSamples: boardRX, txSamples: tx, sampleRate: sr, nearFieldDeadZoneMS: 0.50
+        )
+        let boardBaseline = LAReflectorBaselineSignature(
+            knownDistanceMM: boardD,
+            referenceAirTempC: tAmb,
+            hardwareLatencyMS: 0.0,
+            baselineEchoTimeMS: calCands[0].echoTimeMS,
+            baselineCorrelationScore: calCands[0].correlationScore,
+            baselineEchoAmplitudeRMS: calCands[0].echoAmplitudeRMS,
+            gateRelativeTolerance: 0.02,
+            nearFieldDeadZoneMS: 0.50
+        )
+
+        // Small foreign object sitting at exact 300 mm produces weak return (amp = 0.08 -> ~0.19x of board baseline)
+        var smallObjRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { smallObjRX[directStart + i] += tx[i] * 0.90 }
+        for i in 0..<tx.count { smallObjRX[directStart + boardShift + i] += tx[i] * 0.08 }
+
+        let gated = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+            rxSamples: smallObjRX,
+            txSamples: tx,
+            sampleRate: sr,
+            reflectorBaseline: boardBaseline,
+            ambientTempC: tAmb
+        )
+        XCTAssertEqual(gated.status, .reflectorSignatureMismatch, "EA11: Weak foreign object at 300 mm must fail reflector amplitude signature check")
+        XCTAssertNil(gated.measurement)
+    }
+
+    // MARK: - EA12: Verified Clean 300 mm Board Return Passes All 3 Gates & Coupled Air-Path Temp
+
+    func testEA12_Clean300mmReflectorPassesAllThreeGatesAndSolvesCoupledAirTemp() {
+        let sr = 48_000.0
+        let tx = synthChirp(sampleRate: sr, count: 160)
+        let tAmb = 21.0
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let boardD = 300.0
+        let boardTOF = (2.0 * boardD) / c
+        let directStart = 120
+        let boardShift = Int((boardTOF / 1_000.0 * sr).rounded())
+
+        var boardRX = [Float](repeating: 0.0, count: 3_600)
+        for i in 0..<tx.count { boardRX[directStart + i] += tx[i] * 0.90 }
+        for i in 0..<tx.count { boardRX[directStart + boardShift + i] += tx[i] * 0.40 }
+
+        let calCands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
+            rxSamples: boardRX, txSamples: tx, sampleRate: sr, nearFieldDeadZoneMS: 0.50
+        )
+        let boardBaseline = LAReflectorBaselineSignature(
+            knownDistanceMM: boardD,
+            referenceAirTempC: tAmb,
+            hardwareLatencyMS: 0.0,
+            baselineEchoTimeMS: calCands[0].echoTimeMS,
+            baselineCorrelationScore: calCands[0].correlationScore,
+            baselineEchoAmplitudeRMS: calCands[0].echoAmplitudeRMS,
+            gateRelativeTolerance: 0.02,
+            nearFieldDeadZoneMS: 0.50
+        )
+
+        let gated = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+            rxSamples: boardRX,
+            txSamples: tx,
+            sampleRate: sr,
+            reflectorBaseline: boardBaseline,
+            ambientTempC: tAmb
+        )
+        XCTAssertEqual(gated.status, .verifiedReflectorMatch)
+        XCTAssertEqual(gated.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 1.5)
+        XCTAssertTrue(gated.measurement?.airPathTempGatePassed ?? false)
+        XCTAssertEqual(gated.measurement?.airPathAcousticTempC ?? 0, 21.0, accuracy: 2.5)
+    }
 }

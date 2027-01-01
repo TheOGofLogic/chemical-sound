@@ -145,6 +145,46 @@ public enum LAAcousticSensorAutoEstimator {
         let expectedD = referenceKnownDistanceMM ?? regressionState?.fixedBenchDistanceMM
         let regFit = regressionState.flatMap { LALinearRegressionWaveSensor.fitLinearRegression(anchors: $0.anchors, defaultAirTempC: referenceAirTempC) }
 
+        // If a calibrated empty-path reflector baseline exists (e.g. 8.5" x 11" board at 300 mm),
+        // enforce Gate-Before-Select hard ToF masking [t0*(1±0.02)], near-field dead-zone blanking,
+        // occlusion detection, and specular reflector signature verification!
+        if let reflector = regressionState?.reflectorBaseline {
+            let gated = LALinearRegressionWaveSensor.evaluateGatedReflectorMeasurement(
+                rxSamples: samples,
+                txSamples: txSamples,
+                sampleRate: sampleRate,
+                reflectorBaseline: reflector,
+                regressionFit: regFit,
+                ambientTempC: referenceAirTempC
+            )
+            if gated.status == .verifiedReflectorMatch, let outcome = gated.measurement {
+                return LAAcousticDistanceAndTempReading(
+                    distanceMM: outcome.acousticDistanceMM,
+                    distanceUncertaintyMM: outcome.distanceUncertaintyMM,
+                    estimatedLiquidTempC: nil,
+                    estimatedLiquidTempUncertaintyC: nil,
+                    temperatureStatus: .unavailable,
+                    isValidatedLiquidTempEstimator: false,
+                    isAirPathOnly: true,
+                    airPathAcousticTempC: outcome.airPathTempGatePassed ? outcome.airPathAcousticTempC : nil,
+                    provenanceLabel: "\(gated.reason) • \(outcome.provenanceLabel)"
+                )
+            } else {
+                // Fail closed on shadowing/occlusion or foreign object signature mismatch — never leak 5 mm or 140 mm!
+                return LAAcousticDistanceAndTempReading(
+                    distanceMM: 0,
+                    distanceUncertaintyMM: 0,
+                    estimatedLiquidTempC: nil,
+                    estimatedLiquidTempUncertaintyC: nil,
+                    temperatureStatus: .unavailable,
+                    isValidatedLiquidTempEstimator: false,
+                    isAirPathOnly: true,
+                    airPathAcousticTempC: nil,
+                    provenanceLabel: gated.reason
+                )
+            }
+        }
+
         let candidates = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
             rxSamples: samples,
             txSamples: txSamples,
@@ -1785,15 +1825,32 @@ public struct LAIndependentAcousticDistanceSheet: View {
                 switch result {
                 case .success(let capture):
                     if recordAnchor, let kd = knownD, kd >= 20.0 {
+                        let cAir = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: refT)
+                        let expectedT = (2.0 * kd) / cAir
                         let cands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(
                             rxSamples: capture.samples,
                             txSamples: chirp.samples,
-                            sampleRate: capture.sampleRate
+                            sampleRate: capture.sampleRate,
+                            nearFieldDeadZoneMS: max(0.35, expectedT * 0.45),
+                            hardTimeGateMS: (minMS: max(0.35, expectedT * 0.75), maxMS: expectedT * 1.35)
                         )
                         if let best = cands.first {
-                            regressionState = regressionStore.addAnchor(
+                            var updated = regressionStore.addAnchor(
                                 LARegressionAnchorPoint(echoTimeMS: best.echoTimeMS, knownDistanceMM: kd, referenceAirTempC: refT)
                             )
+                            let fitNow = LALinearRegressionWaveSensor.fitLinearRegression(anchors: updated.anchors, defaultAirTempC: refT)
+                            updated.reflectorBaseline = LAReflectorBaselineSignature(
+                                knownDistanceMM: kd,
+                                referenceAirTempC: refT,
+                                hardwareLatencyMS: fitNow?.hardwareLatencyMS ?? 0.0,
+                                baselineEchoTimeMS: best.echoTimeMS,
+                                baselineCorrelationScore: best.correlationScore,
+                                baselineEchoAmplitudeRMS: best.echoAmplitudeRMS,
+                                gateRelativeTolerance: 0.02,
+                                nearFieldDeadZoneMS: max(0.35, expectedT * 0.45)
+                            )
+                            regressionStore.save(updated)
+                            regressionState = updated
                         }
                     }
                     let reading = LAAcousticSensorAutoEstimator.analyzeStandalonePing(
