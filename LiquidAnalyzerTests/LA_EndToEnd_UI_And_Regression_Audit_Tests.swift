@@ -37,13 +37,14 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
         let directStart = 100
         for i in 0..<tx.count { rx[directStart + i] += tx[i] * 0.90 }
 
-        // True cup echo at exact fractional delay 0.700 ms -> 33.60 samples after directStart (linear interpolated)
+        // True cup echo at exact fractional delay 0.700 ms -> 33.60 samples after directStart
+        // Delayed by +frac samples: y[i] = (1 - frac) * tx[i] + frac * tx[i - 1]
         let trueDelayMS = 0.700
         let fracShift = trueDelayMS / 1_000.0 * sr // 33.60 samples
         let intShift = Int(floor(fracShift))
         let frac = Float(fracShift - Double(intShift))
-        for i in 0..<(tx.count - 1) {
-            let interp = tx[i] * (1.0 - frac) + tx[i + 1] * frac
+        for i in 1..<tx.count {
+            let interp = tx[i] * (1.0 - frac) + tx[i - 1] * frac
             rx[directStart + intShift + i] += interp * 0.35
         }
 
@@ -54,7 +55,7 @@ final class LA_EndToEnd_UI_And_Regression_Audit_Tests: XCTestCase {
         )
         XCTAssertFalse(candidates.isEmpty, "EA01: Matched filter must detect cup echo")
         let measuredMS = candidates[0].echoTimeMS
-        XCTAssertEqual(measuredMS, trueDelayMS, accuracy: 0.015, "EA01: Sub-sample echo timing must be within 0.015 ms (~2.5 mm)")
+        XCTAssertEqual(measuredMS, trueDelayMS, accuracy: 0.005, "EA01: Sub-sample echo timing must be within 0.005 ms (< 0.8 mm)")
     }
 
     // MARK: - EA02: OLS Linear Regression Fit & Reciprocal Distance <-> Temperature Consistency
