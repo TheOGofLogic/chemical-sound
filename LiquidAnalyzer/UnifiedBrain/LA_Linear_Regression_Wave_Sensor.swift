@@ -332,7 +332,7 @@ public enum LALinearRegressionWaveSensor {
             // Step 1: Locate LEADING-EDGE direct-path launch (earliest strong peak >= 70% of max corr)
             // so a strong ~5 mm near-field bounce 1-2 samples later never pulls launch timing late!
             let directCorr = signedNormalizedCrossCorrelation(rx: rxSamples, template: template, maxLag: max(1, searchLimit))
-            directLagIndex = earliestLeadingPeakIndex(directCorr, relativeThreshold: 0.70)
+            directLagIndex = earliestLeadingPeakIndex(directCorr, relativeThreshold: 0.75)
 
             // Step 2: Direct-path cancellation + near-field dead-zone blanking (zeroes speaker-mic bleed & close obstacles)
             var residualRX = rxSamples
@@ -696,19 +696,25 @@ public enum LALinearRegressionWaveSensor {
         return bestIdx
     }
 
-    /// Finds the earliest local maximum whose magnitude is at least `relativeThreshold` of the global max,
-    /// locking onto the true direct-path launch instead of a stronger 5 mm near-field bounce 1–2 samples later.
-    private static func earliestLeadingPeakIndex(_ arr: [Double], relativeThreshold: Double = 0.70) -> Int {
+    /// Finds the earliest POSITIVE local maximum whose value is at least `relativeThreshold` of the global positive max,
+    /// ignoring negative half-cycle sidelobes while locking onto the true direct-path launch instead of a stronger later bounce.
+    private static func earliestLeadingPeakIndex(_ arr: [Double], relativeThreshold: Double = 0.75) -> Int {
         guard !arr.isEmpty else { return 0 }
-        let peakIdx = argmaxAbs(arr)
-        let globalMax = abs(arr[peakIdx])
-        guard globalMax > 1e-6 else { return peakIdx }
+        var peakIdx = 0
+        var globalMax = -Double.infinity
+        for i in 0..<arr.count {
+            if arr[i] > globalMax {
+                globalMax = arr[i]
+                peakIdx = i
+            }
+        }
+        guard globalMax > 1e-6 else { return argmaxAbs(arr) }
         let floor = globalMax * relativeThreshold
         for i in 0..<arr.count {
-            let v = abs(arr[i])
+            let v = arr[i]
             if v >= floor {
-                let left = i > 0 ? abs(arr[i - 1]) : -1.0
-                let right = (i + 1) < arr.count ? abs(arr[i + 1]) : -1.0
+                let left = i > 0 ? arr[i - 1] : -Double.infinity
+                let right = (i + 1) < arr.count ? arr[i + 1] : -Double.infinity
                 if v >= left && v >= right {
                     return i
                 }
