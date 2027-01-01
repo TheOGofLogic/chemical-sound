@@ -371,6 +371,19 @@ public struct ConsumerScanFlowView: View {
             let formula = item.formulaDisplay.isEmpty ? item.title : item.formulaDisplay
             return (true, item.title, formula)
         }
+        // 3. Check user-saved My Liquid Library (acoustic feature match — never touches frozen B1 registry)
+        let savedEntries = userLibraryStore.loadAll()
+        if !savedEntries.isEmpty,
+           let match = LAUserLibraryMatcher.match(
+               peakHz: item.measuredPeakHz,
+               centroidHz: item.measuredCentroidHz,
+               decayDBPerSec: item.measuredDecayDBPerSec,
+               highFreqScatterDB: item.measuredFeatures?.highFreqBubbleScatterDB ?? 0.0,
+               subBandShapeDB: item.measuredFeatures?.subBandShapeDB ?? [],
+               entries: savedEntries
+           ) {
+            return (true, match.entry.displayName, match.entry.formula)
+        }
         return (false, item.topCandidateName ?? "Unknown Liquid", "")
     }
 
@@ -440,7 +453,10 @@ public struct ConsumerScanFlowView: View {
             canonicalTargetID: canonicalID,
             molecule3DKind: resolvedMol,
             dominantPeakHz: item.measuredPeakHz,
+            spectralCentroidHz: item.measuredCentroidHz,
             decayDBPerSec: item.measuredDecayDBPerSec,
+            highFreqScatterDB: item.measuredFeatures?.highFreqBubbleScatterDB ?? 0.0,
+            subBandShapeDB: item.measuredFeatures?.subBandShapeDB ?? [],
             acousticDistanceMM: autoSensor.distanceMM > 0 ? autoSensor.distanceMM : nil,
             liquidTempC: autoSensor.estimatedLiquidTempC,
             temperatureStatus: autoSensor.temperatureStatus,
@@ -451,15 +467,10 @@ public struct ConsumerScanFlowView: View {
         )
         _ = userLibraryStore.upsert(entry, wavData: wavData)
 
-        // Also teach calibrated prototype when mapped to a permitted canonical reference so next 1 Scan matches immediately.
-        if let targetID = canonicalID {
-            let holdout = CanonicalReferenceRegistry.checkMilkHoldout(rawID: targetID)
-            if !holdout.isExcluded {
-                coordinator.teachCalibratedStandard(from: item, targetID: targetID)
-            }
-        }
-
         // Update Home Panel immediately with saved chemical, unique 3D model, acoustic signature & note.
+        // My Liquid Library uses its own LAUserLibraryMatcher so every liquid (including Hydrogen Peroxide,
+        // Cooking Oil, Milk, Simple Syrup, and custom liquids) saves & recognizes cleanly without triggering
+        // frozen B1 CanonicalReferenceRegistry alerts.
         let wavURL = userLibraryStore.wavURL(for: entry) ?? resolveMeasuredWAV(for: item).url
         frontPanelVM.validatedLibraryCount = activeLiquidLibraryCount
         frontPanelVM.acousticDistanceAndTemp = autoSensor

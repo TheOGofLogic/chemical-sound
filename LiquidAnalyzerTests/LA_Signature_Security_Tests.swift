@@ -1138,4 +1138,52 @@ final class LASignatureSecurityAndFrontPanelTests: XCTestCase {
         store.delete(id: saved.id)
         XCTAssertEqual(store.loadAll().count, 0)
     }
+
+    func testFP11_UserLibraryMatcherRecognizesSavedHydrogenPeroxideAndRejectsDifferentLiquid() {
+        let h2o2 = LAUserLibraryEntry(
+            displayName: "Hydrogen Peroxide",
+            formula: "H₂O₂",
+            canonicalTargetID: "H2O2_AQ",
+            molecule3DKind: .hydrogenPeroxide,
+            dominantPeakHz: 1640.0,
+            spectralCentroidHz: 2740.0,
+            decayDBPerSec: 4250.0,
+            highFreqScatterDB: -1.8,
+            subBandShapeDB: [-12.0, -6.5, -2.1, -4.0, -9.2, -14.5]
+        )
+        let oil = LAUserLibraryEntry(
+            displayName: "Vegetable Oil",
+            formula: "Triglyceride",
+            canonicalTargetID: "OIL_VEG",
+            molecule3DKind: .oil,
+            dominantPeakHz: 1120.0,
+            spectralCentroidHz: 1850.0,
+            decayDBPerSec: 2100.0,
+            highFreqScatterDB: -8.5,
+            subBandShapeDB: [-5.0, -3.0, -9.5, -14.0, -19.0, -24.0]
+        )
+
+        // Repeat scan of Hydrogen Peroxide (minor real-bench drift) -> matches Hydrogen Peroxide cleanly
+        let hit = LAUserLibraryMatcher.match(
+            peakHz: 1658.0,
+            centroidHz: 2785.0,
+            decayDBPerSec: 4380.0,
+            highFreqScatterDB: -1.4,
+            subBandShapeDB: [-11.6, -6.2, -2.4, -3.8, -8.9, -14.1],
+            entries: [h2o2, oil]
+        )
+        XCTAssertEqual(hit?.entry.displayName, "Hydrogen Peroxide")
+        XCTAssertLessThan(hit?.normalizedDistance ?? 99, 1.0)
+
+        // Completely different empty-cup / unrelated signature -> returns nil (no false match)
+        let miss = LAUserLibraryMatcher.match(
+            peakHz: 2950.0,
+            centroidHz: 4600.0,
+            decayDBPerSec: 7800.0,
+            highFreqScatterDB: 6.5,
+            subBandShapeDB: [-24.0, -18.0, -12.0, -4.0, -1.0, -2.0],
+            entries: [h2o2, oil]
+        )
+        XCTAssertNil(miss)
+    }
 }

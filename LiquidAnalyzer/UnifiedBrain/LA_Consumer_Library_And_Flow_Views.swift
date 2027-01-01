@@ -169,7 +169,10 @@ public struct LAUserLibraryEntry: Codable, Equatable, Identifiable, Sendable {
     public var canonicalTargetID: String?
     public var molecule3DRawValue: String
     public var dominantPeakHz: Double
+    public var spectralCentroidHz: Double
     public var decayDBPerSec: Double
+    public var highFreqScatterDB: Double
+    public var subBandShapeDB: [Double]
     public var acousticDistanceMM: Double?
     public var liquidTempC: Double?
     public var temperatureStatusRaw: String
@@ -187,7 +190,10 @@ public struct LAUserLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         canonicalTargetID: String? = nil,
         molecule3DKind: LAMolecule3DKind,
         dominantPeakHz: Double,
+        spectralCentroidHz: Double = 0.0,
         decayDBPerSec: Double,
+        highFreqScatterDB: Double = 0.0,
+        subBandShapeDB: [Double] = [],
         acousticDistanceMM: Double? = nil,
         liquidTempC: Double? = nil,
         temperatureStatus: LALiquidTemperatureStatus = .unavailable,
@@ -204,7 +210,10 @@ public struct LAUserLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.canonicalTargetID = canonicalTargetID
         self.molecule3DRawValue = molecule3DKind.rawValue
         self.dominantPeakHz = dominantPeakHz
+        self.spectralCentroidHz = spectralCentroidHz
         self.decayDBPerSec = decayDBPerSec
+        self.highFreqScatterDB = highFreqScatterDB
+        self.subBandShapeDB = subBandShapeDB
         self.acousticDistanceMM = acousticDistanceMM
         self.liquidTempC = liquidTempC
         self.temperatureStatusRaw = temperatureStatus.rawValue
@@ -215,9 +224,112 @@ public struct LAUserLibraryEntry: Codable, Equatable, Identifiable, Sendable {
         self.sourceStatusLabel = sourceStatusLabel
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.formula = try c.decode(String.self, forKey: .formula)
+        self.canonicalTargetID = try c.decodeIfPresent(String.self, forKey: .canonicalTargetID)
+        self.molecule3DRawValue = try c.decode(String.self, forKey: .molecule3DRawValue)
+        self.dominantPeakHz = try c.decode(Double.self, forKey: .dominantPeakHz)
+        self.spectralCentroidHz = try c.decodeIfPresent(Double.self, forKey: .spectralCentroidHz) ?? 0.0
+        self.decayDBPerSec = try c.decode(Double.self, forKey: .decayDBPerSec)
+        self.highFreqScatterDB = try c.decodeIfPresent(Double.self, forKey: .highFreqScatterDB) ?? 0.0
+        self.subBandShapeDB = try c.decodeIfPresent([Double].self, forKey: .subBandShapeDB) ?? []
+        self.acousticDistanceMM = try c.decodeIfPresent(Double.self, forKey: .acousticDistanceMM)
+        self.liquidTempC = try c.decodeIfPresent(Double.self, forKey: .liquidTempC)
+        self.temperatureStatusRaw = try c.decodeIfPresent(String.self, forKey: .temperatureStatusRaw) ?? LALiquidTemperatureStatus.unavailable.rawValue
+        self.assignedNoteDisplay = try c.decodeIfPresent(String.self, forKey: .assignedNoteDisplay)
+        self.noteFrequenciesHz = try c.decodeIfPresent([Double].self, forKey: .noteFrequenciesHz) ?? []
+        self.wavFileName = try c.decodeIfPresent(String.self, forKey: .wavFileName)
+        self.rawWavSHA256 = try c.decodeIfPresent(String.self, forKey: .rawWavSHA256)
+        self.sourceStatusLabel = try c.decodeIfPresent(String.self, forKey: .sourceStatusLabel) ?? "User-Added (User Discretion)"
+    }
+
     public var molecule3D: LAMolecule3DKind {
         LAMolecule3DKind(rawValue: molecule3DRawValue)
             ?? LAMolecule3DKind.resolve(title: displayName, formula: formula)
+    }
+}
+
+/// Self-contained acoustic matcher for user-saved `My Liquid Library` entries (completely independent of
+/// frozen B1 `CanonicalReferenceRegistry` and frozen `CompilerValidationPolicy`).
+public struct LAUserLibraryMatchResult: Equatable, Sendable {
+    public let entry: LAUserLibraryEntry
+    public let normalizedDistance: Double
+}
+
+public enum LAUserLibraryMatcher {
+    public static let defaultMaxNormalizedDistance: Double = 1.45
+
+    public static func normalizedDistance(
+        peakHz: Double,
+        centroidHz: Double,
+        decayDBPerSec: Double,
+        highFreqScatterDB: Double,
+        subBandShapeDB: [Double],
+        against entry: LAUserLibraryEntry
+    ) -> Double {
+        var sqTerms: [Double] = []
+
+        if entry.dominantPeakHz > 50, peakHz > 50 {
+            let relPeak = abs(peakHz - entry.dominantPeakHz) / max(200.0, entry.dominantPeakHz)
+            sqTerms.append(pow(relPeak / 0.08, 2))
+        }
+        if entry.spectralCentroidHz > 50, centroidHz > 50 {
+            let relCent = abs(centroidHz - entry.spectralCentroidHz) / max(200.0, entry.spectralCentroidHz)
+            sqTerms.append(pow(relCent / 0.10, 2))
+        }
+        if entry.decayDBPerSec > 50, decayDBPerSec > 50 {
+            let relDecay = abs(decayDBPerSec - entry.decayDBPerSec) / max(400.0, entry.decayDBPerSec)
+            sqTerms.append(pow(relDecay / 0.22, 2))
+        }
+        if entry.highFreqScatterDB.isFinite, highFreqScatterDB.isFinite,
+           (abs(entry.highFreqScatterDB) > 0.001 || abs(highFreqScatterDB) > 0.001) {
+            sqTerms.append(pow(abs(highFreqScatterDB - entry.highFreqScatterDB) / 4.5, 2))
+        }
+        let sharedBands = min(subBandShapeDB.count, entry.subBandShapeDB.count)
+        if sharedBands >= 3 {
+            var bandSqSum = 0.0
+            for i in 0..<sharedBands {
+                let diff = subBandShapeDB[i] - entry.subBandShapeDB[i]
+                bandSqSum += diff * diff
+            }
+            let rmse = sqrt(bandSqSum / Double(sharedBands))
+            sqTerms.append(pow(rmse / 3.8, 2))
+        }
+
+        guard !sqTerms.isEmpty else { return .infinity }
+        return sqrt(sqTerms.reduce(0.0, +) / Double(sqTerms.count))
+    }
+
+    public static func match(
+        peakHz: Double,
+        centroidHz: Double,
+        decayDBPerSec: Double,
+        highFreqScatterDB: Double,
+        subBandShapeDB: [Double],
+        entries: [LAUserLibraryEntry],
+        maxDistance: Double = defaultMaxNormalizedDistance
+    ) -> LAUserLibraryMatchResult? {
+        var best: LAUserLibraryMatchResult? = nil
+        for entry in entries {
+            let d = normalizedDistance(
+                peakHz: peakHz,
+                centroidHz: centroidHz,
+                decayDBPerSec: decayDBPerSec,
+                highFreqScatterDB: highFreqScatterDB,
+                subBandShapeDB: subBandShapeDB,
+                against: entry
+            )
+            if d.isFinite, d <= maxDistance {
+                if best == nil || d < best!.normalizedDistance {
+                    best = LAUserLibraryMatchResult(entry: entry, normalizedDistance: d)
+                }
+            }
+        }
+        return best
     }
 }
 
