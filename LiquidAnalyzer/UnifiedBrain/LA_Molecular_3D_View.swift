@@ -108,22 +108,26 @@ public enum LAMolecule3DKind: String, CaseIterable, Identifiable, Sendable {
         if key.isEmpty || key.contains("unknown") || key.contains("provisional") || key.contains("empty") || key.contains("ready to scan") {
             return .unknown
         }
-        if key.contains("peroxide") || key.contains("h2o2") || key.contains("h₂o₂") { return .hydrogenPeroxide }
-        if key.contains("saline") || key.contains("salt") || key.contains("nacl") { return .saline }
-        if key.contains("vinegar") || key.contains("acetic") || key.contains("ch3cooh") || key.contains("ch₃cooh") { return .vinegar }
-        if key.contains("isopropyl") || key.contains("rubbing") || key.contains("c3h8o") || key.contains("c₃h₈o") { return .alcohol }
-        if key.contains("wine") || key.contains("ethanol") || key.contains("vodka") || key.contains("c2h5oh") || key.contains("c₂h₅oh") { return .ethanol }
-        if key.contains("alcohol") { return .alcohol }
-        if key.contains("syrup") || key.contains("sucrose") || key.contains("sugar") || key.contains("honey") || key.contains("c12h22o11") { return .sucrose }
-        if key.contains("oil") || key.contains("lipid") || key.contains("triglyceride") || key.contains("olive") || key.contains("canola") || key.contains("soy") { return .oil }
-        if key.contains("milk") || key.contains("dairy") || key.contains("cream") { return .milk }
-        if key.contains("coffee") || key.contains("espresso") || key.contains("caffeine") { return .coffee }
-        if key.contains("tea") || key.contains("polyphenol") || key.contains("matcha") { return .tea }
-        if key.contains("citrus") || key.contains("lemon") || key.contains("orange") || key.contains("lime") || key.contains("juice") || key.contains("citric") { return .citrus }
-        if key.contains("cola") || key.contains("soda") || key.contains("pepsi") || key.contains("coke") || key.contains("phosphoric") { return .cola }
-        if key.contains("seltzer") || key.contains("sparkling") || key.contains("carbonated") || key.contains("club") || key.contains("co2") || key.contains("co₂") { return .seltzer }
-        if key.contains("soap") || key.contains("detergent") || key.contains("surfactant") || key.contains("dish") { return .surfactant }
-        if key.contains("water") || key.contains("h2o") || key.contains("h₂o") || key.contains("distilled") || key.contains("deionized") { return .water }
+        let words = Set(key.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
+        func hasWord(_ candidates: String...) -> Bool {
+            candidates.contains { words.contains($0) }
+        }
+        if hasWord("peroxide", "h2o2") || key.contains("h₂o₂") { return .hydrogenPeroxide }
+        if hasWord("saline", "salt", "nacl") { return .saline }
+        if hasWord("vinegar", "acetic", "ch3cooh", "vin") || key.contains("ch₃cooh") { return .vinegar }
+        if hasWord("isopropyl", "rubbing", "c3h8o") || key.contains("c₃h₈o") { return .alcohol }
+        if hasWord("wine", "ethanol", "vodka", "c2h5oh") || key.contains("c₂h₅oh") { return .ethanol }
+        if hasWord("alcohol") { return .alcohol }
+        if hasWord("syrup", "sucrose", "sugar", "honey", "c12h22o11", "suc") { return .sucrose }
+        if hasWord("oil", "lipid", "lipids", "triglyceride", "olive", "canola", "soy", "vegetable") { return .oil }
+        if hasWord("milk", "dairy", "cream") { return .milk }
+        if hasWord("coffee", "espresso", "caffeine") { return .coffee }
+        if hasWord("tea", "polyphenol", "matcha") { return .tea }
+        if hasWord("citrus", "lemon", "orange", "lime", "juice", "citric") { return .citrus }
+        if hasWord("cola", "soda", "pepsi", "coke", "phosphoric") { return .cola }
+        if hasWord("seltzer", "sparkling", "carbonated", "club", "co2") || key.contains("co₂") { return .seltzer }
+        if hasWord("soap", "detergent", "surfactant", "dish") { return .surfactant }
+        if hasWord("water", "h2o", "distilled", "deionized") || key.contains("h₂o") { return .water }
         return .unknown
     }
 }
