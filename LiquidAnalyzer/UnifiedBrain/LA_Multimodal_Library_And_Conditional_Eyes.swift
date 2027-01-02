@@ -49,6 +49,7 @@ public struct LAPublishedScientificReference: Codable, Equatable, Identifiable, 
     public let id: String
     public let canonicalName: String
     public let chemicalFormula: String
+    public let concentrationCondition: String
     public let pubChemCID: Int?
     public let casRegistryNumber: String?
     public let densityGPerCm3At20C: Double?
@@ -57,6 +58,7 @@ public struct LAPublishedScientificReference: Codable, Equatable, Identifiable, 
     public let publishedAppearanceNote: String
     public let opticalReferences: [LAPublishedOpticalReference]
     public let sources: [LAScientificSourceRepository]
+    public let perValueSources: [String: String]
     /// Hard scientific invariant: published literature NEVER fabricates iPhone container acoustic ranges.
     public let suppliesMeasuredIPhoneAcousticRanges: Bool
 
@@ -64,6 +66,7 @@ public struct LAPublishedScientificReference: Codable, Equatable, Identifiable, 
         id: String,
         canonicalName: String,
         chemicalFormula: String,
+        concentrationCondition: String = "Standard Reference (20 °C, 1 atm)",
         pubChemCID: Int?,
         casRegistryNumber: String?,
         densityGPerCm3At20C: Double?,
@@ -71,11 +74,13 @@ public struct LAPublishedScientificReference: Codable, Equatable, Identifiable, 
         refractiveIndexAt20C: Double?,
         publishedAppearanceNote: String,
         opticalReferences: [LAPublishedOpticalReference],
-        sources: [LAScientificSourceRepository]
+        sources: [LAScientificSourceRepository],
+        perValueSources: [String: String] = [:]
     ) {
         self.id = id
         self.canonicalName = canonicalName
         self.chemicalFormula = chemicalFormula
+        self.concentrationCondition = concentrationCondition
         self.pubChemCID = pubChemCID
         self.casRegistryNumber = casRegistryNumber
         self.densityGPerCm3At20C = densityGPerCm3At20C
@@ -84,6 +89,7 @@ public struct LAPublishedScientificReference: Codable, Equatable, Identifiable, 
         self.publishedAppearanceNote = publishedAppearanceNote
         self.opticalReferences = opticalReferences
         self.sources = sources
+        self.perValueSources = perValueSources
         self.suppliesMeasuredIPhoneAcousticRanges = false
     }
 }
@@ -96,6 +102,7 @@ public enum LAScientificReferenceCatalog {
             id: "H2O",
             canonicalName: "Water",
             chemicalFormula: "H₂O",
+            concentrationCondition: "Pure Liquid Water (100% H₂O, 20 °C, 1 atm)",
             pubChemCID: 962,
             casRegistryNumber: "7732-18-5",
             densityGPerCm3At20C: 0.9982,
@@ -106,12 +113,18 @@ public enum LAScientificReferenceCatalog {
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "Broad O–H stretch ~3200–3450 cm⁻¹; H–O–H bend ~1640 cm⁻¹", source: .nistChemistryWebBook),
                 LAPublishedOpticalReference(modality: "Mid-IR", summaryBands: "Strong O–H stretch ~3400 cm⁻¹; bending ~1645 cm⁻¹", source: .nistChemistryWebBook)
             ],
-            sources: [.nistChemistryWebBook, .pubChem, .nistAtomicSpectra]
+            sources: [.nistChemistryWebBook, .pubChem, .nistAtomicSpectra],
+            perValueSources: [
+                "densityGPerCm3At20C": "NIST Chemistry WebBook (IAPWS-95 Thermophysical Properties of Fluid Systems, 20 °C)",
+                "bulkSoundSpeedMPerSAt20C": "NIST Chemistry WebBook (IAPWS-95 Speed of Sound in Water, 20 °C)",
+                "refractiveIndexAt20C": "CRC Handbook / NIST Optical Reference (589 nm, 20 °C)"
+            ]
         ),
         LAPublishedScientificReference(
             id: "H2O2_AQ",
             canonicalName: "Hydrogen Peroxide (Aqueous)",
             chemicalFormula: "H₂O₂ + H₂O",
+            concentrationCondition: "Dilute Household Aqueous Solution (~3% w/w H₂O₂ in H₂O, 20 °C — concentration-dependent)",
             pubChemCID: 784,
             casRegistryNumber: "7722-84-1",
             densityGPerCm3At20C: 1.01,
@@ -121,12 +134,18 @@ public enum LAScientificReferenceCatalog {
             opticalReferences: [
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "Diagnostic O–O stretch ~877 cm⁻¹ alongside aqueous O–H bands", source: .nistChemistryWebBook)
             ],
-            sources: [.nistChemistryWebBook, .pubChem]
+            sources: [.nistChemistryWebBook, .pubChem],
+            perValueSources: [
+                "densityGPerCm3At20C": "PubChem CID 784 / Aqueous 3% w/w H₂O₂ solution reference (20 °C)",
+                "refractiveIndexAt20C": "Aqueous 3% w/w H₂O₂ optical interpolation (20 °C)",
+                "ramanBand": "Published aqueous H₂O₂ Raman O–O stretch ~877 cm⁻¹"
+            ]
         ),
         LAPublishedScientificReference(
             id: "C2H5OH",
             canonicalName: "Ethanol",
             chemicalFormula: "C₂H₅OH",
+            concentrationCondition: "Neat Anhydrous Ethanol (~100% C₂H₅OH, 20 °C, 1 atm)",
             pubChemCID: 702,
             casRegistryNumber: "64-17-5",
             densityGPerCm3At20C: 0.7893,
@@ -137,12 +156,18 @@ public enum LAScientificReferenceCatalog {
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "C–C–O symmetric stretch ~883 cm⁻¹; C–H stretches ~2875–2975 cm⁻¹", source: .aistSDBS),
                 LAPublishedOpticalReference(modality: "Mid-IR", summaryBands: "O–H stretch ~3350 cm⁻¹; C–O stretch ~1050 cm⁻¹", source: .nistChemistryWebBook)
             ],
-            sources: [.nistChemistryWebBook, .aistSDBS, .pubChem]
+            sources: [.nistChemistryWebBook, .aistSDBS, .pubChem],
+            perValueSources: [
+                "densityGPerCm3At20C": "NIST Chemistry WebBook / PubChem CID 702 (20 °C)",
+                "bulkSoundSpeedMPerSAt20C": "Published ultrasonic speed of sound in pure ethanol (20 °C)",
+                "refractiveIndexAt20C": "PubChem CID 702 (589 nm, 20 °C)"
+            ]
         ),
         LAPublishedScientificReference(
             id: "CH3COOH_AQ",
             canonicalName: "Vinegar (Dilute Acetic Acid)",
             chemicalFormula: "CH₃COOH + H₂O",
+            concentrationCondition: "Household Distilled Vinegar (~5% w/v CH₃COOH in H₂O, 20 °C — concentration-dependent)",
             pubChemCID: 176,
             casRegistryNumber: "64-19-7",
             densityGPerCm3At20C: 1.006,
@@ -152,12 +177,17 @@ public enum LAScientificReferenceCatalog {
             opticalReferences: [
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "C–C stretch ~892 cm⁻¹; C=O stretch ~1710 cm⁻¹", source: .aistSDBS)
             ],
-            sources: [.nistChemistryWebBook, .aistSDBS, .pubChem]
+            sources: [.nistChemistryWebBook, .aistSDBS, .pubChem],
+            perValueSources: [
+                "densityGPerCm3At20C": "Aqueous 5% acetic acid reference (20 °C)",
+                "refractiveIndexAt20C": "Aqueous 5% acetic acid optical reference (20 °C)"
+            ]
         ),
         LAPublishedScientificReference(
             id: "NACL_AQ",
             canonicalName: "Saline (Aqueous Sodium Chloride)",
             chemicalFormula: "NaCl + H₂O",
+            concentrationCondition: "Isotonic Aqueous Saline (~0.9% w/v NaCl in H₂O, 20 °C — concentration-dependent)",
             pubChemCID: 5234,
             casRegistryNumber: "7647-14-5",
             densityGPerCm3At20C: 1.005,
@@ -167,12 +197,18 @@ public enum LAScientificReferenceCatalog {
             opticalReferences: [
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "Perturbed aqueous O–H stretch ~3200–3450 cm⁻¹", source: .nistChemistryWebBook)
             ],
-            sources: [.nistChemistryWebBook, .pubChem]
+            sources: [.nistChemistryWebBook, .pubChem],
+            perValueSources: [
+                "densityGPerCm3At20C": "Aqueous 0.9% NaCl density reference (20 °C)",
+                "bulkSoundSpeedMPerSAt20C": "Aqueous 0.9% NaCl acoustic reference (20 °C)",
+                "refractiveIndexAt20C": "Aqueous 0.9% NaCl refractive index (20 °C)"
+            ]
         ),
         LAPublishedScientificReference(
             id: "OIL_VEG",
             canonicalName: "Vegetable Oil (Triglyceride Mixture)",
             chemicalFormula: "C₅₇H₁₀₄O₆ (typ.)",
+            concentrationCondition: "Refined Food-Grade Triglyceride Mixture (20 °C — source-dependent mixture)",
             pubChemCID: 5497163,
             casRegistryNumber: "8001-22-7",
             densityGPerCm3At20C: 0.918,
@@ -182,7 +218,12 @@ public enum LAScientificReferenceCatalog {
             opticalReferences: [
                 LAPublishedOpticalReference(modality: "Raman", summaryBands: "C=C stretch ~1655 cm⁻¹; CH₂ scissor ~1440 cm⁻¹; ester C=O ~1745 cm⁻¹", source: .aistSDBS)
             ],
-            sources: [.aistSDBS, .pubChem]
+            sources: [.aistSDBS, .pubChem],
+            perValueSources: [
+                "densityGPerCm3At20C": "Typical refined soybean/canola triglyceride density range (20 °C)",
+                "bulkSoundSpeedMPerSAt20C": "Published ultrasonic speed in refined vegetable oil (~1440–1460 m/s, 20 °C)",
+                "refractiveIndexAt20C": "Refined vegetable oil Abbe refractive index (20 °C)"
+            ]
         )
     ]
 
@@ -223,6 +264,9 @@ public struct LAFullSignalAcousticSnapshot: Codable, Equatable, Sendable {
     public let lowerBandPowerDB: Double  // Relative band power (dB) in 500–2000 Hz
     public let midBandPowerDB: Double    // Relative band power (dB) in 2000–6000 Hz
     public let upperBandPowerDB: Double  // Relative band power (dB) in 6000–16000 Hz
+    public let secondaryPeaksHz: [Double] // Additional modal resonance peaks (Hz)
+    public let spectralFlatness: Double?  // Spectral flatness [0..1] (nil if unavailable)
+    public let activeSNRDB: Double?       // Active probe SNR in dB (nil if unavailable)
     public let wavFileName: String?
     public let rawWavSHA256: String?
     public let geometryNote: String
@@ -236,6 +280,9 @@ public struct LAFullSignalAcousticSnapshot: Codable, Equatable, Sendable {
         lowerBandPowerDB: Double,
         midBandPowerDB: Double,
         upperBandPowerDB: Double,
+        secondaryPeaksHz: [Double] = [],
+        spectralFlatness: Double? = nil,
+        activeSNRDB: Double? = nil,
         wavFileName: String? = nil,
         rawWavSHA256: String? = nil,
         geometryNote: String = "Stationary Bench Geometry"
@@ -248,6 +295,9 @@ public struct LAFullSignalAcousticSnapshot: Codable, Equatable, Sendable {
         self.lowerBandPowerDB = lowerBandPowerDB
         self.midBandPowerDB = midBandPowerDB
         self.upperBandPowerDB = upperBandPowerDB
+        self.secondaryPeaksHz = secondaryPeaksHz
+        self.spectralFlatness = spectralFlatness
+        self.activeSNRDB = activeSNRDB
         self.wavFileName = wavFileName
         self.rawWavSHA256 = rawWavSHA256
         self.geometryNote = geometryNote
@@ -927,6 +977,81 @@ public final class LAMultimodalLibraryStore: @unchecked Sendable {
         return updated
     }
 
+    public var jsonFileURL: URL { jsonURL }
+
+    public var audioDirectoryURL: URL {
+        directoryURL.appendingPathComponent("library_audio", isDirectory: true)
+    }
+
+    public var visualDirectoryURL: URL {
+        directoryURL.appendingPathComponent("library_visuals", isDirectory: true)
+    }
+
+    public func wavURL(for record: LAMultimodalLiquidRecord) -> URL? {
+        guard let name = record.acousticSnapshots.last(where: { $0.wavFileName != nil })?.wavFileName else { return nil }
+        let url = audioDirectoryURL.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    public func visualImageURL(for visual: LAVisualSignatureRecord) -> URL? {
+        guard let name = visual.referenceImageFileName else { return nil }
+        let url = visualDirectoryURL.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    @discardableResult
+    public func saveWAVData(_ wavData: Data, fileName: String) -> String? {
+        guard !wavData.isEmpty else { return nil }
+        try? FileManager.default.createDirectory(at: audioDirectoryURL, withIntermediateDirectories: true)
+        let target = audioDirectoryURL.appendingPathComponent(fileName)
+        return (try? wavData.write(to: target, options: .atomic)) != nil ? fileName : nil
+    }
+
+    @discardableResult
+    public func saveVisualJPEGData(_ jpegData: Data, fileName: String) -> String? {
+        guard !jpegData.isEmpty else { return nil }
+        try? FileManager.default.createDirectory(at: visualDirectoryURL, withIntermediateDirectories: true)
+        let target = visualDirectoryURL.appendingPathComponent(fileName)
+        return (try? jpegData.write(to: target, options: .atomic)) != nil ? fileName : nil
+    }
+
+    @discardableResult
+    public func delete(id: UUID, userAuthorized: Bool) -> Bool {
+        guard userAuthorized else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        let before = current.count
+        current.removeAll { $0.id == id }
+        guard current.count != before else { return false }
+        return (try? persistAtomicallyUnlocked(current)) != nil
+    }
+
+    @discardableResult
+    public func rename(id: UUID, newName: String, userAuthorized: Bool) -> Bool {
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard userAuthorized, !clean.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = loadUnlocked()
+        guard let idx = current.firstIndex(where: { $0.id == id }) else { return false }
+        current[idx].displayName = clean
+        current[idx].personalRangeProfile.displayName = clean
+        current[idx].updatedAt = Date()
+        return (try? persistAtomicallyUnlocked(current)) != nil
+    }
+
+    /// Atomic staged commit: encodes JSON to a temp file, validates round-trip decode & record count,
+    /// and atomically replaces `multimodal_liquid_library.json` so interrupted writes never corrupt the store.
+    public func commitRecordsAtomically(
+        _ records: [LAMultimodalLiquidRecord],
+        simulateFailureBeforeSwap: Bool = false
+    ) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try persistAtomicallyUnlocked(records, simulateFailureBeforeSwap: simulateFailureBeforeSwap)
+    }
+
     private func loadUnlocked() -> [LAMultimodalLiquidRecord] {
         guard let data = try? Data(contentsOf: jsonURL) else { return [] }
         let dec = JSONDecoder()
@@ -935,11 +1060,40 @@ public final class LAMultimodalLibraryStore: @unchecked Sendable {
     }
 
     private func persistUnlocked(_ records: [LAMultimodalLiquidRecord]) {
+        try? persistAtomicallyUnlocked(records)
+    }
+
+    private func persistAtomicallyUnlocked(
+        _ records: [LAMultimodalLiquidRecord],
+        simulateFailureBeforeSwap: Bool = false
+    ) throws {
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         enc.dateEncodingStrategy = .iso8601
-        if let data = try? enc.encode(records) {
-            try? data.write(to: jsonURL, options: .atomic)
+        let encoded = try enc.encode(records)
+
+        let stagingURL = directoryURL.appendingPathComponent("multimodal_liquid_library.\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        try encoded.write(to: stagingURL, options: .atomic)
+
+        // Verify staging file decodes cleanly with identical record count before atomic swap
+        let stagedData = try Data(contentsOf: stagingURL)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let verified = try dec.decode([LAMultimodalLiquidRecord].self, from: stagedData)
+        guard verified.count == records.count else {
+            throw NSError(domain: "LAMultimodalLibraryStore", code: 1001, userInfo: [NSLocalizedDescriptionKey: "Staged verification count mismatch."])
+        }
+
+        if simulateFailureBeforeSwap {
+            throw NSError(domain: "LAMultimodalLibraryStore", code: 1002, userInfo: [NSLocalizedDescriptionKey: "Simulated interrupted atomic swap (rollback check)."])
+        }
+
+        if FileManager.default.fileExists(atPath: jsonURL.path) {
+            _ = try FileManager.default.replaceItemAt(jsonURL, withItemAt: stagingURL)
+        } else {
+            try FileManager.default.moveItem(at: stagingURL, to: jsonURL)
         }
     }
 }

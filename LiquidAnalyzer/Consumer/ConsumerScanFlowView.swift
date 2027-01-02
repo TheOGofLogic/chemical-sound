@@ -5,16 +5,21 @@ public struct ConsumerScanFlowView: View {
     @ObservedObject var coordinator: ConsumerScanCoordinator
     @StateObject private var frontPanelVM = LAUnifiedFrontPanelViewModel()
     private let userLibraryStore = LAUserLibraryStore()
+    private let multimodalLibraryStore = LAMultimodalLibraryStore()
     private let benchRegressionStore = LABenchRegressionStore()
     @State private var activeTuneItem: ConsumerScanItem?
     @State private var activeCompositionItem: ConsumerScanItem?
     @State private var suppressGuidedSheetForScanID: UUID?
+    @State private var pendingGuidedTrainLiquidName: String?
+    @State private var pendingGuidedTrainVoiceEnabled: Bool = true
     private enum ActiveScanSheet: Identifiable {
         case calibration(ConsumerScanItem)
         case libraryPairing([ConsumerScanItem])
         case comparator
         case testModeRepeatability
         case quickTrain
+        case guidedTrainSetup(String)
+        case guidedTrainComplete(String, [LAFullSignalAcousticSnapshot], Data?, Bool)
         case waveformMonitor(ConsumerScanItem?)
         case selfMeasureDistance
         case standaloneAcousticDistance
@@ -29,6 +34,8 @@ public struct ConsumerScanFlowView: View {
             case .comparator: return "comparator"
             case .testModeRepeatability: return "test-mode-repeatability"
             case .quickTrain: return "quick-train"
+            case .guidedTrainSetup(let name): return "guided-train-setup-\(name)"
+            case .guidedTrainComplete(let name, let snaps, _, _): return "guided-train-complete-\(name)-\(snaps.count)"
             case .waveformMonitor(let item): return "waveform-monitor-\(item?.id.uuidString ?? "latest")"
             case .selfMeasureDistance: return "self-measure-distance"
             case .standaloneAcousticDistance: return "standalone-acoustic-distance"
@@ -97,6 +104,8 @@ public struct ConsumerScanFlowView: View {
             Text(coordinator.consumerAlertMessage ?? "")
         }
         .onAppear {
+            // Build 63: Atomic, idempotent, non-destructive migration of legacy Build 62 Personal Library records
+            _ = LALegacyLibraryMigrator.migrateIfNeeded(from: userLibraryStore, to: multimodalLibraryStore)
             syncFrontPanelFromCoordinator()
             if coordinator.isComparatorWizardPresented {
                 activeSheet = .comparator
@@ -107,9 +116,29 @@ public struct ConsumerScanFlowView: View {
         }
         .onChange(of: coordinator.flowStep) { oldStep, newStep in
             syncFrontPanelFromCoordinator()
+            // Build 63 Guided Train Scan Completion (20-scan personal training batch -> explicit user save/validate/photo sheet!)
+            if case .scanning = oldStep,
+               case .result(let item) = newStep,
+               let trainName = pendingGuidedTrainLiquidName {
+                let voiceOn = pendingGuidedTrainVoiceEnabled
+                pendingGuidedTrainLiquidName = nil
+                let batchItems: [ConsumerScanItem] = {
+                    if let bID = item.batchRunID, !bID.isEmpty {
+                        let matches = coordinator.history.filter { $0.batchRunID == bID }
+                        return matches.isEmpty ? [item] : matches
+                    }
+                    return [item]
+                }()
+                let snaps = batchItems.map { makeFullSignalSnapshot(for: $0) }
+                let repWAV = resolveMeasuredWAV(for: item).data
+                coordinator.returnToHome()
+                activeSheet = .guidedTrainComplete(trainName, snaps, repWAV, voiceOn)
+                return
+            }
+
             // Seamless step-by-step consumer flow after a single scan completes:
-            // update Home Panel with auto Acoustic Distance + Thermometer, then present the guided
-            // Identified ("Add to Library?") or Unknown ("Scan Label / Speak / Type -> Save / Train / Reject") page.
+            // update Home Panel with auto Acoustic Distance + Thermometer, then present the explainable
+            // Build 63 Result + Conditional Eyes sheet.
             if case .scanning = oldStep,
                case .result(let item) = newStep,
                (item.batchTotalCount ?? 1) <= 1,
@@ -162,6 +191,48 @@ public struct ConsumerScanFlowView: View {
                     mode: .trainSubstance20x,
                     onDismiss: { activeSheet = nil }
                 )
+            case .guidedTrainSetup(let initialName):
+                LABuild63GuidedTrainSetupSheet(
+                    initialName: initialName,
+                    onSpeak: { phrase in
+                        coordinator.speakGuidedAnnouncement(phrase)
+                    },
+                    onStopSpeak: {
+                        coordinator.stopVoiceAnnouncement()
+                    },
+                    onStart20Scans: { chosenName, voiceEnabled in
+                        pendingGuidedTrainLiquidName = chosenName
+                        pendingGuidedTrainVoiceEnabled = voiceEnabled
+                        coordinator.startRepeatabilityGateR1Batch(count: 20)
+                    },
+                    onOpenLegacyCompilerTrain: {
+                        activeSheet = .quickTrain
+                    }
+                )
+            case .guidedTrainComplete(let trainName, let snaps, let wavData, let voiceOn):
+                LABuild63GuidedTrainCompleteSheet(
+                    liquidName: trainName,
+                    snapshots: snaps,
+                    representativeWAVData: wavData,
+                    voiceGuidanceEnabled: voiceOn,
+                    multimodalStore: multimodalLibraryStore,
+                    onSpeak: { phrase in
+                        coordinator.speakGuidedAnnouncement(phrase)
+                    },
+                    onStopSpeak: {
+                        coordinator.stopVoiceAnnouncement()
+                    },
+                    onOpenScientificValidation: {
+                        activeSheet = .quickTrain
+                    },
+                    onSavedRefresh: {
+                        syncFrontPanelFromCoordinator()
+                    },
+                    onTestOneScanNow: {
+                        frontPanelVM.selectedScanMode = .singleScan
+                        coordinator.beginScan()
+                    }
+                )
             case .waveformMonitor(let targetItem):
                 WaveformMonitorView(
                     initialRecord: coordinator.waveformMonitorRecord(for: targetItem),
@@ -181,9 +252,9 @@ public struct ConsumerScanFlowView: View {
                     frontPanelVM.applyLabelScanResult(result)
                 }
             case .myLibrary:
-                LAMyLiquidLibraryView(
+                LABuild63MultimodalLibraryView(
                     coordinator: coordinator,
-                    userLibraryStore: userLibraryStore,
+                    multimodalStore: multimodalLibraryStore,
                     onRefreshCount: {
                         syncFrontPanelFromCoordinator()
                     }
@@ -215,19 +286,17 @@ public struct ConsumerScanFlowView: View {
                 .map { $0.chemicalRecordID.lowercased() }
         )
         let userIDs = Set(
-            userLibraryStore.loadAll().map {
-                ($0.canonicalTargetID ?? $0.displayName).lowercased()
-            }
+            multimodalLibraryStore.loadAll().map { $0.displayName.lowercased() }
         )
         return protoIDs.union(compilerIDs).union(userIDs).count
     }
 
-    // MARK: - 0. Live Scan Tab Main Panel (Build 59 — Seamless Consumer Guided Flow + My Library + Auto Distance & Temp)
+    // MARK: - 0. Live Scan Tab Main Panel (Build 63 — Multimodal Library, Guided Train Scan Assistant & Conditional Eyes)
 
     private var homeDashboardScreen: some View {
         LAUnifiedFrontPanelView(
             viewModel: frontPanelVM,
-            onTriggerScan: { mode, _ in
+            onTriggerScan: { mode, suggestedHint in
                 frontPanelVM.stopAudioPlayback()
                 coordinator.stopVoiceAnnouncement()
                 switch mode {
@@ -236,7 +305,7 @@ public struct ConsumerScanFlowView: View {
                 case .repeatability20x:
                     activeSheet = .testModeRepeatability
                 case .trainScan:
-                    activeSheet = .quickTrain
+                    activeSheet = .guidedTrainSetup(suggestedHint ?? "")
                 }
             },
             onTriggerDistanceAndTemp: {
@@ -283,7 +352,7 @@ public struct ConsumerScanFlowView: View {
                 if let latest = coordinator.history.first {
                     activeSheet = .guidedPostScan(latest)
                 } else {
-                    activeSheet = .quickTrain
+                    activeSheet = .guidedTrainSetup(frontPanelVM.activeSuggestedHint ?? "")
                 }
             },
             onOpenLibrary: {
@@ -361,37 +430,85 @@ public struct ConsumerScanFlowView: View {
         return nil
     }
 
-    private func resolveIdentification(for item: ConsumerScanItem) -> (isIdentified: Bool, title: String, formula: String) {
-        // 1. Check validated Acoustic Compiler Library first
+    private func makeFullSignalSnapshot(for item: ConsumerScanItem) -> LAFullSignalAcousticSnapshot {
+        let mon = coordinator.waveformMonitorRecord(for: item)
+        let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
+            echoArrivalDelayMs: item.measuredFeatures?.echoArrivalDelayMs,
+            operatorDistanceMM: item.testModeParameters?.speakerToCupDistanceMM,
+            measuredLiquidTempC: item.measuredLiquidTempC ?? frontPanelVM.acousticDistanceAndTemp?.estimatedLiquidTempC,
+            measuredAmbientTempC: item.measuredAmbientTempC,
+            rxSamples: mon.rxSamples.isEmpty ? nil : mon.rxSamples,
+            txSamples: mon.txSamples.isEmpty ? nil : mon.txSamples,
+            sampleRate: max(8_000.0, mon.sampleRateHz),
+            regressionState: benchRegressionStore.load()
+        )
+        return LAMultimodalExtractorBridge.makeFullSignalSnapshot(from: item, autoSensor: autoSensor)
+    }
+
+    private func evaluateMultimodalIdentification(for item: ConsumerScanItem) -> (evaluation: LAPersonalMatchEvaluation, snapshot: LAFullSignalAcousticSnapshot, records: [LAMultimodalLiquidRecord]) {
+        let snap = makeFullSignalSnapshot(for: item)
+        let records = multimodalLibraryStore.loadAll()
+
+        // 1. Check frozen Validated Acoustic Compiler Library first (Clarification B: acoustic classification, not chemical proof)
         let compilerResult = coordinator.classifyWithCompiler(scanItem: item)
         if let acceptedID = compilerResult.acceptedChemicalRecordID,
            let rec = coordinator.compilerStore.chemicalRecord(id: acceptedID) {
-            return (true, rec.commonName, rec.formula ?? rec.id)
+            let eval = LAPersonalMatchEvaluation(
+                status: .validatedAcousticClassification,
+                matchedProfileID: nil,
+                matchedProfileName: rec.commonName,
+                provenanceBadge: LALibraryProvenanceBadge.validatedAcousticClassification.rawValue,
+                screenHeadline: "\(rec.commonName) — Validated Acoustic Classification",
+                spokenAnnouncement: "Liquid identified: \(rec.commonName).",
+                normalizedRangeDistance: nil,
+                nearestCandidateName: rec.commonName,
+                plainEnglishReason: "Matched validated Acoustic Compiler profile for '\(rec.commonName)' (\(rec.formula ?? rec.id)). Acoustic classification only; not independent chemical confirmation.",
+                claimsIndependentChemicalConfirmation: false
+            )
+            return (eval, snap, records)
         }
-        // 2. Check active calibrated reference match
+
+        // 2. Check range-based Multimodal Personal Library (LA-TRAIN-GUIDED-001 + Amendment A/B)
+        let personalEval = LARangeBasedAcousticMatcher.evaluate(
+            observation: snap.observation,
+            profiles: records.map(\.personalRangeProfile)
+        )
+        if personalEval.status != .notIdentified {
+            return (personalEval, snap, records)
+        }
+
+        // 3. Fallback to legacy stationary calibrated reference match if active
         if item.status == .referenceMatch {
-            let formula = item.formulaDisplay.isEmpty ? item.title : item.formulaDisplay
-            return (true, item.title, formula)
+            let eval = LAPersonalMatchEvaluation(
+                status: .personalSignatureMatch,
+                matchedProfileID: nil,
+                matchedProfileName: item.title,
+                provenanceBadge: "Calibrated Stationary Reference Match",
+                screenHeadline: "This sounds like your \(item.title)!",
+                spokenAnnouncement: "This sounds like your \(item.title)!",
+                normalizedRangeDistance: nil,
+                nearestCandidateName: item.title,
+                plainEnglishReason: "Matched calibrated stationary acoustic prototype for '\(item.title)'.",
+                claimsIndependentChemicalConfirmation: false
+            )
+            return (eval, snap, records)
         }
-        // 3. Check user-saved My Liquid Library (acoustic feature match — never touches frozen B1 registry)
-        let savedEntries = userLibraryStore.loadAll()
-        if !savedEntries.isEmpty,
-           let match = LAUserLibraryMatcher.match(
-               peakHz: item.measuredPeakHz,
-               centroidHz: item.measuredCentroidHz,
-               decayDBPerSec: item.measuredDecayDBPerSec,
-               highFreqScatterDB: item.measuredFeatures?.highFreqBubbleScatterDB ?? 0.0,
-               subBandShapeDB: item.measuredFeatures?.subBandShapeDB ?? [],
-               entries: savedEntries
-           ) {
-            return (true, match.entry.displayName, match.entry.formula)
+
+        return (personalEval, snap, records)
+    }
+
+    private func resolveIdentification(for item: ConsumerScanItem) -> (isIdentified: Bool, title: String, formula: String) {
+        let res = evaluateMultimodalIdentification(for: item)
+        if res.evaluation.status != .notIdentified, let name = res.evaluation.matchedProfileName {
+            let link = LACatalogIdentityLinker.resolve(forDisplayName: name)
+            return (true, name, link.formulaDisplay ?? "")
         }
-        return (false, item.topCandidateName ?? "Unknown Liquid", "")
+        return (false, res.evaluation.nearestCandidateName ?? item.topCandidateName ?? "Unknown Liquid", "")
     }
 
     @ViewBuilder
     private func guidedPostScanSheetView(for item: ConsumerScanItem) -> some View {
-        let idInfo = resolveIdentification(for: item)
+        let evalBundle = evaluateMultimodalIdentification(for: item)
         let mon = coordinator.waveformMonitorRecord(for: item)
         let autoSensor = LAAcousticSensorAutoEstimator.estimateFromScan(
             echoArrivalDelayMs: item.measuredFeatures?.echoArrivalDelayMs,
@@ -404,47 +521,36 @@ public struct ConsumerScanFlowView: View {
             regressionState: benchRegressionStore.load()
         )
         let wav = resolveMeasuredWAV(for: item)
-        let noteLink = idInfo.isIdentified
-            ? resolveNoteLink(title: idInfo.title, compositionKey: idInfo.formula, scanItem: item)
-            : nil
+        let eyesOffer = LAConditionalEyesCoordinator.evaluateVisualEscalation(
+            acousticResult: evalBundle.evaluation,
+            candidateRecords: evalBundle.records,
+            competingCandidateIDs: evalBundle.records.map(\.id)
+        )
 
-        LAPostScanGuidedSheet(
+        LABuild63PostScanSheet(
             scanItem: item,
-            isIdentified: idInfo.isIdentified,
-            identifiedTitle: idInfo.title,
-            identifiedFormula: idInfo.formula,
+            snapshot: evalBundle.snapshot,
+            acousticEvaluation: evalBundle.evaluation,
+            eyesOffer: eyesOffer,
             autoDistanceAndTemp: autoSensor,
-            initialSuggestedName: frontPanelVM.activeSuggestedHint ?? "",
             measuredWAVURL: wav.url,
-            authoritativeNote: noteLink,
-            onSpeakAnnouncement: { phrase in
+            measuredWAVData: wav.data,
+            multimodalStore: multimodalLibraryStore,
+            onSpeak: { phrase in
                 coordinator.speakGuidedAnnouncement(phrase)
             },
-            onStopAnnouncement: {
+            onStopSpeak: {
                 coordinator.stopVoiceAnnouncement()
             },
-            onChoice: { choice in
-                switch choice {
-                case .saveToLibrary(let chosenName, let molecule):
-                    saveScanToUserLibrary(item: item, name: chosenName, molecule: molecule, autoSensor: autoSensor, wavData: wav.data)
-                case .trainApp20x(let suggestedName):
-                    if let s = suggestedName, !s.isEmpty {
-                        frontPanelVM.selectedInputMethod = .typed
-                        frontPanelVM.typedLiquidHint = s
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                        activeSheet = .quickTrain
-                    }
-                case .rejectScan:
-                    frontPanelVM.statusBanner = "Unknown scan rejected — not added to Library."
-                case .viewTechnicalReport:
-                    suppressGuidedSheetForScanID = item.id
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        coordinator.flowStep = .result(item)
-                    }
-                case .closeOnly:
-                    break
-                }
+            onSavedRefresh: {
+                syncFrontPanelFromCoordinator()
+            },
+            onTrainGuided: { suggested in
+                activeSheet = .guidedTrainSetup(suggested)
+            },
+            onViewTechnicalReport: {
+                suppressGuidedSheetForScanID = item.id
+                coordinator.flowStep = .result(item)
             }
         )
     }
