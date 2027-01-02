@@ -312,4 +312,296 @@ final class LA_Narrowband_Burst_Audit_Tests: XCTestCase {
         XCTAssertEqual(CompilerValidationPolicy.frozen.minimumNegativeValidationScans, 5)
         XCTAssertEqual(CompilerValidationPolicy.frozen.acceptanceDistanceThreshold, 2.50, accuracy: 1e-9)
     }
+
+    // MARK: - NB06: 3-Way Comparison (3.33 ms Chirp vs 0.40 ms NB vs 0.80 ms NB) — Nominal & Post-Ringing Echo Separation
+
+    func testNB06_ThreeWayNominalAndPostRingingEchoSeparation() {
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let tof140 = (2.0 * 140.0) / c
+        let tof300 = (2.0 * 300.0) / c
+
+        let tx04 = LANarrowbandBurstAuditLab.makeNarrowbandBurst(sampleRate: sr, durationMS: 0.40)
+        let tx08 = LANarrowbandBurstAuditLab.makeNarrowbandBurst(sampleRate: sr, durationMS: 0.80)
+        let tx33 = LANarrowbandBurstAuditLab.makeBaselineLongChirp(sampleRate: sr, durationMS: 3.3333)
+
+        // 1. Nominal overlap inside 0.93 ms (140 mm -> 300 mm) gap
+        let nom04 = LANarrowbandBurstAuditLab.computeTemporalOverlapRatio(pulseSampleCount: tx04.count, obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr)
+        let nom08 = LANarrowbandBurstAuditLab.computeTemporalOverlapRatio(pulseSampleCount: tx08.count, obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr)
+        let nom33 = LANarrowbandBurstAuditLab.computeTemporalOverlapRatio(pulseSampleCount: tx33.count, obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr)
+
+        print(String(format: "[NB06 NOMINAL OVERLAP] gap=%.3f ms | 0.40ms NB (%d samp): %.1f%% | 0.80ms NB (%d samp): %.1f%% | 3.33ms Chirp (%d samp): %.1f%%",
+                     tof300 - tof140, tx04.count, nom04 * 100.0, tx08.count, nom08 * 100.0, tx33.count, nom33 * 100.0))
+
+        XCTAssertEqual(nom04, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(nom08, 0.0, accuracy: 1e-6)
+        XCTAssertGreaterThan(nom33, 0.70)
+
+        // 2. Simulated speaker ringing sensitivity sweep (tau = 0.00, 0.08, 0.15, 0.25 ms) + zero-phase BP tail
+        let taus: [Double] = [0.00, 0.08, 0.15, 0.25]
+        var eff08AtHeavyRinging = 0.0
+        var eff04AtModerateRinging = 0.0
+        for tau in taus {
+            let r04 = LANarrowbandBurstAuditLab.computeEffectiveEnvelopeOverlap(
+                pulse: tx04, applyNarrowbandFilter: true, ringingTauMS: tau, ringingCenterHz: 17_000,
+                obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr
+            )
+            let r08 = LANarrowbandBurstAuditLab.computeEffectiveEnvelopeOverlap(
+                pulse: tx08, applyNarrowbandFilter: true, ringingTauMS: tau, ringingCenterHz: 17_000,
+                obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr
+            )
+            let r33 = LANarrowbandBurstAuditLab.computeEffectiveEnvelopeOverlap(
+                pulse: tx33, applyNarrowbandFilter: false, ringingTauMS: tau, ringingCenterHz: 4_500,
+                obstacleDelayMS: tof140, targetDelayMS: tof300, sampleRate: sr
+            )
+            print(String(format: "[NB06 RINGING SWEEP tau=%.2fms] 0.40ms NB: eff=%.2fms ov=%.1f%% | 0.80ms NB: eff=%.2fms ov=%.1f%% | 3.33ms Chirp: eff=%.2fms ov=%.1f%%",
+                         tau, r04.effectiveDurationMS, r04.overlapRatio * 100.0,
+                         r08.effectiveDurationMS, r08.overlapRatio * 100.0,
+                         r33.effectiveDurationMS, r33.overlapRatio * 100.0))
+            if abs(tau - 0.15) < 1e-6 { eff04AtModerateRinging = r04.overlapRatio }
+            if abs(tau - 0.25) < 1e-6 { eff08AtHeavyRinging = r08.overlapRatio }
+        }
+        // Verify physical ringing reality Copilot flagged: heavy ringing extends 0.80 ms beyond nominal 0% overlap
+        XCTAssertEqual(eff04AtModerateRinging, 0.0, accuracy: 0.05)
+        XCTAssertGreaterThan(eff08AtHeavyRinging, 0.05, "NB06: Heavy transducer ringing (tau=0.25ms) must show nonzero post-ringing overlap for 0.80ms burst")
+
+        // 3. Full clutter recovery (5 mm + 140 mm + 300 mm) under moderate simulated speaker ringing (tau = 0.15 ms)
+        func runRingingClutter(tx: [Float], applyBP: Bool, centerHz: Double) -> LAGatedReflectorOutcome {
+            let directStart = 180
+            var clean = [Float](repeating: 0, count: 1_800)
+            for i in 0..<tx.count { clean[directStart + i] += tx[i] * 0.90 }
+            injectEcho(into: &clean, tx: tx, directStart: directStart, delayMS: tof300, amp: 0.38)
+            let ringedClean = LANarrowbandBurstAuditLab.applySimulatedTransducerRinging(samples: clean, sampleRate: sr, decayTauMS: 0.15, centerHz: centerHz)
+            let pCleanRX = applyBP ? LANarrowbandBurstAuditLab.zeroPhaseBandpassFilter(samples: ringedClean, sampleRate: sr) : ringedClean
+            let pTX = applyBP ? LANarrowbandBurstAuditLab.zeroPhaseBandpassFilterPadded(samples: tx, sampleRate: sr) : tx
+            let cands: [LAEchoWaveCandidate]
+            if pTX.count < 64 {
+                cands = LANarrowbandBurstAuditLab.detectShortBurstCandidates(rx: pCleanRX, tx: pTX, sampleRate: sr, minDelayMS: 0.50, maxDelayMS: 5.0, airTempC: tAmb)
+            } else {
+                cands = LALinearRegressionWaveSensor.detectSubSampleEchoCandidates(rxSamples: pCleanRX, txSamples: pTX, sampleRate: sr, nearFieldDeadZoneMS: 0.50)
+            }
+            let best = cands.first!
+            let base = LAReflectorBaselineSignature(
+                knownDistanceMM: 300.0, referenceAirTempC: tAmb, hardwareLatencyMS: 0.0,
+                baselineEchoTimeMS: best.echoTimeMS, baselineCorrelationScore: best.correlationScore,
+                baselineEchoAmplitudeRMS: best.echoAmplitudeRMS, gateRelativeTolerance: 0.02, nearFieldDeadZoneMS: 0.50
+            )
+
+            var clutter = [Float](repeating: 0, count: 1_800)
+            for i in 0..<tx.count { clutter[directStart + i] += tx[i] * 0.90 }
+            injectEcho(into: &clutter, tx: tx, directStart: directStart, delayMS: (2.0 * 5.0) / c, amp: 0.30)
+            injectEcho(into: &clutter, tx: tx, directStart: directStart, delayMS: tof140, amp: 0.85)
+            injectEcho(into: &clutter, tx: tx, directStart: directStart, delayMS: tof300, amp: 0.38)
+            let ringedClutter = LANarrowbandBurstAuditLab.applySimulatedTransducerRinging(samples: clutter, sampleRate: sr, decayTauMS: 0.15, centerHz: centerHz)
+            return LANarrowbandBurstAuditLab.evaluateSinglePing(
+                rxSamples: ringedClutter, txSamples: tx, sampleRate: sr, reflectorBaseline: base,
+                applyNarrowbandFilter: applyBP, ambientTempC: tAmb
+            )
+        }
+
+        let res04 = runRingingClutter(tx: tx04, applyBP: true, centerHz: 17_000)
+        let res08 = runRingingClutter(tx: tx08, applyBP: true, centerHz: 17_000)
+        let res33 = runRingingClutter(tx: tx33, applyBP: false, centerHz: 4_500)
+        print(String(format: "[NB06 RINGED CLUTTER tau=0.15ms] 0.40ms NB: %@ (%.2fmm) | 0.80ms NB: %@ (%.2fmm) | 3.33ms Chirp: %@ (%.2fmm)",
+                     res04.status.rawValue, res04.measurement?.acousticDistanceMM ?? 0,
+                     res08.status.rawValue, res08.measurement?.acousticDistanceMM ?? 0,
+                     res33.status.rawValue, res33.measurement?.acousticDistanceMM ?? 0))
+
+        XCTAssertEqual(res04.status, .verifiedReflectorMatch)
+        XCTAssertEqual(res08.status, .verifiedReflectorMatch)
+        XCTAssertEqual(res33.status, .verifiedReflectorMatch)
+        XCTAssertEqual(res08.measurement?.acousticDistanceMM ?? 0, 300.0, accuracy: 2.0)
+    }
+
+    // MARK: - NB07: 3-Way Single-Ping vs 5-Ping Median Matrix Under Identical Noise, Room Rumble, & Simulated iPhone HF Roll-Off
+
+    func testNB07_ThreeWaySinglePingVsFivePingNoiseAndRollOffMatrix() {
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let tof300 = (2.0 * 300.0) / c
+        let tof140 = (2.0 * 140.0) / c
+        let directStart = 180
+        let sampleCount = 1_200 // 25 ms (~4.3 m round-trip)
+
+        let tx04 = LANarrowbandBurstAuditLab.makeNarrowbandBurst(sampleRate: sr, durationMS: 0.40)
+        let tx08 = LANarrowbandBurstAuditLab.makeNarrowbandBurst(sampleRate: sr, durationMS: 0.80)
+        let tx33 = LANarrowbandBurstAuditLab.makeBaselineLongChirp(sampleRate: sr, durationMS: 3.3333)
+
+        struct WaveformSpec {
+            let label: String
+            let tx: [Float]
+            let applyBP: Bool
+            let isHF: Bool
+        }
+        let specs: [WaveformSpec] = [
+            WaveformSpec(label: "0.40ms NB", tx: tx04, applyBP: true, isHF: true),
+            WaveformSpec(label: "0.80ms NB", tx: tx08, applyBP: true, isHF: true),
+            WaveformSpec(label: "3.33ms Chirp", tx: tx33, applyBP: false, isHF: false)
+        ]
+
+        // Strong room rumble (180 + 420 + 750 Hz) split cleanly for Swift 6.0 macos-15 type-checker
+        let twoPi = 2.0 * Double.pi
+        var roomRumble = [Float](repeating: 0, count: sampleCount)
+        for i in 0..<sampleCount {
+            let t = Double(i) / sr
+            let s1 = 0.55 * sin(twoPi * 180.0 * t)
+            let s2 = 0.40 * sin(twoPi * 420.0 * t)
+            let s3 = 0.30 * sin(twoPi * 750.0 * t)
+            roomRumble[i] = Float(s1 + s2 + s3)
+        }
+
+        // Conditions: 25 identical single pings grouped into 5 disjoint 5-ping sequences per waveform per condition
+        struct ConditionSpec {
+            let name: String
+            let sigma: Double
+            let addRumble: Bool
+            let hfRollOffDB: Double
+            let seedBase: UInt64
+        }
+        let conditions: [ConditionSpec] = [
+            ConditionSpec(name: "White +10dB", sigma: 0.05, addRumble: false, hfRollOffDB: 0.0, seedBase: 2000),
+            ConditionSpec(name: "White +3dB", sigma: 0.12, addRumble: false, hfRollOffDB: 0.0, seedBase: 3000),
+            ConditionSpec(name: "White -2.5dB", sigma: 0.22, addRumble: false, hfRollOffDB: 0.0, seedBase: 4000),
+            ConditionSpec(name: "RoomRumble+Noise", sigma: 0.05, addRumble: true, hfRollOffDB: 0.0, seedBase: 5000),
+            ConditionSpec(name: "SimHF-6dB", sigma: 0.05, addRumble: false, hfRollOffDB: 6.0, seedBase: 6000),
+            ConditionSpec(name: "SimHF-12dB", sigma: 0.05, addRumble: false, hfRollOffDB: 12.0, seedBase: 7000)
+        ]
+
+        let numSeqs = 5
+        let pingsPerSeq = 5
+        let totalPings = numSeqs * pingsPerSeq // 25 independent single pings -> 5 disjoint 5-ping sequences
+
+        var nb08HighSNRPass = 0
+        var nb08Moderate5PingPass = 0
+        var nb04HeavyPass = 0
+        var nb08HeavyPass = 0
+        var chirpHeavyPass = 0
+
+        for cond in conditions {
+            // Pre-generate exact same 25 noise buffers so all 3 waveforms face identical noise realizations
+            var noises: [[Float]] = []
+            for p in 0..<totalPings {
+                noises.append(deterministicGaussianNoise(count: sampleCount, sigma: cond.sigma, seed: cond.seedBase + UInt64(p * 41)))
+            }
+
+            for spec in specs {
+                let hfScale: Float = spec.isHF ? LANarrowbandBurstAuditLab.simulatedAttenuationScale(attenuationDB: cond.hfRollOffDB) : 1.0
+                let boardAmp: Float = 0.38 * hfScale
+                let base = calibrateBaseline(tx: spec.tx, applyNBFilter: spec.applyBP, boardD: 300.0, boardAmp: boardAmp)
+
+                var singlePass = 0
+                var singleSqErr = 0.0
+                var fivePass = 0
+                var fiveSqErr = 0.0
+                var fiveIQRSum = 0.0
+
+                for seq in 0..<numSeqs {
+                    var seqOutcomes: [LAGatedReflectorOutcome] = []
+                    for k in 0..<pingsPerSeq {
+                        let pIdx = seq * pingsPerSeq + k
+                        var rx = noises[pIdx]
+                        if cond.addRumble {
+                            for i in 0..<sampleCount { rx[i] += roomRumble[i] }
+                        }
+                        for i in 0..<spec.tx.count { rx[directStart + i] += spec.tx[i] * (0.90 * hfScale) }
+                        injectEcho(into: &rx, tx: spec.tx, directStart: directStart, delayMS: tof300, amp: boardAmp)
+
+                        let out = LANarrowbandBurstAuditLab.evaluateSinglePing(
+                            rxSamples: rx, txSamples: spec.tx, sampleRate: sr,
+                            reflectorBaseline: base, applyNarrowbandFilter: spec.applyBP, ambientTempC: tAmb
+                        )
+                        seqOutcomes.append(out)
+                        if out.status == .verifiedReflectorMatch, let d = out.measurement?.acousticDistanceMM {
+                            singlePass += 1
+                            singleSqErr += pow(d - 300.0, 2)
+                        }
+                    }
+
+                    let agg = LANarrowbandBurstAuditLab.aggregateMultiPingMedian(outcomes: seqOutcomes)
+                    if agg.status == .verifiedReflectorMatch, let medD = agg.medianDistanceMM {
+                        fivePass += 1
+                        fiveSqErr += pow(medD - 300.0, 2)
+                        fiveIQRSum += agg.iqrDistanceMM ?? 0.0
+                    }
+                }
+
+                let sRMSE = singlePass > 0 ? sqrt(singleSqErr / Double(singlePass)) : Double.nan
+                let fRMSE = fivePass > 0 ? sqrt(fiveSqErr / Double(fivePass)) : Double.nan
+                let fIQR = fivePass > 0 ? (fiveIQRSum / Double(fivePass)) : Double.nan
+                print(String(format: "[NB07 %@ | %@] 1-Ping: %d/%d (RMSE=%.2fmm) | 5-Ping: %d/%d (RMSE=%.2fmm, avgIQR=%.2fmm)",
+                             cond.name, spec.label, singlePass, totalPings, sRMSE, fivePass, numSeqs, fRMSE, fIQR))
+
+                if cond.name == "White +10dB" && spec.label == "0.80ms NB" { nb08HighSNRPass = singlePass }
+                if cond.name == "White +3dB" && spec.label == "0.80ms NB" { nb08Moderate5PingPass = fivePass }
+                if cond.name == "White -2.5dB" {
+                    if spec.label == "0.40ms NB" { nb04HeavyPass = singlePass }
+                    if spec.label == "0.80ms NB" { nb08HeavyPass = singlePass }
+                    if spec.label == "3.33ms Chirp" { chirpHeavyPass = singlePass }
+                }
+            }
+        }
+
+        // Occlusion Outlier 5-Ping Check (4 valid pings near 300 mm + 1 occluded 140 mm ping) across all 3 waveforms
+        let occDistances: [Double] = [300.0, 300.3, 140.0, 299.8, 300.2]
+        for spec in specs {
+            let base = calibrateBaseline(tx: spec.tx, applyNBFilter: spec.applyBP, boardD: 300.0, boardAmp: 0.38)
+            var outcomes: [LAGatedReflectorOutcome] = []
+            for (idx, d) in occDistances.enumerated() {
+                var rx = deterministicGaussianNoise(count: sampleCount, sigma: 0.02, seed: UInt64(9000 + idx * 17))
+                for i in 0..<spec.tx.count { rx[directStart + i] += spec.tx[i] * 0.90 }
+                let delay = abs(d - 140.0) < 1.0 ? tof140 : (2.0 * d) / c
+                injectEcho(into: &rx, tx: spec.tx, directStart: directStart, delayMS: delay, amp: 0.38)
+                outcomes.append(
+                    LANarrowbandBurstAuditLab.evaluateSinglePing(
+                        rxSamples: rx, txSamples: spec.tx, sampleRate: sr,
+                        reflectorBaseline: base, applyNarrowbandFilter: spec.applyBP, ambientTempC: tAmb
+                    )
+                )
+            }
+            let agg = LANarrowbandBurstAuditLab.aggregateMultiPingMedian(outcomes: outcomes)
+            print(String(format: "[NB07 5-PING OCCLUSION | %@] status=%@ valid=%d/%d outliers=%d med=%.2fmm IQR=%.2fmm",
+                         spec.label, agg.status.rawValue, agg.validPingCount, agg.totalPingCount,
+                         agg.outlierOrFailedPingCount, agg.medianDistanceMM ?? 0, agg.iqrDistanceMM ?? 0))
+            XCTAssertEqual(agg.status, .verifiedReflectorMatch)
+            XCTAssertEqual(agg.validPingCount, 4)
+            XCTAssertEqual(agg.outlierOrFailedPingCount, 1)
+            XCTAssertEqual(agg.medianDistanceMM ?? 0, 300.0, accuracy: 1.5)
+        }
+
+        // Core physical assertions
+        XCTAssertGreaterThanOrEqual(nb08HighSNRPass, 23, "NB07: 0.80ms NB must pass >=23/25 at +10 dB")
+        XCTAssertGreaterThanOrEqual(nb08Moderate5PingPass, 4, "NB07: 0.80ms NB 5-ping median must pass >=4/5 at +3 dB")
+        XCTAssertGreaterThanOrEqual(chirpHeavyPass, nb08HeavyPass, "NB07: Longer 3.33ms chirp must retain >= heavy-noise detection rate vs 0.80ms NB")
+        XCTAssertGreaterThanOrEqual(nb08HeavyPass, nb04HeavyPass, "NB07: 0.80ms NB must achieve >= heavy-noise detection rate vs 0.40ms NB")
+    }
+
+    // MARK: - NB08: 0.80 ms Gate-Before-Select, Occlusion, Foreign-Object Rejection & Frozen-Boundary Audit
+
+    func testNB08_ThreeWayIsolationAndFrozenBoundaryAudit() {
+        let c = LALinearRegressionWaveSensor.speedOfSoundAirMPerS(tempC: tAmb)
+        let tx08 = LANarrowbandBurstAuditLab.makeNarrowbandBurst(sampleRate: sr, durationMS: 0.80)
+        let base08 = calibrateBaseline(tx: tx08, applyNBFilter: true)
+        let directStart = 180
+
+        // 1. 140 mm occlusion -> DISTANCE_UNRESOLVED with 140 mm candidate preserved
+        var occRX = [Float](repeating: 0, count: 1_800)
+        for i in 0..<tx08.count { occRX[directStart + i] += tx08[i] * 0.90 }
+        injectEcho(into: &occRX, tx: tx08, directStart: directStart, delayMS: (2.0 * 140.0) / c, amp: 0.85)
+        let occRes = LANarrowbandBurstAuditLab.evaluateSinglePing(rxSamples: occRX, txSamples: tx08, sampleRate: sr, reflectorBaseline: base08, applyNarrowbandFilter: true, ambientTempC: tAmb)
+        XCTAssertEqual(occRes.status, .distanceUnresolved)
+        XCTAssertTrue(occRes.qualifyingCandidates.isEmpty)
+        XCTAssertTrue(occRes.allDetectedCandidates.contains(where: { abs($0.convertedRoundTripDistanceMM - 140.0) < 5.0 }))
+
+        // 2. Weak foreign object at 300 mm -> REFLECTOR_SIGNATURE_MISMATCH
+        var weakRX = [Float](repeating: 0, count: 1_800)
+        for i in 0..<tx08.count { weakRX[directStart + i] += tx08[i] * 0.90 }
+        injectEcho(into: &weakRX, tx: tx08, directStart: directStart, delayMS: (2.0 * 300.0) / c, amp: 0.08)
+        let weakRes = LANarrowbandBurstAuditLab.evaluateSinglePing(rxSamples: weakRX, txSamples: tx08, sampleRate: sr, reflectorBaseline: base08, applyNarrowbandFilter: true, ambientTempC: tAmb)
+        XCTAssertEqual(weakRes.status, .reflectorSignatureMismatch)
+        XCTAssertNil(weakRes.measurement)
+
+        // 3. Frozen policy integrity unchanged
+        XCTAssertFalse(PredictiveWaveBrain.frozenPolicySHA256().isEmpty)
+        XCTAssertEqual(CompilerValidationPolicy.frozen.minimumPositiveValidationScans, 5)
+        XCTAssertEqual(CompilerValidationPolicy.frozen.minimumNegativeValidationScans, 5)
+        XCTAssertEqual(CompilerValidationPolicy.frozen.acceptanceDistanceThreshold, 2.50, accuracy: 1e-9)
+    }
 }

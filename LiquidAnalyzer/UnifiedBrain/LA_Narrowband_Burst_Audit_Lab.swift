@@ -464,6 +464,100 @@ public enum LANarrowbandBurstAuditLab {
         return overlap / Double(max(1, pulseSampleCount))
     }
 
+    /// Simulates causal transducer / speaker resonant ring-down (damped sinusoid impulse response)
+    /// to test how physical speaker ringing extends effective pulse duration inside short obstacle-to-board gaps.
+    /// NOTE: Synthetic hardware simulation only — not a substitute for physical iPhone measurements.
+    public static func applySimulatedTransducerRinging(
+        samples: [Float],
+        sampleRate: Double,
+        decayTauMS: Double,
+        centerHz: Double,
+        ringGain: Double = 0.35
+    ) -> [Float] {
+        guard decayTauMS > 0.0, !samples.isEmpty, sampleRate >= 8_000 else { return samples }
+        let kLen = min(256, max(8, Int(ceil(decayTauMS * 5.0 / 1_000.0 * sampleRate))))
+        var kernel = [Double](repeating: 0.0, count: kLen)
+        kernel[0] = 1.0
+        let twoPi = 2.0 * Double.pi
+        for k in 1..<kLen {
+            let tMS = Double(k) * 1_000.0 / sampleRate
+            let tSec = Double(k) / sampleRate
+            let env = ringGain * exp(-tMS / decayTauMS)
+            kernel[k] = env * cos(twoPi * centerHz * tSec)
+        }
+        var out = [Float](repeating: 0.0, count: samples.count)
+        for i in 0..<samples.count {
+            var sum = 0.0
+            let lim = min(kLen, i + 1)
+            for k in 0..<lim {
+                sum += Double(samples[i - k]) * kernel[k]
+            }
+            out[i] = Float(sum)
+        }
+        return out
+    }
+
+    /// Measures effective pulse support (ms) and post-ringing / post-filter temporal overlap ratio between
+    /// obstacle and target echoes where the local RMS envelope stays >= `energyThresholdRatio` of peak.
+    public static func computeEffectiveEnvelopeOverlap(
+        pulse: [Float],
+        applyNarrowbandFilter: Bool,
+        ringingTauMS: Double,
+        ringingCenterHz: Double,
+        obstacleDelayMS: Double,
+        targetDelayMS: Double,
+        sampleRate: Double,
+        energyThresholdRatio: Double = 0.05
+    ) -> (effectiveDurationMS: Double, overlapRatio: Double) {
+        let pad = 128
+        var buf = [Float](repeating: 0.0, count: pad)
+        buf.append(contentsOf: pulse)
+        buf.append(contentsOf: [Float](repeating: 0.0, count: pad * 2))
+        var shaped = applySimulatedTransducerRinging(
+            samples: buf,
+            sampleRate: sampleRate,
+            decayTauMS: ringingTauMS,
+            centerHz: ringingCenterHz
+        )
+        if applyNarrowbandFilter {
+            shaped = zeroPhaseBandpassFilter(samples: shaped, sampleRate: sampleRate)
+        }
+        var env = [Double](repeating: 0.0, count: shaped.count)
+        var peak = 0.0
+        for i in 0..<shaped.count {
+            let lo = max(0, i - 3)
+            let hi = min(shaped.count - 1, i + 3)
+            var sumSq = 0.0
+            for k in lo...hi {
+                let v = Double(shaped[k])
+                sumSq += v * v
+            }
+            let rms = sqrt(sumSq / Double(hi - lo + 1))
+            env[i] = rms
+            if rms > peak { peak = rms }
+        }
+        guard peak > 1e-12 else { return (0.0, 0.0) }
+        let thresh = peak * energyThresholdRatio
+        var first = 0
+        for i in 0..<env.count {
+            if env[i] >= thresh { first = i; break }
+        }
+        var last = env.count - 1
+        for i in stride(from: env.count - 1, through: 0, by: -1) {
+            if env[i] >= thresh { last = i; break }
+        }
+        let effSamples = max(1, last - first + 1)
+        let effMS = Double(effSamples) * 1_000.0 / sampleRate
+        let gapSamples = max(0.0, (targetDelayMS - obstacleDelayMS) / 1_000.0 * sampleRate)
+        let ov = max(0.0, Double(effSamples) - gapSamples) / Double(effSamples)
+        return (effMS, ov)
+    }
+
+    /// Linear amplitude scale corresponding to a simulated dB hardware attenuation (e.g. 6 dB -> ~0.501, 12 dB -> ~0.251).
+    public static func simulatedAttenuationScale(attenuationDB: Double) -> Float {
+        Float(pow(10.0, -max(0.0, attenuationDB) / 20.0))
+    }
+
     // MARK: - Internal Biquad & Quantile Helpers
 
     private struct BiquadCoeffs {
