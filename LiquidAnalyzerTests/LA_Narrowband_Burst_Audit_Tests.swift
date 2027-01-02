@@ -155,9 +155,13 @@ final class LA_Narrowband_Burst_Audit_Tests: XCTestCase {
 
         // PART A: Strong low-frequency room rumble (180 Hz + 420 Hz + 750 Hz, peak ~1.2 — 3x louder than board!)
         func makeRoomRumble(count: Int) -> [Float] {
-            (0..<count).map { i in
+            let twoPi = 2.0 * Double.pi
+            return (0..<count).map { i in
                 let t = Double(i) / sr
-                return Float(0.55 * sin(2 * .pi * 180 * t) + 0.40 * sin(2 * .pi * 420 * t) + 0.30 * sin(2 * .pi * 750 * t))
+                let s1 = 0.55 * sin(twoPi * 180.0 * t)
+                let s2 = 0.40 * sin(twoPi * 420.0 * t)
+                let s3 = 0.30 * sin(twoPi * 750.0 * t)
+                return Float(s1 + s2 + s3)
             }
         }
         let rumble = makeRoomRumble(count: 3_600)
