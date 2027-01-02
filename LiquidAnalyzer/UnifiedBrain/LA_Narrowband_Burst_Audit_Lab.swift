@@ -106,7 +106,7 @@ public enum LANarrowbandBurstAuditLab {
             ? zeroPhaseBandpassFilter(samples: rxSamples, sampleRate: sampleRate, lowCutHz: lowCutHz, highCutHz: highCutHz)
             : rxSamples
         let processedTX = applyNarrowbandFilter
-            ? zeroPhaseBandpassFilter(samples: txSamples, sampleRate: sampleRate, lowCutHz: lowCutHz, highCutHz: highCutHz)
+            ? zeroPhaseBandpassFilterPadded(samples: txSamples, sampleRate: sampleRate, lowCutHz: lowCutHz, highCutHz: highCutHz)
             : txSamples
 
         // For long chirps (>= 64 samples), delegate directly to the Build 62 detector.
@@ -222,6 +222,55 @@ public enum LANarrowbandBurstAuditLab {
         )
     }
 
+    /// Zero-padded zero-phase bandpass for short templates (`tx`) so filter impulse ringing is not asymmetrically clipped at array ends.
+    public static func zeroPhaseBandpassFilterPadded(
+        samples: [Float],
+        sampleRate: Double,
+        lowCutHz: Double = 14_200,
+        highCutHz: Double = 19_800,
+        padCount: Int = 64
+    ) -> [Float] {
+        guard samples.count >= 8 else { return samples }
+        var padded = [Float](repeating: 0, count: padCount)
+        padded.append(contentsOf: samples)
+        padded.append(contentsOf: [Float](repeating: 0, count: padCount))
+        let filtered = zeroPhaseBandpassFilter(samples: padded, sampleRate: sampleRate, lowCutHz: lowCutHz, highCutHz: highCutHz)
+        return Array(filtered[padCount..<(padCount + samples.count)])
+    }
+
+    /// Exact discrete Hilbert quadrature template (`90°` phase shift) for carrier-ripple-free envelope detection.
+    private static func hilbertQuadratureTemplate(_ tx: [Float]) -> [Double] {
+        let m = tx.count
+        var n = 64
+        while n < m * 2 { n *= 2 }
+        var re = [Double](repeating: 0, count: n)
+        var im = [Double](repeating: 0, count: n)
+        for k in 0..<n {
+            var sr = 0.0
+            var si = 0.0
+            let w = -2.0 * Double.pi * Double(k) / Double(n)
+            for idx in 0..<m {
+                let a = w * Double(idx)
+                let v = Double(tx[idx])
+                sr += v * cos(a)
+                si += v * sin(a)
+            }
+            re[k] = sr
+            im[k] = si
+        }
+        var q = [Double](repeating: 0, count: m)
+        let half = n / 2
+        for idx in 0..<m {
+            var sum = 0.0
+            for k in 1..<half {
+                let a = 2.0 * Double.pi * Double(k) * Double(idx) / Double(n)
+                sum += 2.0 * (im[k] * cos(a) + re[k] * sin(a)) / Double(n)
+            }
+            q[idx] = sum
+        }
+        return q
+    }
+
     public static func detectShortBurstCandidates(
         rx: [Float],
         tx: [Float],
@@ -237,46 +286,57 @@ public enum LANarrowbandBurstAuditLab {
         let searchLimit = min(rx.count - m, Int((0.04 * sampleRate).rounded()) + m)
         guard searchLimit > 4 else { return [] }
 
+        let txQ = hilbertQuadratureTemplate(tx)
         var tEnergy = 0.0
         for v in tx { tEnergy += Double(v) * Double(v) }
         guard tEnergy > 1e-12 else { return [] }
         let tNorm = sqrt(tEnergy)
         let rmsScale = 1.0 / (tNorm * sqrt(Double(m)))
 
-        func matchedFilter(_ sig: [Float]) -> (corr: [Double], signedProj: [Double]) {
+        func matchedFilter(_ sig: [Float]) -> (corr: [Double], env: [Double], inPhase: [Double]) {
             var corr = [Double](repeating: 0.0, count: searchLimit)
-            var proj = [Double](repeating: 0.0, count: searchLimit)
+            var env = [Double](repeating: 0.0, count: searchLimit)
+            var inPhase = [Double](repeating: 0.0, count: searchLimit)
             for lag in 0..<searchLimit {
-                var dot = 0.0
+                var di = 0.0
+                var dq = 0.0
                 var rEnergy = 0.0
                 for j in 0..<m {
                     let rv = Double(sig[lag + j])
-                    let tv = Double(tx[j])
-                    dot += rv * tv
+                    di += rv * Double(tx[j])
+                    dq += rv * txQ[j]
                     rEnergy += rv * rv
                 }
-                corr[lag] = dot / (tNorm * max(1e-9, sqrt(rEnergy)))
-                proj[lag] = dot * rmsScale
+                let mag = hypot(di, dq)
+                corr[lag] = mag / (tNorm * max(1e-9, sqrt(rEnergy)))
+                env[lag] = mag * rmsScale
+                inPhase[lag] = di * rmsScale
             }
-            return (corr, proj)
+            return (corr, env, inPhase)
         }
 
-        // Step 1: Leading-edge signed direct launch
-        let (_, directProj) = matchedFilter(rx)
-        var maxP = -Double.infinity
+        // Step 1: Earliest smooth Hilbert-envelope peak >= 0.45 * maxEnv (immune to 17 kHz carrier sidelobes AND 5 mm near-field cancellation)
+        let (_, directEnv, directIP) = matchedFilter(rx)
+        var maxEnv = -Double.infinity
         var bestDirect = 0
-        for i in 0..<directProj.count {
-            if directProj[i] > maxP { maxP = directProj[i]; bestDirect = i }
+        for i in 0..<directEnv.count {
+            if directEnv[i] > maxEnv { maxEnv = directEnv[i]; bestDirect = i }
         }
         var directLag = bestDirect
-        if maxP > 1e-6 {
-            let floor = maxP * 0.75
-            for i in 0..<directProj.count {
-                let v = directProj[i]
-                if v >= floor {
-                    let l = i > 0 ? directProj[i - 1] : -Double.infinity
-                    let r = (i + 1) < directProj.count ? directProj[i + 1] : -Double.infinity
-                    if v >= l && v >= r { directLag = i; break }
+        if maxEnv > 1e-6 {
+            let floor = maxEnv * 0.45
+            for i in 1..<(directEnv.count - 1) {
+                if directEnv[i] >= floor, directEnv[i] >= directEnv[i - 1], directEnv[i] >= directEnv[i + 1] {
+                    var best = i
+                    var bestIP = -Double.infinity
+                    for k in max(1, i - 1)...min(directIP.count - 2, i + 1) {
+                        if directIP[k] > bestIP, directIP[k] >= directIP[k - 1], directIP[k] >= directIP[k + 1], directIP[k] > directEnv[i] * 0.5 {
+                            bestIP = directIP[k]
+                            best = k
+                        }
+                    }
+                    directLag = best
+                    break
                 }
             }
         }
@@ -290,44 +350,52 @@ public enum LANarrowbandBurstAuditLab {
             for j in 0..<m { residual[directLag + j] -= alpha * tx[j] }
         }
 
-        // Step 3: Peak extraction inside [minDelayMS, maxDelayMS]
-        let (echoCorr, echoSignedProj) = matchedFilter(residual)
-        let absCorr = echoCorr.map { abs($0) }
-        let absProj = echoSignedProj.map { abs($0) }
+        // Step 3: Coarse Hilbert-envelope peak extraction + fine signed in-phase sub-sample refinement
+        let (echoCorr, echoEnv, echoIP) = matchedFilter(residual)
 
         let minOff = max(2, Int((minDelayMS / 1_000.0 * sampleRate).rounded()))
-        let maxOff = min(absProj.count - 2 - directLag, Int((maxDelayMS / 1_000.0 * sampleRate).rounded()))
+        let maxOff = min(echoEnv.count - 2 - directLag, Int((maxDelayMS / 1_000.0 * sampleRate).rounded()))
         guard maxOff > minOff else { return [] }
 
         var rawPeaks: [(idx: Int, val: Double)] = []
         for off in minOff...maxOff {
             let idx = directLag + off
-            guard idx >= 1 && idx + 1 < absProj.count else { continue }
-            let p0 = absProj[idx]
-            if p0 >= absProj[idx - 1], p0 >= absProj[idx + 1], absCorr[idx] > 0.12 {
-                rawPeaks.append((idx: idx, val: p0))
+            guard idx >= 1 && idx + 1 < echoEnv.count else { continue }
+            let e0 = echoEnv[idx]
+            if e0 >= echoEnv[idx - 1], e0 >= echoEnv[idx + 1], echoCorr[idx] > 0.12 {
+                rawPeaks.append((idx: idx, val: e0))
             }
         }
         rawPeaks.sort { $0.val > $1.val }
         var kept: [LAEchoWaveCandidate] = []
         var keptIdx: [Int] = []
         for p in rawPeaks {
-            if keptIdx.contains(where: { abs($0 - p.idx) < 4 }) { continue }
-            let ym = absProj[p.idx - 1]
-            let y0 = absProj[p.idx]
-            let yp = absProj[p.idx + 1]
+            if keptIdx.contains(where: { abs($0 - p.idx) < 6 }) { continue }
+            var refIdx = p.idx
+            var useIP = false
+            var bestIP = -Double.infinity
+            for k in max(1, p.idx - 1)...min(echoIP.count - 2, p.idx + 1) {
+                if echoIP[k] > bestIP, echoIP[k] >= echoIP[k - 1], echoIP[k] >= echoIP[k + 1], echoIP[k] > p.val * 0.5 {
+                    bestIP = echoIP[k]
+                    refIdx = k
+                    useIP = true
+                }
+            }
+            let ym = useIP ? echoIP[refIdx - 1] : echoEnv[refIdx - 1]
+            let y0 = useIP ? echoIP[refIdx] : echoEnv[refIdx]
+            let yp = useIP ? echoIP[refIdx + 1] : echoEnv[refIdx + 1]
             let denom = ym - 2.0 * y0 + yp
             let delta = abs(denom) > 1e-12 ? max(-0.5, min(0.5, 0.5 * (ym - yp) / denom)) : 0.0
-            let echoMS = (Double(p.idx - directLag) + delta) * 1_000.0 / sampleRate
+            let echoMS = (Double(refIdx - directLag) + delta) * 1_000.0 / sampleRate
             let dMM = LALinearRegressionWaveSensor.distanceFromTemperature(echoTimeMS: echoMS, hardwareLatencyMS: latencyMS, airTempC: airTempC)
             kept.append(
                 LAEchoWaveCandidate(
                     echoTimeMS: echoMS,
                     convertedRoundTripDistanceMM: dMM,
-                    correlationScore: min(1.0, absCorr[p.idx]),
-                    echoAmplitudeRMS: y0,
+                    correlationScore: min(1.0, echoCorr[p.idx]),
+                    echoAmplitudeRMS: p.val,
                     baselineResidualMS: nil,
-                    baselineProbability: min(1.0, absCorr[p.idx])
+                    baselineProbability: min(1.0, echoCorr[p.idx])
                 )
             )
             keptIdx.append(p.idx)

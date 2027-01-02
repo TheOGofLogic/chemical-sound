@@ -31,15 +31,29 @@ final class LA_Narrowband_Burst_Audit_Tests: XCTestCase {
         return out
     }
 
+    /// Bandlimited windowed-sinc fractional delay injection so 15–19 kHz bursts (at 48 kHz SR) do not suffer linear-interpolation attenuation.
     private func injectEcho(into rx: inout [Float], tx: [Float], directStart: Int, delayMS: Double, amp: Float) {
         let shift = delayMS / 1_000.0 * sr
-        let intShift = Int(floor(shift))
-        let frac = Float(shift - Double(intShift))
-        for i in 1..<tx.count {
-            let idx = directStart + intShift + i
-            if idx >= 0 && idx < rx.count {
-                rx[idx] += (tx[i] * (1.0 - frac) + tx[i - 1] * frac) * amp
+        let half = 8
+        let start = max(0, Int(floor(Double(directStart) + shift)) - half)
+        let end = min(rx.count, Int(ceil(Double(directStart) + shift)) + tx.count + half)
+        for idx in start..<end {
+            let pos = Double(idx) - Double(directStart) - shift
+            let k0 = max(0, Int(floor(pos)) - half)
+            let k1 = min(tx.count - 1, Int(ceil(pos)) + half)
+            guard k0 <= k1 else { continue }
+            var sum = 0.0
+            for k in k0...k1 {
+                let x = pos - Double(k)
+                if abs(x) < 1e-9 {
+                    sum += Double(tx[k])
+                } else if abs(x) < Double(half) {
+                    let sinc = sin(Double.pi * x) / (Double.pi * x)
+                    let win = 0.5 + 0.5 * cos(Double.pi * x / Double(half))
+                    sum += Double(tx[k]) * sinc * win
+                }
             }
+            rx[idx] += Float(sum) * amp
         }
     }
 
@@ -52,7 +66,7 @@ final class LA_Narrowband_Burst_Audit_Tests: XCTestCase {
         injectEcho(into: &rx, tx: tx, directStart: directStart, delayMS: boardTOF, amp: boardAmp)
 
         let pRX = applyNBFilter ? LANarrowbandBurstAuditLab.zeroPhaseBandpassFilter(samples: rx, sampleRate: sr) : rx
-        let pTX = applyNBFilter ? LANarrowbandBurstAuditLab.zeroPhaseBandpassFilter(samples: tx, sampleRate: sr) : tx
+        let pTX = applyNBFilter ? LANarrowbandBurstAuditLab.zeroPhaseBandpassFilterPadded(samples: tx, sampleRate: sr) : tx
 
         let cands: [LAEchoWaveCandidate]
         if pTX.count < 64 {
