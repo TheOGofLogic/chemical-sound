@@ -194,7 +194,7 @@ public enum LAMultimodalExtractorBridge {
                 wavFileName: wavFileName,
                 rawWavSHA256: item.rawWavSHA256,
                 geometryNote: geom,
-                capturedAt: item.timestamp
+                capturedAt: item.scannedAt
             )
         }
 
@@ -211,7 +211,7 @@ public enum LAMultimodalExtractorBridge {
             rawWavSHA256: item.rawWavSHA256
         )
         return LAFullSignalAcousticSnapshot(
-            capturedAt: item.timestamp,
+            capturedAt: item.scannedAt,
             observation: obs,
             peakAmplitudeDBFS: -12.0,
             rmsAmplitudeDBFS: -24.0,
